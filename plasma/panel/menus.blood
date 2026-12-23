@@ -9,7 +9,7 @@ pub enum MenuKind {
 }
 
 @derive(Copy, Eq)
-pub struct Menu { pub kind: MenuKind, pub x: f32, pub y: f32, pick: Option<u64> = .None }
+pub struct Menu { pub kind: MenuKind, pub x: f32, pub y: f32, pick: Option<u64> = .None, roll: f32 = 0.0 }
 
 fn menu_at(kind: MenuKind, x: f32, y: f32) -> Menu { Menu { kind, x, y } }
 
@@ -116,6 +116,10 @@ priv fn menu_height(rows: Vec<Choice>) -> f32 {
     h
 }
 
+priv fn menu_room(a: App, rows: Vec<Choice>) -> f32 { std.f32.min(menu_height(rows), a.h - 16.0) }
+
+fn rolled(a: App, rows: Vec<Choice>, to: f32) -> f32 { std.f32.clamp(to, 0.0, menu_height(rows) - menu_room(a, rows)) }
+
 fn open_menu(mut a: App, x: f32, y: f32) {
     a.drag = .None
     let l = layout(a)
@@ -164,6 +168,11 @@ fn menu_key(mut a: App, key: ui.KeyIn) -> Option<u64> {
         .Enter | .Space => return m.pick
         _ => ()
     }
+    if m.pick is .Some(i) {
+        let below: f32 = 0.0
+        for n in 0..i + 1 { below += ITEM + (if rows[n].rule && n > 0 { 9.0 } else { 0.0 }) }
+        m.roll = rolled(a, rows, std.f32.clamp(m.roll, below - (menu_room(a, rows) - 10.0), below - ITEM))
+    }
     a.menu = .Some(m)
     .None
 }
@@ -172,7 +181,9 @@ fn menu(mut v: ui.View<Msg>, a: App, k: Look) {
     let .Some(m) = a.menu else { return }
     let rows = choices(a, m)
     let w: f32 = 232.0
-    let h = menu_height(rows)
+    let h = menu_room(a, rows)
+    let long = menu_height(rows)
+    let roll = rolled(a, rows, m.roll)
     let x = std.f32.clamp(m.x, 8.0, std.f32.max(8.0, a.w - w - 8.0))
     let y = std.f32.clamp(m.y, 8.0, std.f32.max(8.0, a.h - h - 8.0))
     v.stack("menu", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
@@ -184,12 +195,13 @@ fn menu(mut v: ui.View<Msg>, a: App, k: Look) {
         v.on_input(|move e| {
             match move e.kind {
                 .Down { button: .Right, .. } => .Send(.Menu { x: e.x, y: e.y })
+                .Wheel { dy, .. } => .Send(.Roll(dy))
                 _ => .Pass
             }
         })
         v.col("at", pad(box(x, y, 0.0, 0.0))) { mut v =>
             let sheet = v.style(sheet_style(k, 9.0))
-            v.col("list", ui.Box { w: .Fixed(w), h: .Fixed(h), style: sheet, pad: ui.Insets.xy(5.0, 5.0) }) { mut v =>
+            v.stack("sheet", ui.Box { w: .Fixed(w), h: .Fixed(h), style: sheet, pad: ui.Insets.xy(5.0, 5.0) }) { mut v => v.list("list", ui.Box.fixed(w - 10.0, h - 10.0), rolling(roll)) { mut v => v.col("all", ui.Box.fixed(w - 10.0, long - 10.0)) { mut v =>
                 for i in 0..rows.len() {
                     let c = rows[i]
                     if c.rule && i > 0 {
@@ -205,10 +217,17 @@ fn menu(mut v: ui.View<Msg>, a: App, k: Look) {
                         let st = v.style(ghost(5.0))
                         v.button_box("choose", c.text, .Fill, .Fixed(ITEM), st, .Choose(i))
                         v.describe(if c.on { ui.CHECKED } else if c.off { ui.DISABLED } else { 0u8 }, "")
-                        v.on_input(|move e| if e.kind is .Move && !hot { .Send(.Highlight(i)) } else { .Pass })
+                        v.on_input(|move e| {
+                            match move e.kind {
+                                .Move => if hot { .Pass } else { .Send(.Highlight(i)) }
+                                .Wheel { dy, .. } => .Send(.Roll(dy))
+                                _ => .Pass
+                            }
+                        })
                     }
                 }
-            }
+            } } }
+            thumb(mut v, k, w - 14.0, h - 10.0, long - 10.0, roll)
         }
     }
 }

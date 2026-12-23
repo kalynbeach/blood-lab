@@ -90,6 +90,7 @@ fn Desk.open_mail(mut d: Desk, m: Mail) needs { Hosts } {
         .Full(on) => {
             d.menu = .None
             if !on { d.leaving_full = false }
+            ui.dispatch(mut d.scene, mut d.face, panel.Msg.Filled(on))
         }
         .Point { x, y } => ui.dispatch(mut d.scene, mut d.face, panel.Msg.Menu { x, y })
     }

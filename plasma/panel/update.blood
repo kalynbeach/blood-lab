@@ -4,7 +4,7 @@ const IDLE: f64 = 2.5
 const READING: f64 = 6.0
 
 fn send(mut a: App, move msg: player.Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
-    let effect = reach(msg)
+    let effect = reach(a, msg)
     let was = mode(a)
     player.on(mut a.player, move msg, mut out)
     a.lit.toward(a.now, if a.player.transport is .Playing { 1.0 } else { 0.0 }, 4.3, a.reduced)
@@ -22,12 +22,12 @@ fn send(mut a: App, move msg: player.Msg, mut out: Vec<player.Cmd>, mut cmds: ui
 @derive(Copy, Eq)
 enum Reach { None, Rows, Library }
 
-priv fn reach(msg: player.Msg) -> Reach {
+priv fn reach(a: App, msg: player.Msg) -> Reach {
     match msg {
         .Edit { .. } | .Remove(_) | .NewList { .. } | .NewSmart { .. } | .EditSmart { .. } | .Delete(_) | .Rename { .. }
         | .AddTo { .. } | .RemoveFrom { .. } | .MoveIn { .. } | .Unrepeat(_) | .Rate { .. } => .Library
         .Host(.Scanned { .. }) | .Host(.ScanDone { .. }) | .Host(.Failed { .. }) | .Host(.Advanced { .. }) | .Host(.Ended { .. }) => .Library
-        .Settings(_) => .Rows
+        .Settings(s) => if s.sort == a.player.settings.sort { .None } else { .Rows }
         _ => .None
     }
 }
@@ -200,6 +200,18 @@ fn extent(a: App, pane: Pane) -> f32 {
 fn offset(a: App, l: Layout, pane: Pane) -> f32 {
     let .Some(r) = pane_rect(l, pane) else { return 0.0 }
     std.f32.clamp(a.scroll[lane(pane)], 0.0, std.f32.max(0.0, extent(a, pane) - r.h))
+}
+
+fn scroll(mut a: App, pane: Pane, by: f32) {
+    a.scroll[lane(pane)] += by
+    a.scroll[lane(pane)] = offset(a, layout(a), pane)
+}
+
+fn turn(mut a: App, x: f32, y: f32, dy: f32) {
+    if !(a.sheet is .None) { a.sunk = sunken(a, a.sunk + dy); return }
+    let l = layout(a)
+    let panes: [Pane; 6] = [.Table, .Side, .Genre, .Artist, .Album, .Queue]
+    for p in panes { if pane_rect(l, p) is .Some(r) && inside(r, x, y) { scroll(mut a, p, dy) } }
 }
 
 fn settle_scroll(mut a: App) {
@@ -541,6 +553,7 @@ fn enabled(a: App, act: Act) -> bool {
     match act {
         .Previous | .Next | .Stop => a.player.queue.current.is_some()
         .Play => a.player.queue.current.is_some() || !empty(a)
+        .Browser | .Equalizer => mode(a) != .Library || !empty(a)
         _ => true
     }
 }
@@ -570,19 +583,21 @@ fn perform(mut a: App, act: Act, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg
                 (.Library, _) => s.library_queue = !s.library_queue
                 (.Compact, .Equalizer) => s.compact_eq = !s.compact_eq
                 (.Compact, .Queue) => s.compact_list = !s.compact_list
-                (.Stage, .Equalizer) => s.stage_eq = !s.stage_eq
-                (.Stage, .Queue) => s.stage_queue = !s.stage_queue
+                (.Stage, .Equalizer) => {
+                    s.stage_eq = !s.stage_eq
+                    if s.stage_eq && !roomy(a) { s.stage_queue = false }
+                }
+                (.Stage, .Queue) => {
+                    s.stage_queue = !s.stage_queue
+                    if s.stage_queue && !roomy(a) { s.stage_eq = false }
+                }
                 _ => ()
             }
             send(mut a, .Settings(s), mut out, mut cmds)
         }
         .Settings => a.sheet = if a.sheet is .Settings { .None } else { .Settings }
         .NewList => a.sheet = .Name(Naming { purpose: .Create([]), text: "" })
-        .Full => {
-            a.full = !a.full
-            cmds.fullscreen()
-            wake(mut a, mut cmds)
-        }
+        .Full => cmds.fullscreen()
         .Back => { if a.player.back is .Some(m) { send(mut a, .Mode(m), mut out, mut cmds) } }
     }
 }
@@ -617,13 +632,9 @@ fn hides(a: App) -> bool {
     mode(a) == .Stage && (a.full || filming(a)) && !queue_open(a) && !equalizer_open(a) && a.menu.is_none() && a.sheet is .None
 }
 
-fn wake(mut a: App, mut cmds: ui.Cmds<Msg>) {
+fn wake(mut a: App) {
     a.stirred = a.now
     a.hud.toward(a.now, 1.0, 24.0, a.reduced)
-    if hides(a) && !a.resting {
-        a.resting = true
-        cmds.after(std.time.millis(2500), .Rest)
-    }
 }
 
 fn rest(mut a: App, mut cmds: ui.Cmds<Msg>) {

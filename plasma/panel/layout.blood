@@ -123,11 +123,13 @@ priv fn compact(a: App) -> Layout {
     let x = std.f32.max(0.0, (a.w - w) / 2.0)
     let s = a.player.settings
     let cy: f32 = 202.0
+    let loud = if w < 420.0 { w - 102.0 } else { 262.0f32 }
+    let gap: f32 = if w < 420.0 { 30.0 } else { 34.0 }
     let l = Layout {
         modes: box(x + w - 194.0, 8.0, 184.0, 24.0)
         seek: box(x + 14.0, 162.0, w - 28.0, 18.0)
-        volume: box(x + 262.0, cy + 14.0, w - 276.0, 18.0)
-        banner: box(x + 20.0, a.h - 86.0, w - 40.0, 66.0)
+        volume: box(x + loud, cy + 14.0, w - loud - 14.0, 18.0)
+        banner: box(x + 20.0, if a.h < 320.0 { 62.0 } else { a.h - 86.0 }, w - 40.0, 66.0)
     }
     l.panels.push(glass(box(x + 12.0, 46.0, w - 24.0, 98.0), 10.0, .Deep, 14.0, 0.60))
     l.deck = .Some(Deck {
@@ -140,8 +142,8 @@ priv fn compact(a: App) -> Layout {
     l.controls = [
         dial(.Previous, x + 32.0, cy, 17.0, .Metal), dial(.Play, x + 84.0, cy, 25.0, .Play)
         dial(.Next, x + 136.0, cy, 17.0, .Metal), dial(.Stop, x + 178.0, cy, 17.0, .Metal)
-        tool(.Shuffle, x + 250.0, cy - 13.0), tool(.Repeat, x + 284.0, cy - 13.0), volume_icon(x + 262.0, cy + 14.0)
-        tool(.Equalizer, x + w - 62.0, cy - 13.0), tool(.Queue, x + w - 28.0, cy - 13.0), tool(.Settings, x + starts(a), 20.0)
+        tool(.Shuffle, x + loud - 12.0, cy - 13.0), tool(.Repeat, x + loud - 12.0 + gap, cy - 13.0), volume_icon(x + loud, cy + 14.0)
+        tool(.Equalizer, x + w - 28.0 - gap, cy - 13.0), tool(.Queue, x + w - 28.0, cy - 13.0), tool(.Settings, x + starts(a), 20.0)
     ]
     let y: f32 = 236.0
     if s.compact_eq {
@@ -165,35 +167,39 @@ priv fn fit(room: light.Rect, size: ui.Size) -> light.Rect {
     box(room.x + (room.w - size.w * k) / 2.0, room.y + (room.h - size.h * k) / 2.0, size.w * k, size.h * k)
 }
 
+fn roomy(a: App) -> bool { a.w >= 760.0 && a.h >= 440.0 }
+
 priv fn stage(a: App) -> Layout {
     let (w, h) = (a.w, a.h)
     let s = a.player.settings
+    let small = w < 700.0
     let tight = w < 1100.0
     let free = if s.stage_queue { w - 316.0 } else { w }
     let cx = free / 2.0
-    let dock = std.f32.min(w - (if tight { 188.0 } else { 320.0 }), 860.0)
+    let dock = std.f32.min(w - (if small { 32.0 } else if tight { 188.0 } else { 320.0 }), 860.0)
     let x: f32 = if tight { 16.0 } else { (w - dock) / 2.0 }
-    let y = h - 88.0
-    let cy = y + 32.0
+    let deep: f32 = if small { 92.0 } else { 64.0 }
+    let y = h - 24.0 - deep
+    let cy = y + deep - 32.0
     let loud: f32 = if dock < 700.0 { 64.0 } else { 112.0 }
-    let tail = x + dock - loud - 24.0
-    let seek = tail - 172.0 - (x + 214.0)
+    let tail = if small { x + dock - 126.0 - loud } else { x + dock - loud - 24.0 }
+    let along = if small { box(x + 62.0, y + 24.0, dock - 128.0, 18.0) } else { box(x + 214.0, cy, tail - 386.0 - x, 18.0) }
     let wide = std.f32.min(560.0, cx * 2.0 - 40.0)
     let l = Layout {
         modes: box(w - 194.0, 8.0, 184.0, 24.0)
-        seek: box(x + 214.0, cy, seek, 18.0)
+        seek: along
         volume: box(tail, cy, loud, 18.0)
-        banner: box(cx - wide / 2.0, y - (if s.stage_eq { 236.0 } else { 50.0 }), wide, 38.0)
+        banner: box(cx - wide / 2.0, y - (if s.stage_eq && roomy(a) { 236.0 } else { 50.0 }), wide, 38.0)
         title: .Some(box(28.0, 52.0, std.f32.min(420.0, free - 48.0), 52.0))
     }
     let top = starts(a) + 26.0
     l.views = .Some(box(top, 8.0, w - 200.0 - top, 24.0))
     l.orb = box(cx, h * 0.489, std.f32.min(248.0, std.f32.min(w, h) * 0.326), 0.0)
-    l.panels.push(glass(box(x, y, dock, 64.0), 14.0, .Clear, 20.0))
+    l.panels.push(glass(box(x, y, dock, deep), 14.0, .Clear, 20.0))
     let cap: light.Cap = if dark(a) { .Clear } else { .Metal }
     l.controls = [
         dial(.Previous, x + 34.0, cy, 16.0, cap), dial(.Play, x + 82.0, cy, 22.0, .Play), dial(.Next, x + 130.0, cy, 16.0, cap)
-        tool(.Shuffle, tail - 96.0, cy), tool(.Repeat, tail - 62.0, cy), volume_icon(tail, cy)
+        tool(.Shuffle, tail - (if small { 80.0 } else { 96.0 }), cy), tool(.Repeat, tail - (if small { 50.0 } else { 62.0 }), cy), volume_icon(tail, cy)
         tool(.Equalizer, w - 108.0, cy), tool(.Queue, w - 72.0, cy), tool(.Full, w - 36.0, cy)
         tool(.Settings, starts(a), 20.0)
     ]
@@ -202,20 +208,23 @@ priv fn stage(a: App) -> Layout {
         l.title = .Some(box(64.0, 52.0, std.f32.min(420.0, free - 84.0), 52.0))
     }
     let over: light.Glass = if dark(a) { .Clear } else { .Sheet }
-    if s.stage_eq {
+    if s.stage_eq && (roomy(a) || !s.stage_queue) {
         let ew = std.f32.min(560.0, w - 32.0)
-        let e = box(std.f32.max(16.0, cx - ew / 2.0), y - 186.0, ew, 172.0)
+        let low = y - (if noticed(a) && !roomy(a) { 58.0 } else { 14.0 })
+        let tall = std.f32.min(172.0, low - 40.0)
+        let e = box(std.f32.max(16.0, cx - ew / 2.0), low - tall, ew, tall)
         l.panels.push(glass(e, 14.0, over, 22.0))
         l.eq = .Some(e)
+        if e.y < 108.0 { l.title = .None }
     }
     if s.stage_queue {
-        let low = if l.eq is .Some(e) && e.x + e.w > w - 316.0 { e.y - 12.0 } else { h - 112.0 }
+        let low = if l.eq is .Some(e) && e.x + e.w > w - 316.0 { e.y - 12.0 } else { y - 24.0 }
         let q = box(w - 316.0, 48.0, 296.0, low - 48.0)
         l.panels.push(glass(q, 14.0, over, 22.0))
         l.queue = .Some(box(q.x + 1.0, q.y + 4.0, q.w - 2.0, q.h - 8.0))
     }
     if filming(a) {
-        l.panels.push(glass(box(w - 130.0, y, 116.0, 64.0), 14.0, .Clear, 20.0))
+        if !small { l.panels.push(glass(box(w - 130.0, y, 116.0, 64.0), 14.0, .Clear, 20.0)) }
         if a.picture is .Some(size) { l.picture = .Some(fit(box(0.0, 0.0, w, h), size)) }
     } else if s.visual is .Artwork && a.art is .Some(size) {
         let side = std.f32.min(460.0, std.f32.min(w - 80.0, h - 260.0))

@@ -47,8 +47,8 @@ fn lit(a: App, act: Act) -> bool {
     match act {
         .Shuffle => a.player.queue.shuffle
         .Repeat => a.player.queue.repeat != player.Repeat.Off
-        .Browser => a.player.settings.browser && !a.player.settings.library_eq && a.w >= 860.0
-        .Equalizer => equalizer_open(a)
+        .Browser => a.player.settings.browser && !a.player.settings.library_eq && a.w >= 860.0 && enabled(a, act)
+        .Equalizer => equalizer_open(a) && enabled(a, act)
         .Queue => queue_open(a)
         .Settings => a.sheet is .Settings
         _ => false
@@ -58,7 +58,14 @@ fn lit(a: App, act: Act) -> bool {
 fn push(mut v: ui.View<Msg>, key: str, name: str, w: ui.Sizing, h: ui.Sizing, style: ui.StyleId, move msg: Msg) {
     let same = msg.clone()
     v.button_box(key, name, w, h, style, move msg)
-    v.on_input(|move e| if e.kind is .Key { key: .Space | .Enter, .. } && !e.mods.cmd { .Send(same.clone()) } else { .Pass })
+    v.on_input(|move e| {
+        match move e.kind {
+            .Key { key: .Space | .Enter, .. } => if e.mods.cmd { .Pass } else { .Send(same.clone()) }
+            .Focus => .Send(.Reach { y: e.rect.y, h: e.rect.h, field: false })
+            .Wheel { dy, .. } => .Send(.Turn { x: e.rect.x + e.x, y: e.rect.y + e.y, dy })
+            _ => .Pass
+        }
+    })
 }
 
 fn round(mut v: ui.View<Msg>, a: App, c: Control) {

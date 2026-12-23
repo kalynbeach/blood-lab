@@ -27,7 +27,7 @@ pub fn pack(handle: u64, now: f64, dt: f32, scale: f32, limiting: bool, samples:
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.app.now = now
     let playing = s.model.app.player.transport == .Playing
-    s.model.scope.observe(samples, playing, dt)
+    s.model.scope.observe(samples, panel.stirring(s.model.app), dt)
     if panel.listening(s.model.app) {
         panel.hear(mut s.model.app, s.model.scope, limiting && playing)
         s.surface.win.invalidate()

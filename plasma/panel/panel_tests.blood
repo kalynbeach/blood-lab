@@ -1,6 +1,6 @@
 namespace panel
 
-priv fn sizes() -> [(f32, f32); 7] { [(760.0, 520.0), (820.0, 560.0), (899.0, 640.0), (1099.0, 700.0), (1180.0, 760.0), (1600.0, 1000.0), (2560.0, 1440.0)] }
+priv fn sizes() -> [(f32, f32); 9] { [(480.0, 320.0), (620.0, 480.0), (760.0, 520.0), (820.0, 560.0), (899.0, 640.0), (1099.0, 700.0), (1180.0, 760.0), (1600.0, 1000.0), (2560.0, 1440.0)] }
 
 priv fn overlap(a: light.Rect, b: light.Rect) -> bool {
     a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5
@@ -28,7 +28,8 @@ test "nothing overlaps or leaves the window, and a scene stays inside the light'
             for eq in [false, true] {
                 for q in [false, true] {
                     let a = full(base, m, eq, q)
-                    a.w = if m == .Compact { 440.0 } else { w }
+                    if m == .Library && w < 760.0 { continue }
+                    a.w = if m == .Compact { std.f32.min(w - 140.0, 440.0) } else { w }
                     a.h = if m == .Compact { compact_height(a) } else { h }
                     if m == .Stage { a.player.back = .Some(.Library) }
                     let l = layout(a)
@@ -43,6 +44,7 @@ test "nothing overlaps or leaves the window, and a scene stays inside the light'
                     let parts: Vec<light.Rect> = []
                     for part in [l.side, l.browser, l.table, l.eq, l.queue] { if part is .Some(r) { parts.push(r) } }
                     parts.push(l.modes)
+                    assert l.seek.w > 60.0 && l.volume.w >= 60.0
                     if m == .Stage {
                         parts.push(l.banner)
                         if l.title is .Some(r) { parts.push(r) }
@@ -144,4 +146,62 @@ test "a saved library is listed and counted as soon as it is opened" {
     let a = App { now: 1.0 }
     install(mut a, player.load(player.save(was.player))?)
     assert a.rows == was.rows && a.counts == was.counts && a.total == was.total && a.rows.len() > 20
+}
+
+test "a menu or a sheet too tall for the window stays inside it and scrolls to its last row" {
+    let a = demo.app()
+    for i in 0..40u64 { demo.tell(mut a, .Player(.NewList { name: "Crate ${i + 1}", tracks: [] })) }
+    a.w = 760.0
+    a.h = 520.0
+    let b = bench(a)
+    demo.tell(mut b.rig.a, .Open(menu_at(.AddTo, 300.0, 300.0)))
+    b.scene.invalidate()
+    b.wait(0.1)
+    b.key(UP)
+    let last = b.at("Crate 40")
+    assert last.y > 8.0 && last.y + last.h <= 512.0
+    b.wheel(last.x + 20.0, last.y + 10.0, -5000.0)
+    let first = b.at("New Playlist…")
+    assert first.y >= 8.0 && first.y < 20.0
+    b.key(ESCAPE)
+    demo.tell(mut b.rig.a, .Draft(.Smart(.None)))
+    for i in 0..15u64 { demo.tell(mut b.rig.a, .Draft(.Add(i))) }
+    b.scene.invalidate()
+    b.wait(0.1)
+    let save = b.at("Save")
+    assert save.y + save.h <= 512.0
+    let live = b.at("Live updating")
+    assert live.y > save.y
+    let name = b.at("Name")
+    b.click(name.x + 20.0, name.y + 10.0)
+    for _ in 0..90u64 {
+        b.key(9)
+        for n in b.named() { if n.name == "Live updating" && n.id == b.scene.focused() { live = b.at("Live updating") } }
+    }
+    assert live.y + live.h <= save.y && live.y > 300.0
+    b.wheel(name.x + 20.0, 300.0, -5000.0)
+    assert (b.at("Name").y - name.y).abs() < 1.0
+    b.wheel(name.x + 20.0, 300.0, 5000.0)
+    assert b.at("Live updating").y + live.h <= save.y
+}
+
+test "a video in Stage hides its controls without being asked, and a sheet still shows over it" {
+    let a = demo.show("stage-video")
+    demo.tell(mut a, .Player(.Mode(.Library)))
+    let b = bench(a)
+    b.keys("#", ui.Mods { shift: true })
+    b.wait(2.6)
+    for _ in 0..60u64 { b.wait(0.017) }
+    assert curtain(b.rig.a) == 0.0 && !b.has("Pause")
+    b.keys(",", ui.Mods { cmd: true })
+    b.wait(0.1)
+    assert b.has("Done") && !b.has("Pause")
+}
+
+test "reduced motion holds the light still and steps the playhead once a second" {
+    let a = demo.app()
+    a.player.position_ms = 12750
+    assert stirring(a) && position_ms(a) == 12750
+    a.reduced = true
+    assert !stirring(a) && position_ms(a) == 12000
 }

@@ -10,10 +10,11 @@ fn home(a: App) -> ui.Id {
 
 fn first_control(a: App) -> Option<ui.Id> {
     let body = ui.key("plasma").child("sheet").child("at").child("body")
+    let part = body.child("roll").child("part").child("page")
     match a.sheet {
-        .Name(_) => .Some(body.child("field").child("name").child("text"))
-        .Smart(_) => .Some(body.child("name").child("name").child("text"))
-        .Info(_) => .Some(body.index(0).child("tag").child("text"))
+        .Name(_) => .Some(part.child("field").child("name").child("text"))
+        .Smart(_) => .Some(part.child("name").child("name").child("text"))
+        .Info(_) => .Some(part.index(0).child("tag").child("text"))
         .Ask(_) => .Some(body.child("feet").child("yes"))
         .Settings => .Some(body.child("done").child("yes"))
         .None => .None

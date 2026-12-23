@@ -40,6 +40,8 @@ fn equalizer(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
     let (w, h) = (e.w, e.h)
     let left: f32 = 30.0
     let step = (w - 60.0) / 11.1
+    let slim = w < 330.0
+    let grip = std.f32.min(26.0, step)
     let tall = h - 52.0
     let first = left + step * 1.6
     let x0 = first - step / 2.0
@@ -72,17 +74,17 @@ fn equalizer(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
                 let mid = 30.0 + tall / 2.0
                 fill(mut v, ui.Rect.new(x - 0.5, 36.0, 1.0, tall - 12.0), rail)
                 fill(mut v, ui.Rect.new(x - 1.0, std.f32.min(y, mid), 2.0, (y - mid).abs()), if s.eq.on { on } else { dim.scale_alpha(0.5) })
-                write(mut v, if i == 0 { "Pre" } else { names[i - 1] }, ui.Rect.new(x - 19.0, h - 23.0, 38.0, 20.0), pixel(.Center), dim)
+                if !slim || i % 2 == 1 || i == 0 { write(mut v, if i == 0 { "Pre" } else { names[i - 1] }, ui.Rect.new(x - 19.0, h - 23.0, 38.0, 20.0), pixel(.Center), dim) }
             }
             if a.limiting && s.eq.limiter { fill(mut v, ui.Rect.new(114.0, 17.0, 5.0, 5.0), k.alert, 2.5) }
             for i in 0..11u64 {
                 let x = if i == 0 { left } else { first + (i - 1).to_f32() * step }
                 let db = if i == 0 { s.eq.preamp } else { s.eq.bands[i - 1] }
                 let which = if i == 0 { Slide.Preamp } else { Slide.Band(i - 1) }
-                v.col_ix(i, pad(box(x - 13.0, 30.0, 0.0, 0.0))) { mut v =>
-                    v.stack("fader", ui.Box.fixed(26.0, tall)) { mut v =>
-                        bead(mut v, 13.0, 6.0 + (0.5 - db / 24.0) * (tall - 12.0))
-                        slider(mut v, a, which, if i == 0 { "Preamp" } else { "${names[i - 1]} Hz" }, signed(db), 26.0, tall)
+                v.col_ix(i, pad(box(x - grip / 2.0, 30.0, 0.0, 0.0))) { mut v =>
+                    v.stack("fader", ui.Box.fixed(grip, tall)) { mut v =>
+                        bead(mut v, grip / 2.0, 6.0 + (0.5 - db / 24.0) * (tall - 12.0))
+                        slider(mut v, a, which, if i == 0 { "Preamp" } else { "${names[i - 1]} Hz" }, signed(db), grip, tall)
                     }
                 }
             }
@@ -92,9 +94,10 @@ fn equalizer(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
                 push(mut v, "limiter", "Limiter", .Fixed(58.0), .Fixed(20.0), v.style(small(if s.eq.limiter { ink } else { dim.scale_alpha(0.6) }, ink, .Center)), .Player(.Limiter(!s.eq.limiter)))
                 v.describe_switch(s.eq.limiter)
             }
-            v.row("presets", ui.Box { w: .Hug, h: .Hug, gap: 8.0, pad: pad(box(w - 218.0, 9.0, 0.0, 0.0)).pad }) { mut v =>
-                push(mut v, "reset", "Reset", .Fixed(46.0), .Fixed(20.0), v.style(small(dim, ink, .Right)), .Player(.Preset("Flat")))
-                push(mut v, "preset", s.preset, .Fixed(150.0), .Fixed(20.0), v.style(small(dim, ink, .Right)), .Open(menu_at(.Presets, e.x + w - 186.0, e.y + 30.0)))
+            let wide: f32 = if slim { w - 138.0 } else { 150.0 }
+            v.row("presets", ui.Box { w: .Hug, h: .Hug, gap: 8.0, pad: pad(box(w - 14.0 - wide - (if slim { 0.0 } else { 54.0 }), 9.0, 0.0, 0.0)).pad }) { mut v =>
+                if !slim { push(mut v, "reset", "Reset", .Fixed(46.0), .Fixed(20.0), v.style(small(dim, ink, .Right)), .Player(.Preset("Flat"))) }
+                push(mut v, "preset", s.preset, .Fixed(wide), .Fixed(20.0), v.style(small(dim, ink, .Right)), .Open(menu_at(.Presets, e.x + w - 186.0, e.y + 30.0)))
                 v.describe(0u8, "Preset")
             }
         }

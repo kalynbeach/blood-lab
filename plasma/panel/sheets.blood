@@ -271,15 +271,16 @@ fn paragraph(mut v: ui.View<Msg>, text: str, r: ui.Rect, font: ui.Font, color: u
     lines.len().to_f32() * step
 }
 
-priv fn button(mut v: ui.View<Msg>, k: Look, text: str, w: f32, main: bool, on: bool, move msg: Msg) {
-    let rest = if main { k.sel } else { ui.Color.clear() }
+priv fn button(mut v: ui.View<Msg>, k: Look, text: str, w: f32, first: bool, on: bool, move msg: Msg) {
+    let main = first && on
+    let rest = if main { k.sel } else if first { k.over(sheet_color(k), k.ink, 0.07) } else { ui.Color.clear() }
     let over = if main { ui.Color.mix_srgb(k.sel, ui.Color.from_rgb(0xffffff, 1.0), 0.12) } else { k.over(sheet_color(k), k.ink, 0.1) }
     let ink = if main { k.selink } else { k.ink }
     let st = v.style(ui.Style {
         bg: .Some(rest), hover_bg: .Some(if on { over } else { rest }), color: .Some(ink), hover_color: .Some(ink), pressed_color: .Some(ink)
         radius: 7.0, font: face(13.0, if main { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Center), opacity: if on { 1.0 } else { 0.45 }
     })
-    push(mut v, if main { "yes" } else { text }, text, .Fixed(w), .Fixed(30.0), st, move msg)
+    push(mut v, if first { "yes" } else { text }, text, .Fixed(w), .Fixed(30.0), st, move msg)
     if !on { v.describe(ui.DISABLED, "") }
 }
 
@@ -295,7 +296,8 @@ priv fn entry(mut v: ui.View<Msg>, a: App, k: Look, key: str, prompt: Prompt, va
         v.field("text", prompt.name, value, ui.FieldSpec { w: .Fixed(w), h: .Fixed(26.0), style: st }) { move text => .Draft(send(text)) }
         v.on_input(|move e| {
             match move e.kind {
-                .Focus => .Send(.Typing(true))
+                .Focus => .Send(.Reach { y: e.rect.y, h: e.rect.h, field: true })
+                .Wheel { dy, .. } => .Send(.Turn { x: e.rect.x + e.x, y: e.rect.y + e.y, dy })
                 .Blur => .Send(.Typing(false))
                 .Key { key: pressed, .. } => if a.menu.is_some() { .Pass } else if pressed is .Enter { .Send(.Confirm) } else if pressed is .Escape { .Send(.Cancel) } else { .Pass }
                 _ => .Pass
@@ -344,6 +346,39 @@ priv fn sign(mut v: ui.View<Msg>, k: Look, mark: str, name: str, move msg: Msg) 
     }
 }
 
+const FEET: f32 = 46.0
+priv const PEEK: f32 = 44.0
+
+fn rolling(off: f32) -> ui.ListAt { ui.ListAt { first: 0, end: 1, anchor: 0, top: -off, sticky: .None, count: 1 } }
+
+fn thumb(mut v: ui.View<Msg>, k: Look, x: f32, h: f32, long: f32, off: f32) {
+    if long <= h + 0.5 { return }
+    let room = h - 16.0
+    let tall = std.f32.max(24.0, room * h / long)
+    v.stack("thumb", ui.Box { h: .Fill }) { mut v => fill(mut v, ui.Rect.new(x, 8.0 + (room - tall) * off / (long - h), 3.0, tall), k.over(sheet_color(k), k.ink2, 0.45), 1.5) }
+}
+
+priv fn sheet_frame(a: App) -> (f32, f32, f32, f32) {
+    let (w, h) = sheet_size(a)
+    let w = std.f32.min(w, a.w - 16.0)
+    let h = std.f32.min(h, a.h - 16.0)
+    (std.f32.floor((a.w - w) / 2.0), std.f32.floor(std.f32.max(8.0, (a.h - h) * 0.42)), w, h)
+}
+
+fn sunken(a: App, to: f32) -> f32 {
+    let (_, _, _, h) = sheet_frame(a)
+    std.f32.clamp(to, 0.0, sheet_size(a).1 - h)
+}
+
+fn reach_sheet(mut a: App, y: f32, h: f32) {
+    if a.sheet is .None || a.menu.is_some() { return }
+    let (_, top, _, tall) = sheet_frame(a)
+    let low = top + tall - FEET
+    if y >= low { return }
+    let by = if y < top + PEEK { y - top - PEEK } else if y + h > low - PEEK { y + h - low + PEEK } else { 0.0 }
+    a.sunk = sunken(a, a.sunk + by)
+}
+
 fn sheet_size(a: App) -> (f32, f32) {
     match a.sheet {
         .None => (0.0, 0.0)
@@ -357,24 +392,33 @@ fn sheet_size(a: App) -> (f32, f32) {
 
 fn sheet(mut v: ui.View<Msg>, a: App, k: Look) {
     if a.sheet is .None { return }
-    let (w, h) = sheet_size(a)
-    let w = std.f32.min(w, a.w - 16.0)
-    let x = std.f32.floor((a.w - w) / 2.0)
-    let y = std.f32.floor(std.f32.max(8.0, (a.h - h) * 0.42))
+    let (x, y, w, h) = sheet_frame(a)
+    let long = sheet_size(a).1 - FEET
+    let off = sunken(a, a.sunk)
     let veil = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x03050a, if k.linear { 0.42 } else { 0.5 })) })
     v.stack("sheet", ui.Box { h: .Fill, style: veil }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Cancel)
         v.col("at", pad(box(x, y, 0.0, 0.0))) { mut v =>
             v.stack("body", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(sheet_style(k, 12.0)) }) { mut v =>
                 v.describe_dialog()
-                match a.sheet {
-                    .None => ()
-                    .Settings => settings(mut v, a, k, w, h)
-                    .Info(s) => info(mut v, a, k, s, w, h)
-                    .Smart(d) => smart(mut v, a, k, d, x, y, w, h)
-                    .Name(n) => naming(mut v, a, k, n, w, h)
-                    .Ask(q) => question(mut v, a, k, q, w, h)
+                v.list("roll", ui.Box.fixed(w, h - FEET), rolling(off)) { mut v =>
+                    v.stack("part", ui.Box.fixed(w, long)) { mut v =>
+                        v.rect("bed", ui.Box { h: .Fill })
+                        v.on_input(|move e| if e.kind is .Wheel { dy, .. } { .Send(.Turn { x: e.rect.x + e.x, y: e.rect.y + e.y, dy }) } else { .Pass })
+                        v.stack("page", ui.Box { h: .Fill }) { mut v =>
+                            match a.sheet {
+                                .None => ()
+                                .Settings => settings(mut v, a, k, w)
+                                .Info(s) => info(mut v, a, k, s, w)
+                                .Smart(d) => smart(mut v, a, k, d, x, y - off, w)
+                                .Name(n) => naming(mut v, a, k, n, w)
+                                .Ask(q) => question(mut v, a, k, q, w)
+                            }
+                        }
+                    }
                 }
+                thumb(mut v, k, w - 7.0, h - FEET, long, off)
+                foot(mut v, a, k, w, h)
             }
         }
     }
@@ -387,46 +431,61 @@ priv fn feet(mut v: ui.View<Msg>, a: App, k: Look, w: f32, h: f32, yes: str, yw:
     }
 }
 
-priv fn naming(mut v: ui.View<Msg>, a: App, k: Look, n: Naming, w: f32, h: f32) {
-    let (head, label, yes) = match n.purpose {
-        .Create(_) => ("New Playlist", "Playlist name", "Create")
-        .Rename(_) => ("Rename Playlist", "Playlist name", "Rename")
-        .Preset => ("Save Preset", "Preset name", "Save")
-        .RenamePreset(_) => ("Rename Preset", "Preset name", "Rename")
+priv fn foot(mut v: ui.View<Msg>, a: App, k: Look, w: f32, h: f32) {
+    match a.sheet {
+        .None => ()
+        .Settings => v.col("done", pad(box(w - 100.0, h - 46.0, 0.0, 0.0))) { mut v => button(mut v, k, "Done", 80.0, true, true, .Cancel) }
+        .Info(_) => feet(mut v, a, k, w, h, "Save", 80.0)
+        .Smart(d) => {
+            let note = if d.looped { "A smart playlist can't reference itself." } else if d.matches is .Some(n) { "Matches ${tracks(n)}" } else { "Fill in every rule to see what matches." }
+            let ink = if d.looped { ui.Color.mix_srgb(k.alert, k.ink, if k.dark { 0.45 } else { 0.0 }) } else { k.ink2 }
+            v.stack("note", ui.Box { h: .Fill }) { mut v => write_in(mut v, a, note, ui.Rect.new(20.0, h - 44.0, w - 230.0, 26.0), face(12.0), ink) }
+            feet(mut v, a, k, w, h, "Save", 80.0)
+        }
+        .Name(n) => feet(mut v, a, k, w, h, match n.purpose { .Create(_) => "Create", .Rename(_) | .RenamePreset(_) => "Rename", .Preset => "Save" }, 80.0)
+        .Ask(.Remove(_)) => feet(mut v, a, k, w, h, "Remove", 84.0)
+        .Ask(.Delete(_)) => feet(mut v, a, k, w, h, "Delete Playlist", 124.0)
+        .Ask(.Clear(_)) => feet(mut v, a, k, w, h, "Clear Queue", 104.0)
+        .Ask(.Repeats { tracks: ids, .. }) => {
+            let skip = if ids.len() == 1 { "Skip" } else { "Skip Duplicates" }
+            let sw: f32 = if ids.len() == 1 { 72.0 } else { 122.0 }
+            v.row("feet", ui.Box { w: .Hug, h: .Hug, gap: 8.0, pad: pad(box(w - 100.0 - sw - 28.0, h - 46.0, 0.0, 0.0)).pad }) { mut v =>
+                button(mut v, k, skip, sw, false, true, .Decline)
+                button(mut v, k, "Add Anyway", 100.0, true, true, .Confirm)
+            }
+        }
+    }
+}
+
+priv fn naming(mut v: ui.View<Msg>, a: App, k: Look, n: Naming, w: f32) {
+    let (head, label) = match n.purpose {
+        .Create(_) => ("New Playlist", "Playlist name")
+        .Rename(_) => ("Rename Playlist", "Playlist name")
+        .Preset => ("Save Preset", "Preset name")
+        .RenamePreset(_) => ("Rename Preset", "Preset name")
     }
     write(mut v, head, ui.Rect.new(20.0, 16.0, w - 40.0, 22.0), face(15.0, ui.FACE_SEMIBOLD), k.ink)
     v.col("field", pad(box(20.0, 50.0, 0.0, 0.0))) { mut v => entry(mut v, a, k, "name", Prompt { name: label.clone(), hint: label }, n.text, w - 40.0) { move text => .Name(text) } }
-    feet(mut v, a, k, w, h, yes, 80.0)
 }
 
-priv fn question(mut v: ui.View<Msg>, a: App, k: Look, q: Question, w: f32, h: f32) {
-    let (head, body, yes, yw) = match q {
-        .Remove(ids) => ("Remove ${tracks(ids.len())} from Plasma?", "Your original files on disk will not be touched. Ratings and play counts for these tracks will be removed from Plasma.", "Remove", 84.0f32)
-        .Delete(id) => ("Delete \"${source_name(a, .List(id))}\"?", "The playlist will be deleted. Tracks inside it stay in your library.", "Delete Playlist", 124.0f32)
+priv fn question(mut v: ui.View<Msg>, a: App, k: Look, q: Question, w: f32) {
+    let (head, body) = match q {
+        .Remove(ids) => ("Remove ${tracks(ids.len())} from Plasma?", "Your original files on disk will not be touched. Ratings and play counts for these tracks will be removed from Plasma.")
+        .Delete(id) => ("Delete \"${source_name(a, .List(id))}\"?", "The playlist will be deleted. Tracks inside it stay in your library.")
         .Repeats { list, tracks: ids, twice } => {
             let list_name = source_name(a, .List(list))
             let one = ids.len() == 1 && track(a, ids[0]).is_some()
             let body = if one && track(a, ids[0]) is .Some(t) { "\"${player.title(t)}\" is already in this playlist." } else { "${grouped(twice)} of ${tracks(ids.len())} are already in \"$list_name\"." }
-            ("Already in \"$list_name\"", body, "Add Anyway", 100.0f32)
+            ("Already in \"$list_name\"", body)
         }
-        .Clear(n) => ("Clear ${grouped(n)} queued tracks?", "The current track will keep playing.", "Clear Queue", 104.0f32)
+        .Clear(n) => ("Clear ${grouped(n)} queued tracks?", "The current track will keep playing.")
     }
     write_in(mut v, a, head, ui.Rect.new(20.0, 18.0, w - 40.0, 22.0), face(15.0, ui.FACE_SEMIBOLD), k.ink)
     let _ = paragraph(mut v, body, ui.Rect.new(20.0, 48.0, w - 40.0, 20.0), face(13.0), k.ink2)
     hidden(mut v, "$head $body", 20.0)
-    if q is .Repeats { tracks: ids, .. } {
-        let skip = if ids.len() == 1 { "Skip" } else { "Skip Duplicates" }
-        let sw: f32 = if ids.len() == 1 { 72.0 } else { 122.0 }
-        v.row("feet", ui.Box { w: .Hug, h: .Hug, gap: 8.0, pad: pad(box(w - yw - sw - 28.0, h - 46.0, 0.0, 0.0)).pad }) { mut v =>
-            button(mut v, k, skip, sw, false, true, .Decline)
-            button(mut v, k, yes, yw, true, true, .Confirm)
-        }
-        return
-    }
-    feet(mut v, a, k, w, h, yes, yw)
 }
 
-priv fn info(mut v: ui.View<Msg>, a: App, k: Look, s: Info, w: f32, h: f32) {
+priv fn info(mut v: ui.View<Msg>, a: App, k: Look, s: Info, w: f32) {
     let head = if s.tracks.len() == 1 && track(a, s.tracks[0]) is .Some(t) { player.title(t) } else { tracks(s.tracks.len()) }
     write_in(mut v, a, head, ui.Rect.new(20.0, 16.0, w - 40.0, 22.0), face(15.0, ui.FACE_SEMIBOLD), k.ink)
     write(mut v, "Changes stay in Plasma. Your files are never edited.", ui.Rect.new(20.0, 38.0, w - 40.0, 18.0), face(12.0), k.ink2)
@@ -441,16 +500,13 @@ priv fn info(mut v: ui.View<Msg>, a: App, k: Look, s: Info, w: f32, h: f32) {
             entry(mut v, a, k, "tag", Prompt { name: if s.mixed[i] && !s.touched[i] { "${names[i]}, mixed" } else { names[i].clone() }, hint: if s.mixed[i] && !s.touched[i] { "Mixed" } else { "" } }, s.values[i], if i < 5 { w - 138.0 } else { 90.0 }) { move text => .Tag(i, text) }
         }
     }
-    feet(mut v, a, k, w, h, "Save", 80.0)
 }
 
-priv fn smart(mut v: ui.View<Msg>, a: App, k: Look, d: SmartDraft, x: f32, y: f32, w: f32, h: f32) {
+priv fn smart(mut v: ui.View<Msg>, a: App, k: Look, d: SmartDraft, x: f32, y: f32, w: f32) {
     write(mut v, if d.list.is_some() { "Edit Rules" } else { "New Smart Playlist" }, ui.Rect.new(20.0, 16.0, 260.0, 22.0), face(15.0, ui.FACE_SEMIBOLD), k.ink)
     write(mut v, "Match", ui.Rect.new(20.0, 86.0, 50.0, 24.0), face(13.0), k.ink)
     write(mut v, "of the following rules", ui.Rect.new(170.0, 86.0, 200.0, 24.0), face(13.0), k.ink)
     let bottom = 120.0 + d.rules.len().to_f32() * 34.0
-    let note = if d.looped { "A smart playlist can't reference itself." } else if d.matches is .Some(n) { "Matches ${tracks(n)}" } else { "Fill in every rule to see what matches." }
-    write(mut v, note, ui.Rect.new(20.0, h - 44.0, w - 230.0, 26.0), face(12.0), if d.looped { ui.Color.mix_srgb(k.alert, k.ink, if k.dark { 0.45 } else { 0.0 }) } else { k.ink2 })
     v.col("name", pad(box(20.0, 48.0, 0.0, 0.0))) { mut v => entry(mut v, a, k, "name", Prompt { name: "Name", hint: "Name" }, d.name, w - 40.0) { move text => .Name(text) } }
     v.row("match", ui.Box { w: .Hug, h: .Hug, gap: 2.0, pad: pad(box(66.0, 86.0, 0.0, 0.0)).pad }) { mut v =>
         segment(mut v, k, "All", 44.0, d.all, .Draft(.All(true)))
@@ -459,13 +515,15 @@ priv fn smart(mut v: ui.View<Msg>, a: App, k: Look, d: SmartDraft, x: f32, y: f3
     for i in 0..d.rules.len() {
         let r = d.rules[i]
         let top = 120.0 + i.to_f32() * 34.0
+        let (fw, ow): (f32, f32) = if w < 520.0 { (98.0, 104.0) } else { (122.0, 136.0) }
+        let from = fw + ow + 36.0
         v.row_ix(i, ui.Box { w: .Hug, h: .Hug, gap: 8.0, pad: pad(box(20.0, top, 0.0, 0.0)).pad }) { mut v =>
-            picker(mut v, a, k, "field", field_name(r.field), 122.0, .Field(i), x + 20.0, y + top)
-            picker(mut v, a, k, "op", ops(r.field)[r.op], 136.0, .Op(i), x + 150.0, y + top)
-            let room = w - 20.0 - 294.0 - 20.0 - 60.0
+            picker(mut v, a, k, "field", field_name(r.field), fw, .Field(i), x + 20.0, y + top)
+            picker(mut v, a, k, "op", ops(r.field)[r.op], ow, .Op(i), x + fw + 28.0, y + top)
+            let room = w - from - 100.0
             let days = r.field is .Added | .Played | .Skipped && r.op < 2
             if r.field is .List {
-                picker(mut v, a, k, "list", if r.list is .Some(id) { source_name(a, .List(id)) } else { "Choose a playlist" }, room, .ListRule(i), x + 294.0, y + top)
+                picker(mut v, a, k, "list", if r.list is .Some(id) { source_name(a, .List(id)) } else { "Choose a playlist" }, room, .ListRule(i), x + from, y + top)
             } else if r.op == ops(r.field).len() - 1 && !(r.field is .Rating | .Plays | .Skips | .Year | .Seconds) {
                 v.spacer("none", .Fixed(room), .Fixed(26.0))
             } else if r.op == 4 && r.field is .Rating | .Plays | .Skips | .Year | .Seconds {
@@ -494,10 +552,9 @@ priv fn smart(mut v: ui.View<Msg>, a: App, k: Look, d: SmartDraft, x: f32, y: f3
         }
     }
     v.col("live", pad(box(16.0, bottom + 30.0, 0.0, 0.0))) { mut v => tick(mut v, k, "Live updating", d.live, 130.0, .Draft(.Live(!d.live))) }
-    feet(mut v, a, k, w, h, "Save", 80.0)
 }
 
-priv fn settings(mut v: ui.View<Msg>, a: App, k: Look, w: f32, h: f32) {
+priv fn settings(mut v: ui.View<Msg>, a: App, k: Look, w: f32) {
     let s = a.player.settings
     write(mut v, "Settings", ui.Rect.new(20.0, 16.0, 200.0, 22.0), face(15.0, ui.FACE_SEMIBOLD), k.ink)
     let names: [str; 5] = ["Theme", "Color", "Crossfade", "Limiter", "Library"]
@@ -539,7 +596,6 @@ priv fn settings(mut v: ui.View<Msg>, a: App, k: Look, w: f32, h: f32) {
         link(mut v, k, "Add Folder to Library…", 160.0, 26.0, .Player(.ChooseFolder))
         link(mut v, k, "Add Files to Library…", 152.0, 26.0, .Player(.ChooseFiles))
     }
-    v.col("done", pad(box(w - 100.0, h - 46.0, 0.0, 0.0))) { mut v => button(mut v, k, "Done", 80.0, true, true, .Cancel) }
 }
 
 priv fn centered(mut v: ui.View<Msg>, k: Look, r: light.Rect, head: str, body: str, main: Option<(str, Msg)>, other: Option<(str, Msg)>) {
@@ -580,7 +636,7 @@ fn welcome(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
     if a.player.scan is .Some(s) {
         centered(mut v, k, r, "Scanning ${s.folder}…", "${tracks(s.seen)} so far.", .Some(("Cancel", Msg.Player(.CancelScan))), .None)
     } else if a.player.library.roots.is_empty() {
-        centered(mut v, k, r, "Your music, untouched.", "Add a folder to get started. Plasma reads your files in place and never moves, renames, or retags them.",
+        centered(mut v, k, r, "Your music, untouched.", "Add a folder to get started. Plasma reads your files in place and never moves, renames, or retags them. You can also drop audio or video files anywhere.",
             .Some(("Choose Music Folder…", Msg.Player(.ChooseFolder))), .Some(("Add Files…", Msg.Player(.ChooseFiles))))
     } else {
         centered(mut v, k, r, "Nothing in your library yet.", "Drop audio or video files anywhere, or choose a folder to import.", .Some(("Choose Music Folder…", Msg.Player(.ChooseFolder))), .None)

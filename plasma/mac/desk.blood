@@ -206,7 +206,9 @@ fn Desk.wait_ms(d: Desk) -> u64 {
 
 fn Desk.playing_now(d: Desk) -> bool { d.face.app.player.transport is .Playing }
 
-fn Desk.lively(d: Desk) -> bool { d.playing_now() || !d.scope.still || panel.moving(d.face.app) }
+priv fn Desk.stirring(d: Desk) -> bool { panel.stirring(d.face.app) || (d.playing_now() && d.film.is_some()) }
+
+fn Desk.lively(d: Desk) -> bool { d.stirring() || !d.scope.still || panel.moving(d.face.app) }
 
 priv fn Desk.drawing(d: Desk) -> bool { d.shown && (d.lively() || d.scene.wants_frame()) }
 
@@ -404,8 +406,9 @@ priv fn Desk.roll_film(mut d: Desk) -> bool needs { Paint } {
 fn Desk.observe(mut d: Desk, heard: bool, limiting: bool) {
     let dt = std.num.min(d.now_ns - d.scope_ns, 100000000).to_f32() / 1000000000.0
     d.scope_ns = d.now_ns
+    let stirs = panel.stirring(d.face.app)
     if !d.playing_now() && d.scope.still { return }
-    d.scope.observe(d.heard, d.playing_now() && heard, dt)
+    d.scope.observe(d.heard, stirs && heard, dt)
     if panel.listening(d.face.app) {
         panel.hear(mut d.face.app, d.scope, limiting && d.playing_now())
         d.scene.invalidate()

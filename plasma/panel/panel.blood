@@ -13,7 +13,7 @@ pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds
             a.pointer_x = x
             a.pointer_y = y
             a.touch[slot(act)].hot.toward(a.now, 1.0, 16.0, a.reduced)
-            wake(mut a, mut cmds)
+            wake(mut a)
         }
         .Out(act) => {
             a.touch[slot(act)].hot.toward(a.now, 0.0, 16.0, a.reduced)
@@ -33,10 +33,7 @@ pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds
         .Release => a.drag = .None
         .Leave => { a.over = .None; a.spot = .None }
         .Press { pane, key, mods } => press(mut a, pane, key, mods, mut out, mut cmds)
-        .Scroll { pane, by } => {
-            a.scroll[lane(pane)] += by
-            a.scroll[lane(pane)] = offset(a, layout(a), pane)
-        }
+        .Scroll { pane, by } => scroll(mut a, pane, by)
         .Slide { slide: which, to } => {
             a.held = .Some(which)
             slide(mut a, which, to, mut out, mut cmds)
@@ -87,6 +84,15 @@ pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds
             refresh(mut a)
         }
         .Typing(on) => a.typing = on
+        .Reach { y, h, field } => {
+            a.typing = field
+            reach_sheet(mut a, y, h)
+        }
+        .Turn { x, y, dy } => turn(mut a, x, y, dy)
+        .Filled(on) => {
+            a.full = on
+            wake(mut a)
+        }
         .Pick(pane, i) => match pane {
             .Table => {
                 let cells = columns(a, (layout(a).table ?? box(0.0, 0.0, 0.0, 0.0)).w)
@@ -98,7 +104,7 @@ pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds
         }
         .Escape => escape(mut a, mut out, mut cmds)
         .Stir { x, y } => {
-            if (a.pointer_x - x).abs() + (a.pointer_y - y).abs() > 8.0 || a.hud.to > 0.5 { wake(mut a, mut cmds) }
+            if (a.pointer_x - x).abs() + (a.pointer_y - y).abs() > 8.0 || a.hud.to > 0.5 { wake(mut a) }
             a.pointer_x = x
             a.pointer_y = y
         }
@@ -113,6 +119,7 @@ pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds
         }
         .Open(m) => a.menu = .Some(m)
         .Highlight(i) => { if a.menu is .Some(m) { a.menu = .Some(Menu { pick: .Some(i), ..m }) } }
+        .Roll(by) => { if a.menu is .Some(m) { a.menu = .Some(Menu { roll: rolled(a, choices(a, m), m.roll + by), ..m }) } }
         .MenuKey(key) => { if menu_key(mut a, key) is .Some(i) { pick_choice(mut a, i, mut out, mut cmds) } }
         .Choose(i) => pick_choice(mut a, i, mut out, mut cmds)
         .CloseMenu => a.menu = .None
@@ -127,7 +134,10 @@ pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds
             if n > 10 { a.sheet = .Ask(.Clear(n)) } else { send(mut a, .ClearQueue, mut out, mut cmds) }
         }
         .Ask(q) => a.sheet = .Ask(q)
-        .Draft(d) => edit_draft(mut a, move d)
+        .Draft(d) => {
+            if d is .Smart(_) && mode(a) != .Library { send(mut a, .Mode(.Library), mut out, mut cmds) }
+            edit_draft(mut a, move d)
+        }
         .Confirm => confirm(mut a, mut out, mut cmds)
         .Decline => {
             let old = std.mem.replace(mut a.sheet, Sheet.None)
@@ -135,7 +145,14 @@ pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds
         }
         .Cancel => a.sheet = .None
     }
-    if sheet && first_control(a) is .Some(id) { cmds.focus(id) }
+    if sheet && first_control(a) is .Some(id) {
+        a.sunk = 0.0
+        cmds.focus(id)
+    }
+    if hides(a) && !a.resting && a.hud.to > 0.5 {
+        a.resting = true
+        cmds.after(std.time.millis(2500), .Rest)
+    }
     if !sheet && a.sheet is .None { a.typing = false }
     if a.menu.is_none() && a.sheet is .None && (had || !sheet) { cmds.after(std.time.millis(0), .Home) }
     if !passing(a) { a.noted = .None } else if a.noted.is_none() {
@@ -225,7 +242,7 @@ priv fn escape(mut a: App, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
     }
     if a.player.back is .Some(m) { send(mut a, .Mode(m), mut out, mut cmds); return }
     if a.player.settings.library_eq && mode(a) == .Library { perform(mut a, .Equalizer, mut out, mut cmds); return }
-    wake(mut a, mut cmds)
+    wake(mut a)
 }
 
 fn curtain(a: App) -> f32 {
@@ -238,7 +255,9 @@ pub fn moving(a: App) -> bool {
     a.lit.moving(a.now) || a.show.moving(a.now) || a.hud.moving(a.now)
 }
 
-pub fn listening(a: App) -> bool { equalizer_open(a) }
+pub fn listening(a: App) -> bool { equalizer_open(a) && enabled(a, .Equalizer) }
+
+pub fn stirring(a: App) -> bool { a.player.transport is .Playing && !a.reduced }
 
 pub fn screening(a: App) -> bool { mode(a) == .Stage && filming(a) }
 
@@ -260,8 +279,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
                 }
             })
         }
-        if hud < 0.02 { return }
-        v.stack("face", ui.Box { h: .Fill, style: v.style(ui.Style { opacity: hud, transition: .Snap }) }) { mut v =>
+        if hud >= 0.02 { v.stack("face", ui.Box { h: .Fill, style: v.style(ui.Style { opacity: hud, transition: .Snap }) }) { mut v =>
             modes(mut v, a, l, k)
             if a.w > 700.0 && mode(a) == .Library {
                 v.col("name", pad(box(a.w / 2.0 - 60.0, 8.0, 0.0, 0.0))) { mut v =>
@@ -302,7 +320,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             welcome(mut v, a, l, k)
             banner(mut v, a, l, k)
             dragged(mut v, a, l, k)
-        }
+        } }
         sheet(mut v, a, k)
         menu(mut v, a, k)
     }

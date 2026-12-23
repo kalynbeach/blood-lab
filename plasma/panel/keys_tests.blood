@@ -109,9 +109,10 @@ test "Shift with a digit switches mode and brackets walk the visualizers" {
     b.keys("[[[")
     assert b.rig.a.player.settings.visual is .Artwork
     b.keys("f")
-    assert b.rig.a.full
+    assert !b.rig.a.full
+    demo.tell(mut b.rig.a, .Filled(true))
     b.key(ESCAPE)
-    assert !b.rig.a.full && mode(b.rig.a) == .Stage
+    assert b.rig.a.full && mode(b.rig.a) == .Stage
     b.keys("@", shift)
     assert mode(b.rig.a) == .Compact
     b.keys("v", shift)

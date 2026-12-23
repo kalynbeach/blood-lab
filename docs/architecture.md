@@ -79,6 +79,8 @@ Glass tint belongs in the shader. Metal blends in linear light and the browser i
 - The host sets `App.art` and `App.picture` to the pixel size of the bound cover and video frame, or `.None`.
 - The host sets `App.now`, an `f64` count of seconds since launch, before every `on`, `draw` and `scene`. Easing is worked out from `now` and a stored start time.
 - `panel.moving(a)` is true while the light must be redrawn for something other than sound. The host stops drawing the light when it is false and `Scope.still` is true.
+- The panel asks for full screen with `cmds.fullscreen()` and never assumes it happened. The host reports every change, however it came about, as `Msg.Filled(on)`.
+- The host feeds `Scope` sound only while `panel.stirring(a)` is true. With reduced motion it is false, so the light rests and the playhead steps once a second. A video keeps playing.
 - Native menu items for things `panel` owns arrive as their Mac key chord. Player actions arrive as `Msg.Player`.
 - A right click arrives as `Msg.Menu { x, y }` in window points. Before a pointer press the web host sets `App.mods`, with `cmd` for Command on a Mac and Control elsewhere.
 - While `panel.listening(a)` is true, the host calls `panel.hear` each frame with the `Scope` and whether the limiter has held a peak in the last tenth of a second, then draws the interface again.

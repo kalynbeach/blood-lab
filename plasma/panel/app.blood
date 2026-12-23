@@ -83,6 +83,7 @@ pub struct App {
     pointer_y: f32 = -999.0
     menu: Option<Menu> = .None
     sheet: Sheet = .None
+    sunk: f32 = 0.0
     lit: Ease = Ease {}
     show: Ease = Ease { from: 1.0, to: 1.0 }
     hud: Ease = Ease { from: 1.0, to: 1.0 }
@@ -122,9 +123,12 @@ pub enum Msg {
     ShowLost
     ResetFilters
     Typing(bool)
+    Reach { y: f32, h: f32, field: bool }
+    Turn { x: f32, y: f32, dy: f32 }
     Pick(Pane, u64)
     Escape
     Stir { x: f32, y: f32 }
+    Filled(bool)
     Rest
     Fade
     Home
@@ -133,6 +137,7 @@ pub enum Msg {
     Menu { x: f32, y: f32 }
     Open(Menu)
     Highlight(u64)
+    Roll(f32)
     Choose(u64)
     CloseMenu
     MenuKey(ui.KeyIn)
@@ -197,7 +202,9 @@ fn length_ms(a: App) -> u64 {
 }
 
 fn position_ms(a: App) -> u64 {
-    if a.scrub is .Some(k) { (length_ms(a).to_f32() * k).to_u64() } else { a.player.position_ms }
+    if a.scrub is .Some(k) { return (length_ms(a).to_f32() * k).to_u64() }
+    let at = a.player.position_ms
+    if a.reduced && a.player.transport is .Playing { at - at % 1000 } else { at }
 }
 
 fn done(a: App) -> f32 {
