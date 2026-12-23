@@ -175,7 +175,7 @@ fn smoke(dir: str, folder: str, temp: str, crew: Crew, move r: Report) -> Report
     let before = d.drawn
     d.say(.Seek(if length > 2000 { length - 2000 } else { 0 }))
     d.say(.Play)
-    let joined = d.until(crew, 20000) { d => d.drawn.joins > before.joins }
+    let joined = d.until(crew, 10000) { d => d.drawn.joins > before.joins }
     let next = d.track() == Option<player.TrackId>.Some(rows[1].track)
     r.note("gapless advance", joined && next && d.playing_now() && d.drawn.loads == before.loads, "${d.drawn.joins - before.joins} joins, ${d.drawn.loads - before.loads} reloads")
     d.walk_modes(crew, mut r)
