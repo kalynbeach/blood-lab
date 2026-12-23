@@ -1,0 +1,165 @@
+namespace player
+
+pub struct SearchKey {
+    pub text: str
+    pub artist: str
+    pub album: str
+    pub title: str
+    pub genre: str
+}
+
+fn search_key(t: Track) -> SearchKey {
+    let tag = tags(t)
+    let name = title(t)
+    let year = if tag.year == 0 { "" } else { "${tag.year}" }
+    let text = fold_text("$name ${tag.artist} ${tag.album} ${tag.album_artist} ${tag.genre} ${filename(t)} $year ${kind_name(t.file.kind)}")
+    SearchKey {
+        text
+        artist: sort_key(tag.artist, true)
+        album: sort_key(tag.album, true)
+        title: sort_key(name, true)
+        genre: sort_key(tag.genre, false)
+    }
+}
+
+pub struct Browser { pub genres: Vec<str> = [], pub artists: Vec<str> = [], pub albums: Vec<str> = [] }
+
+@derive(Copy)
+struct Row { at: u64, entry: Option<EntryId> = .None }
+
+fn source_rows(m: Model, source: Source) -> Vec<Row> {
+    let result: Vec<Row> = []
+    match source {
+        .Music => {
+            result = Vec.with_capacity(m.library.tracks.len())
+            for i in 0..m.library.tracks.len() { result.push(Row { at: i }) }
+        }
+        .List(id) => {
+            let .Some(i) = list_position(m.library, id) else { return [] }
+            match m.library.lists[i].body {
+                .Manual(entries) => {
+                    for e in entries {
+                        if position(m, e.track) is .Some(at) { result.push(Row { at, entry: .Some(e.id) }) }
+                    }
+                }
+                .Smart(s) => return smart_rows(m, s)
+            }
+        }
+    }
+    result
+}
+
+priv fn search_terms(input: str) -> Vec<str> {
+    let s = ""
+    for c in input.chars() {
+        if std.text.is_whitespace(c) { s.push(" ") }
+        else { s.push_char(c) }
+    }
+    fold_text(s).split_whitespace()
+}
+
+priv fn matches_terms(text: str, terms: Vec<str>) -> bool {
+    for term in terms {
+        if !text.contains(term) { return false }
+    }
+    true
+}
+
+priv fn selected(values: Vec<str>, value: str, empty: str) -> bool {
+    if values.is_empty() { return true }
+    if value.is_empty() { return values.contains(empty) }
+    values.contains(value)
+}
+
+priv fn filter_rows(m: Model, source: Source, f: Filter, keys: Vec<SearchKey>) -> Vec<Row> {
+    let result = source_rows(m, source)
+    let terms = search_terms(f.search)
+    if !terms.is_empty() {
+        result.retain { r => matches_terms(keys[r.at].text, terms) }
+    }
+    if !f.genres.is_empty() || !f.artists.is_empty() || !f.albums.is_empty() {
+        result.retain { r =>
+            let tag = tags(m.library.tracks[r.at])
+            selected(f.genres, tag.genre, "Unknown Genre")
+                && selected(f.artists, tag.artist, "Unknown Artist")
+                && selected(f.albums, tag.album, "Untitled Album")
+        }
+    }
+    result
+}
+
+pub fn rows(m: Model, source: Source, filter: Filter, sort: Sort) -> Vec<Item> {
+    if m.library.keys.len() != m.library.tracks.len() {
+        let indexed = m.clone()
+        reindex(mut indexed.library)
+        return rows(indexed, source, filter, sort)
+    }
+    let result = filter_rows(m, source, filter, m.library.keys)
+    sort_rows(m.library, mut result, sort)
+    result.map { r => Item { track: m.library.tracks[r.at].id, entry: r.entry } }
+}
+
+priv fn choices(values: Set<str>, empty: str, articles: bool) -> Vec<str> {
+    let names: Vec<str> = []
+    let keys: Vec<str> = []
+    let order: Vec<u64> = []
+    for v in values.items_view() {
+        if !v.is_empty() {
+            order.push(names.len())
+            names.push(v.clone())
+            keys.push(sort_key(v, articles))
+        }
+    }
+    order.sort_by { a, b => keys[a].cmp(keys[b]).then_with() { names[a].cmp(names[b]) } }
+    let sorted = order.map { i => names[i].clone() }
+    if values.contains("") { sorted.push(empty.clone()) }
+    sorted
+}
+
+priv fn add_choice(mut set: Set<str>, value: str) {
+    if !set.contains(value) { let _ = set.insert(value.clone()) }
+}
+
+pub fn browse(m: Model, source: Source, filter: Filter) -> Browser {
+    if m.library.keys.len() != m.library.tracks.len() {
+        let indexed = m.clone()
+        reindex(mut indexed.library)
+        return browse(indexed, source, filter)
+    }
+    let genres: Set<str> = Set.new()
+    let artists: Set<str> = Set.new()
+    let albums: Set<str> = Set.new()
+    let terms = search_terms(filter.search)
+    let result = source_rows(m, source)
+    for r in result {
+        if !terms.is_empty() && !matches_terms(m.library.keys[r.at].text, terms) { continue }
+        let tag = tags(m.library.tracks[r.at])
+        add_choice(mut genres, tag.genre)
+        if !selected(filter.genres, tag.genre, "Unknown Genre") { continue }
+        add_choice(mut artists, tag.artist)
+        if !selected(filter.artists, tag.artist, "Unknown Artist") { continue }
+        add_choice(mut albums, tag.album)
+    }
+    Browser {
+        genres: choices(genres, "Unknown Genre", false)
+        artists: choices(artists, "Unknown Artist", true)
+        albums: choices(albums, "Untitled Album", true)
+    }
+}
+
+priv fn intersects(selection: Vec<str>, options: Vec<str>) -> bool {
+    for s in selection {
+        if options.contains(s) { return true }
+    }
+    selection.is_empty()
+}
+
+pub fn cascade(m: Model, source: Source, mut filter: Filter) -> Browser {
+    let options = browse(m, source, filter)
+    if !intersects(filter.artists, options.artists) {
+        filter.artists.clear()
+        options = browse(m, source, filter)
+    }
+    if !intersects(filter.albums, options.albums) { filter.albums.clear() }
+    options
+}

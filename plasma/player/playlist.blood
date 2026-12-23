@@ -1,0 +1,111 @@
+namespace player
+
+fn list_position(lib: Library, id: ListId) -> Option<u64> {
+    for i in 0..lib.lists.len() {
+        if lib.lists[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn duplicates(m: Model, list: ListId, tracks: Vec<TrackId>) -> Vec<TrackId> {
+    let .Some(i) = list_position(m.library, list) else { return [] }
+    let .Manual(entries) = m.library.lists[i].body else { return [] }
+    let present: Set<TrackId> = Set.new()
+    for e in entries { let _ = present.insert(e.track) }
+    tracks.filter { id => present.contains(id) }
+}
+
+fn prune_lists(mut lib: Library, gone: Set<TrackId>) {
+    for p in mut lib.lists {
+        let body = std.mem.replace(mut p.body, Body.Manual([]))
+        p.body = match move body {
+            .Manual(entries) => {
+                entries.retain { e => !gone.contains(e.track) }
+                .Manual(entries)
+            }
+            .Smart(s) => {
+                s.frozen.retain { id => !gone.contains(id) }
+                .Smart(s)
+            }
+        }
+    }
+}
+
+priv fn append_entries(mut lib: Library, mut entries: Vec<Entry>, tracks: Vec<TrackId>, repeats: bool) {
+    let seen: Set<TrackId> = Set.new()
+    if !repeats {
+        for e in entries { let _ = seen.insert(e.track) }
+    }
+    for id in tracks {
+        if lib.index.contains(id) && (repeats || seen.insert(id)) {
+            entries.push(Entry { id: EntryId { raw: fresh(mut lib) }, track: id })
+        }
+    }
+}
+
+priv fn change_entries(mut lib: Library, list: ListId, move msg: Msg) -> bool {
+    let .Some(i) = list_position(lib, list) else { return false }
+    if lib.lists[i].body is .Smart(_) { return false }
+    let body = std.mem.replace(mut lib.lists[i].body, Body.Manual([]))
+    let .Manual(entries) = move body else { return false }
+    match move msg {
+        .AddTo { tracks, repeats, .. } => append_entries(mut lib, mut entries, tracks, repeats)
+        .RemoveFrom { entries: ids, .. } => {
+            let removed: Set<EntryId> = Set.new()
+            for id in ids { let _ = removed.insert(id) }
+            entries.retain { e => !removed.contains(e.id) }
+        }
+        .MoveIn { from, to, .. } => {
+            if from < entries.len() && to < entries.len() {
+                let i = from
+                while i < to { entries.swap(i, i + 1); i += 1 }
+                while i > to { entries.swap(i, i - 1); i -= 1 }
+            }
+        }
+        .Unrepeat(_) => {
+            let seen: Set<TrackId> = Set.new()
+            entries.retain { e => seen.insert(e.track) }
+        }
+        _ => ()
+    }
+    lib.lists[i].body = .Manual(entries)
+    true
+}
+
+fn playlist_on(mut m: Model, move msg: Msg) -> bool {
+    match msg {
+        .AddTo { list, .. } | .RemoveFrom { list, .. } | .MoveIn { list, .. } | .Unrepeat(list) =>
+            return change_entries(mut m.library, list, move msg)
+        _ => ()
+    }
+    match move msg {
+        .NewList { name, tracks } => {
+            let id = ListId { raw: fresh(mut m.library) }
+            let entries: Vec<Entry> = []
+            append_entries(mut m.library, mut entries, tracks, true)
+            m.library.lists.push(Playlist { id, name, body: .Manual(entries) })
+        }
+        .Rename { list, name } => {
+            let .Some(i) = list_position(m.library, list) else { return false }
+            m.library.lists[i].name = name
+        }
+        .Delete(list) => {
+            let .Some(_) = list_position(m.library, list) else { return false }
+            m.library.lists.retain { p => p.id != list }
+        }
+        .NewSmart { name, smart } => {
+            let id = ListId { raw: m.library.next }
+            if !valid_smart(m.library, id, smart) { return false }
+            let _ = fresh(mut m.library)
+            let body = smart_body(m, move smart)
+            m.library.lists.push(Playlist { id, name, body })
+        }
+        .EditSmart { list, smart } => {
+            let .Some(i) = list_position(m.library, list) else { return false }
+            if m.library.lists[i].body is .Manual(_) || !valid_smart(m.library, list, smart) { return false }
+            m.library.lists[i].body = smart_body(m, move smart)
+        }
+        _ => return false
+    }
+    true
+}

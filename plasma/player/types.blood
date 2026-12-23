@@ -57,6 +57,7 @@ pub struct Track {
     pub id: TrackId
     pub file: Found
     pub edits: Option<Tags> = .None
+    pub edited: u8 = 0
     pub rating: u8 = 0
     pub plays: u32 = 0
     pub skips: u32 = 0
@@ -66,6 +67,7 @@ pub struct Track {
     pub fault: Fault = .None
 }
 
+@derive(Copy)
 pub struct Entry { pub id: EntryId, pub track: TrackId }
 
 pub enum Body { Manual(Vec<Entry>), Smart(Smart) }
@@ -203,6 +205,9 @@ pub struct Library {
     pub lists: Vec<Playlist> = []
     pub index: Map<TrackId, u64> = Map.new()
     pub places: Map<str, TrackId> = Map.new()
+    pub keys: Vec<SearchKey> = []
+    pub pending: Set<TrackId> = Set.new()
+    pub started: bool = false
     pub next: u64 = 1
 }
 

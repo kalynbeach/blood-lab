@@ -1,0 +1,208 @@
+namespace player
+
+priv fn starter(mut lib: Library, move name: str, move rule: Rule, limit: Option<Limit>) {
+    let id = ListId { raw: fresh(mut lib) }
+    lib.lists.push(Playlist { id, name, body: .Smart(Smart { rules: [rule], limit }) })
+}
+
+fn starter_lists(mut lib: Library) {
+    starter(mut lib, "Recently Added", .Date { field: .Added, op: .InLastDays(30) }, .None)
+    starter(mut lib, "Top Rated", .Number { field: .Rating, op: .Above(3) }, .None)
+    starter(mut lib, "Most Played", .Number { field: .Plays, op: .Above(0) },
+        .Some(Limit { count: 25, unit: .Items, by: .MostPlayed }))
+    starter(mut lib, "Never Played", .Number { field: .Plays, op: .Is(0) }, .None)
+}
+
+priv fn text_matches(text: str, op: TextOp, value: str) -> bool {
+    if op == .IsEmpty { return text.is_empty() }
+    let folded = fold_text(text)
+    match op {
+        .Contains => folded.contains(value)
+        .Excludes => !folded.contains(value)
+        .Is => folded == value
+        .IsNot => folded != value
+        .StartsWith => folded.starts_with(value)
+        .EndsWith => folded.ends_with(value)
+        .IsEmpty => false
+    }
+}
+
+priv fn recent(date: u64, now: u64, days: u64) -> bool {
+    date <= now && now - date <= days.saturating_mul(86400000)
+}
+
+priv fn matches_rule(t: Track, rule: Rule, now: u64, members: Map<ListId, Set<TrackId>>) -> bool {
+    match rule {
+        .Text { field, op, value } => match field {
+            .Title => text_matches(tags(t).title, op, value)
+            .Artist => text_matches(tags(t).artist, op, value)
+            .Album => text_matches(tags(t).album, op, value)
+            .Genre => text_matches(tags(t).genre, op, value)
+            .Kind => text_matches(kind_name(t.file.kind), op, value)
+        }
+        .Number { field, op } => {
+            let n = match field {
+                .Rating => t.rating.to_u64()
+                .Plays => t.plays.to_u64()
+                .Skips => t.skips.to_u64()
+                .Year => tags(t).year.to_u64()
+                .Seconds => t.file.duration_ms / 1000
+            }
+            match op {
+                .Is(x) => n == x
+                .IsNot(x) => n != x
+                .Above(x) => n > x
+                .Below(x) => n < x
+                .Within { low, high } => n >= low && n <= high
+            }
+        }
+        .Date { field, op } => {
+            let date = match field {
+                .Added => t.added_ms
+                .Played => t.played_ms
+                .Skipped => t.skipped_ms
+            }
+            let never = date == 0 && field != .Added
+            match op {
+                .InLastDays(n) => !never && recent(date, now, n)
+                .NotInLastDays(n) => never || !recent(date, now, n)
+                .Before(x) => !never && date < x
+                .After(x) => !never && date > x
+                .Never => never
+            }
+        }
+        .Playlist { list, inside } => {
+            let .Some(ids) = members.get_view(list) else { return !inside }
+            ids.contains(t.id) == inside
+        }
+    }
+}
+
+priv fn apply_limit(m: Model, mut result: Vec<Row>, limit: Limit) {
+    if limit.by == .Random {
+        let rng = std.rand.seeded(m.queue.seed)
+        rng.shuffle(mut result.view_of_mut())
+    } else {
+        let sort = match limit.by {
+            .MostPlayed => Sort { column: .Plays, down: true }
+            .LeastPlayed => Sort { column: .Plays }
+            .HighestRated => Sort { column: .Rating, down: true }
+            .RecentlyAdded => Sort { column: .Added, down: true }
+            .RecentlyPlayed => Sort { column: .Played, down: true }
+            .Album => Sort { column: .Album }
+            .Artist | .Random => Sort {}
+        }
+        sort_rows(m.library, mut result, sort)
+    }
+    if limit.unit == .Items {
+        result.truncate(limit.count)
+        return
+    }
+    let left = limit.count.saturating_mul(if limit.unit == .Minutes { 60000 } else { 3600000 })
+    let count: u64 = 0
+    for r in result {
+        let ms = m.library.tracks[r.at].file.duration_ms
+        if ms > left { break }
+        left -= ms
+        count += 1
+    }
+    result.truncate(count)
+}
+
+priv fn evaluate(m: Model, s: Smart, members: Map<ListId, Set<TrackId>>) -> Vec<Row> {
+    let result: Vec<Row> = []
+    if !s.live {
+        for id in s.frozen {
+            if position(m, id) is .Some(at) { result.push(Row { at }) }
+        }
+        return result
+    }
+    let rules: Vec<Rule> = s.rules.map { rule =>
+        match rule {
+            .Text { field, op, value } => Rule.Text { field, op, value: fold_text(value) }
+            _ => rule.clone()
+        }
+    }
+    for at in 0..m.library.tracks.len() {
+        let hit = for rule in rules {
+            if matches_rule(m.library.tracks[at], rule, m.now_ms, members) != s.all { break !s.all }
+        } else { s.all }
+        if hit { result.push(Row { at }) }
+    }
+    if s.limit is .Some(limit) { apply_limit(m, mut result, limit) }
+    else { sort_rows(m.library, mut result, Sort {}) }
+    result
+}
+
+@derive(Copy)
+priv enum Visit { Enter(ListId), Leave(u64) }
+
+priv fn references(s: Smart, mut stack: Vec<Visit>) {
+    for rule in s.rules {
+        if rule is .Playlist { list, .. } { stack.push(.Enter(list)) }
+    }
+}
+
+priv fn dependencies(lib: Library, s: Smart, blocked: Option<ListId>) -> Option<Vec<u64>> {
+    let stack: Vec<Visit> = []
+    references(s, mut stack)
+    let order: Vec<u64> = []
+    if stack.is_empty() { return .Some(order) }
+    let visiting: Set<ListId> = Set.new()
+    let done: Set<ListId> = Set.new()
+    if blocked is .Some(id) { let _ = visiting.insert(id) }
+    while !stack.is_empty() {
+        let visit = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        match visit {
+            .Enter(id) => {
+                if done.contains(id) { continue }
+                if !visiting.insert(id) { return .None }
+                if list_position(lib, id) is .Some(i) {
+                    stack.push(.Leave(i))
+                    if lib.lists[i].body is .Smart(child) { references(child, mut stack) }
+                } else { let _ = done.insert(id) }
+            }
+            .Leave(i) => {
+                let _ = done.insert(lib.lists[i].id)
+                order.push(i)
+            }
+        }
+    }
+    .Some(order)
+}
+
+fn valid_smart(lib: Library, id: ListId, s: Smart) -> bool {
+    !s.rules.is_empty() && dependencies(lib, s, .Some(id)).is_some()
+}
+
+fn smart_rows(m: Model, s: Smart) -> Vec<Row> {
+    let members: Map<ListId, Set<TrackId>> = Map.new()
+    if s.live {
+        let .Some(order) = dependencies(m.library, s, .None) else { return [] }
+        for i in order {
+            let p = m.library.lists[i]
+            let ids: Set<TrackId> = Set.new()
+            match p.body {
+                .Manual(entries) => { for e in entries { let _ = ids.insert(e.track) } }
+                .Smart(child) => {
+                    let matches = evaluate(m, child, members)
+                    for r in matches { let _ = ids.insert(m.library.tracks[r.at].id) }
+                }
+            }
+            members.insert(p.id, ids)
+        }
+    }
+    evaluate(m, s, members)
+}
+
+fn smart_body(m: Model, move s: Smart) -> Body {
+    s.frozen.clear()
+    if !s.live {
+        s.live = true
+        let matches = smart_rows(m, s)
+        s.frozen = matches.map { r => m.library.tracks[r.at].id }
+        s.live = false
+    }
+    .Smart(s)
+}

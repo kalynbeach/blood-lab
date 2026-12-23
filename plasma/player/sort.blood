@@ -1,0 +1,77 @@
+namespace player
+
+fn sort_key(value: str, articles: bool) -> str {
+    let s = value.lower()
+    let start: u64 = 0
+    if articles {
+        if s.starts_with("a ") { start = 2 }
+        else if s.starts_with("an ") { start = 3 }
+        else if s.starts_with("the ") { start = 4 }
+    }
+    let key = ""
+    let i = start
+    while i < s.len() {
+        if !std.text.is_ascii_digit(s.byte(i)) { i += 1; continue }
+        key.push(s[start..i])
+        while i < s.len() && s.byte(i) == 48 { i += 1 }
+        let digits = i
+        key.push("0")
+        while i < s.len() && std.text.is_ascii_digit(s.byte(i)) { key.push("1"); i += 1 }
+        key.push("0")
+        key.push(s[digits..i])
+        start = i
+    }
+    key.push(s[start..])
+    key
+}
+
+priv fn compare_text(a: str, b: str, down: bool) -> Ordering {
+    if a.is_empty() != b.is_empty() { return if a.is_empty() { .Greater } else { .Less } }
+    if down { b.cmp(a) } else { a.cmp(b) }
+}
+
+priv fn compare_number(a: u64, b: u64, down: bool) -> Ordering {
+    if (a == 0) != (b == 0) { return if a == 0 { .Greater } else { .Less } }
+    if down { b.cmp(a) } else { a.cmp(b) }
+}
+
+priv fn primary(a: Track, b: Track, x: SearchKey, y: SearchKey, sort: Sort) -> Ordering {
+    let down = sort.down
+    match sort.column {
+        .Order => .Equal
+        .Title => compare_text(x.title, y.title, down)
+        .Artist => compare_text(x.artist, y.artist, down)
+        .Album => compare_text(x.album, y.album, down)
+        .Genre => compare_text(x.genre, y.genre, down)
+        .Kind => compare_text(kind_name(a.file.kind), kind_name(b.file.kind), down)
+        .Time => compare_number(a.file.duration_ms, b.file.duration_ms, down)
+        .Rating => compare_number(a.rating.to_u64(), b.rating.to_u64(), down)
+        .Plays => if down { b.plays.cmp(a.plays) } else { a.plays.cmp(b.plays) }
+        .Year => compare_number(tags(a).year.to_u64(), tags(b).year.to_u64(), down)
+        .Track => compare_number(tags(a).track.to_u64(), tags(b).track.to_u64(), down)
+        .Added => compare_number(a.added_ms, b.added_ms, down)
+        .Played => compare_number(a.played_ms, b.played_ms, down)
+    }
+}
+
+priv fn compare_rows(a: Track, b: Track, x: SearchKey, y: SearchKey, sort: Sort) -> Ordering {
+    let first = primary(a, b, x, y, sort)
+    if first != .Equal { return first }
+    let record = compare_text(x.album, y.album, false)
+    if record != .Equal { return record }
+    let disc = compare_number(tags(a).disc.to_u64(), tags(b).disc.to_u64(), false)
+    if disc != .Equal { return disc }
+    let number = compare_number(tags(a).track.to_u64(), tags(b).track.to_u64(), false)
+    if number != .Equal { return number }
+    compare_text(x.title, y.title, false).then(a.id.raw.cmp(b.id.raw))
+}
+
+fn sort_rows(lib: Library, mut result: Vec<Row>, sort: Sort) {
+    if sort.column == .Order {
+        if sort.down { result.reverse() }
+        return
+    }
+    result.sort_by { a, b =>
+        compare_rows(lib.tracks[a.at], lib.tracks[b.at], lib.keys[a.at], lib.keys[b.at], sort)
+    }
+}

@@ -1,19 +1,240 @@
 namespace player
 
-pub struct Browser { pub genres: Vec<str> = [], pub artists: Vec<str> = [], pub albums: Vec<str> = [] }
-
-fn library_on(mut _m: Model, move _msg: Msg, mut _out: Vec<Cmd>) {}
-
-pub fn rows(_m: Model, _source: Source, _filter: Filter, _sort: Sort) -> Vec<Item> { [] }
-
-pub fn browse(_m: Model, _source: Source, _filter: Filter) -> Browser { Browser {} }
-
 pub fn position(m: Model, id: TrackId) -> Option<u64> { m.library.index.lookup(id) }
 
-pub fn title(t: Track) -> str { t.file.tags.title.clone() }
+pub fn tags(t: Track) -> view Tags {
+    if t.edits is .Some(e) { return e }
+    t.file.tags
+}
 
-pub fn artist(t: Track) -> str { t.file.tags.artist.clone() }
+fn filename(t: Track) -> view str {
+    let path = t.file.place.path
+    let i = path.rfind("/") ?? path.len()
+    if i < path.len() { return path[i + 1..] }
+    path
+}
 
-pub fn album(t: Track) -> str { t.file.tags.album.clone() }
+pub fn title(t: Track) -> str {
+    let name = tags(t).title
+    if !name.is_empty() { return name.clone() }
+    let file = filename(t)
+    let end = file.rfind(".") ?? file.len()
+    if end == 0 { return file.to_owned() }
+    file[..end].clone()
+}
 
-pub fn genre(t: Track) -> str { t.file.tags.genre.clone() }
+pub fn artist(t: Track) -> str {
+    let a = tags(t).artist
+    if a.is_empty() { "Unknown Artist" } else { a.clone() }
+}
+
+pub fn album(t: Track) -> str {
+    let a = tags(t).album
+    if a.is_empty() { "Untitled Album" } else { a.clone() }
+}
+
+pub fn genre(t: Track) -> str {
+    let g = tags(t).genre
+    if g.is_empty() { "Unknown Genre" } else { g.clone() }
+}
+
+pub fn kind_name(k: Kind) -> str {
+    match k {
+        .Wav => "WAV"
+        .Aiff => "AIFF"
+        .Flac => "FLAC"
+        .Mp3 => "MP3"
+        .Aac => "AAC"
+        .Alac => "ALAC"
+        .Mp4 => "MP4"
+        .Mov => "MOV"
+    }
+}
+
+priv fn edit_track(mut t: Track, patch: TagEdit) {
+    let e = tags(t).to_owned()
+    if patch.title is .Some(x) { e.title = x.clone(); t.edited |= 1 }
+    if patch.artist is .Some(x) { e.artist = x.clone(); t.edited |= 2 }
+    if patch.album is .Some(x) { e.album = x.clone(); t.edited |= 4 }
+    if patch.album_artist is .Some(x) { e.album_artist = x.clone(); t.edited |= 8 }
+    if patch.genre is .Some(x) { e.genre = x.clone(); t.edited |= 16 }
+    if patch.year is .Some(x) { e.year = x; t.edited |= 32 }
+    if patch.track is .Some(x) { e.track = x; t.edited |= 64 }
+    if patch.disc is .Some(x) { e.disc = x; t.edited |= 128 }
+    if t.edited != 0 { t.edits = .Some(e) }
+}
+
+priv fn refresh_file(mut t: Track, move file: Found) {
+    t.file = file
+    t.fault = .None
+    if t.edits is .Some(old) && t.edited != 0 {
+        let e = t.file.tags.clone()
+        if t.edited & 1 != 0 { e.title = old.title.clone() }
+        if t.edited & 2 != 0 { e.artist = old.artist.clone() }
+        if t.edited & 4 != 0 { e.album = old.album.clone() }
+        if t.edited & 8 != 0 { e.album_artist = old.album_artist.clone() }
+        if t.edited & 16 != 0 { e.genre = old.genre.clone() }
+        if t.edited & 32 != 0 { e.year = old.year }
+        if t.edited & 64 != 0 { e.track = old.track }
+        if t.edited & 128 != 0 { e.disc = old.disc }
+        t.edits = .Some(e)
+    }
+}
+
+fn place_key(p: Place) -> str { "${p.root.raw}:${p.path}" }
+
+pub fn reindex(mut lib: Library) {
+    lib.index.clear()
+    lib.places.clear()
+    lib.keys.clear()
+    for i in 0..lib.tracks.len() {
+        let t = lib.tracks[i]
+        lib.index.insert(t.id, i)
+        lib.places.insert(place_key(t.file.place), t.id)
+        lib.keys.push(search_key(t))
+    }
+}
+
+fn fresh(mut lib: Library) -> u64 {
+    let id = lib.next
+    lib.next += 1
+    id
+}
+
+priv fn import_files(mut lib: Library, root: RootId, move files: Vec<Found>, now: u64) -> u64 {
+    let before = lib.tracks.len()
+    for file in move files {
+        if file.place.root != root { continue }
+        let key = place_key(file.place)
+        if lib.places.lookup(key) is .Some(id) && lib.index.lookup(id) is .Some(i) {
+            let _ = lib.pending.remove(id)
+            refresh_file(mut lib.tracks[i], move file)
+            lib.keys[i] = search_key(lib.tracks[i])
+        } else {
+            let id = TrackId { raw: fresh(mut lib) }
+            let track = Track { id, file, added_ms: now }
+            lib.index.insert(id, lib.tracks.len())
+            lib.places.insert(key, id)
+            lib.keys.push(search_key(track))
+            lib.tracks.push(track)
+        }
+    }
+    if !lib.started && !lib.tracks.is_empty() {
+        lib.started = true
+        starter_lists(mut lib)
+    }
+    lib.tracks.len() - before
+}
+
+priv fn access_notice(m: Model) -> Option<Notice> {
+    for r in m.library.roots {
+        match r.access {
+            .Ask => return .Some(.Reconnect { root: r.id, name: r.name.clone() })
+            .Reopen => return .Some(.Reopen { root: r.id, name: r.name.clone() })
+            .Ready => ()
+        }
+    }
+    .None
+}
+
+priv fn open_root(mut m: Model, move root: Root) {
+    let id = root.id
+    let found = for i in 0..m.library.roots.len() {
+        if m.library.roots[i].id == id {
+            m.library.roots[i] = root.clone()
+            break true
+        }
+    } else { false }
+
+    if !found { m.library.roots.push(root) }
+    m.library.pending.clear()
+    for t in m.library.tracks {
+        if t.file.place.root == id { let _ = m.library.pending.insert(t.id) }
+    }
+    m.scan = .Some(Scan { root: id })
+    m.notice = access_notice(m)
+}
+
+priv fn scan_event(mut m: Model, move event: Event) -> bool {
+    match move event {
+        .RootOpened(root) => open_root(mut m, move root)
+        .RootAccess { root, access } => {
+            for r in mut m.library.roots {
+                if r.id == root { r.access = access }
+            }
+            m.notice = access_notice(m)
+        }
+        .Scanning { root, seen, folder } => {
+            if m.scan is .Some(s) && s.root == root {
+                m.scan = .Some(Scan { root, seen, folder, added: s.added, unread: s.unread })
+            }
+            return false
+        }
+        .Scanned { root, files } => {
+            let .Some(s) = m.scan else { return false }
+            if s.root != root { return false }
+            let added = import_files(mut m.library, root, move files, m.now_ms)
+            m.scan = .Some(Scan { root, added: s.added + added, seen: s.seen, folder: s.folder.clone(), unread: s.unread })
+        }
+        .ScanDone { root, unread } => {
+            let .Some(s) = m.scan else { return false }
+            if s.root != root { return false }
+            for t in mut m.library.tracks {
+                if m.library.pending.contains(t.id) { t.fault = .Missing }
+            }
+            if s.added > 0 || unread > 0 { m.notice = .Some(.Added { tracks: s.added, unread }) }
+            m.library.pending.clear()
+            m.scan = .None
+        }
+        _ => return false
+    }
+    true
+}
+
+fn library_on(mut m: Model, move msg: Msg, mut out: Vec<Cmd>) {
+    if m.library.keys.len() != m.library.tracks.len() { reindex(mut m.library) }
+    match move msg {
+        .ChooseFolder => { out.push(.ChooseFolder); return }
+        .ChooseFiles => { out.push(.ChooseFiles); return }
+        .Reconnect(id) => { out.push(.Reconnect(id)); return }
+        .Reveal(id) => {
+            if position(m, id) is .Some(i) { out.push(.Reveal(m.library.tracks[i].file.place.clone())) }
+            return
+        }
+        .CancelScan => {
+            if m.scan.is_none() { return }
+            m.scan = .None
+            m.library.pending.clear()
+            out.push(.CancelScan)
+        }
+        .Host(event) => { if !scan_event(mut m, move event) { return } }
+        .Rate { tracks, stars } => {
+            if stars > 5 { return }
+            for id in tracks {
+                if position(m, id) is .Some(i) { m.library.tracks[i].rating = stars }
+            }
+        }
+        .Edit { tracks, tags } => {
+            for id in tracks {
+                if position(m, id) is .Some(i) {
+                    edit_track(mut m.library.tracks[i], tags)
+                    m.library.keys[i] = search_key(m.library.tracks[i])
+                }
+            }
+        }
+        .Remove(ids) => {
+            let gone: Set<TrackId> = Set.new()
+            for id in ids {
+                let _ = gone.insert(id)
+                let _ = m.library.pending.remove(id)
+            }
+            m.library.tracks.retain { t => !gone.contains(t.id) }
+            reindex(mut m.library)
+            prune_lists(mut m.library, gone)
+        }
+        other => { if !playlist_on(mut m, move other) { return } }
+    }
+    queue_changed(mut m, mut out)
+    m.dirty = true
+    out.push(.Save)
+}
