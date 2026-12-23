@@ -26,6 +26,7 @@ priv enum Event {
     Nudge { ms: i64 }
     Cancel
     Menu { x: f32, y: f32 }
+    Filled { on: bool }
 }
 
 priv fn say(mut s: State, move msg: panel.Msg) { ui.dispatch_with(mut s.surface.win, mut s.model, move msg, draw, update) }
@@ -66,6 +67,7 @@ priv fn event(mut s: State, move e: Event) {
         .Nudge { ms } => .Nudge(ms)
         .Cancel => .CancelScan
         .Menu { x, y } => { say(mut s, .Menu { x, y }); return }
+        .Filled { on } => { say(mut s, .Filled(on)); return }
     }
     deliver(mut s, move msg)
 }

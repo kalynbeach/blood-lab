@@ -155,6 +155,7 @@ async function open({ wasm, handle }, send, resize) {
   surface.dataset.mode = 'Library'
   preferences()
   dark.onchange = reduced.onchange = preferences
+  document.addEventListener('fullscreenchange', () => notify({ type: 'Filled', on: !!document.fullscreenElement }))
   watchScale()
   keys(send)
   surface.addEventListener('contextmenu', e => {
