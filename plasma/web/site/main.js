@@ -61,6 +61,9 @@ function keys(send, notify) {
     } else if (e.key === ' ' && e.target.matches?.('button')) {
       e.preventDefault()
       if (!e.repeat) e.target.click()
+    } else if (e.shiftKey && e.code === 'KeyV') {
+      e.preventDefault()
+      if (!e.repeat) send(EV.key, 2, 118)
     } else if (Object.hasOwn(special, e.key)) {
       e.preventDefault()
       send(EV.key, e.shiftKey ? 2 : 0, special[e.key])
@@ -89,6 +92,7 @@ async function open({ wasm, handle }, send, resize) {
     if (!wasm.plasma_event(handle, performance.now() / 1000, BigInt(Date.now()), ...write(JSON.stringify(event)))) {
       throw Error('Invalid player event ' + event.type)
     }
+    if (event.type === 'Position') store.progress()
     if (ready) drain(event.type === 'Access')
     invalidate()
   }

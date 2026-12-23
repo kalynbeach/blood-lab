@@ -8,7 +8,7 @@ function database() {
 }
 
 export async function storage({ restore, snapshot, notify, warning }) {
-  let last = -Infinity, hiding = false, retrying = false
+  let last = -Infinity, closing, retrying = false, progressed = false
   let db, revision = 0, good, timer, blocked = false, pending = false, writing = false
   const handles = new Map()
   try {
@@ -55,7 +55,9 @@ export async function storage({ restore, snapshot, notify, warning }) {
     writing = true
     last = performance.now()
     try {
-      const latest = { text: snapshot(), handles: new Map(handles) }
+      const latest = closing ?? { text: snapshot(), handles: new Map(handles) }
+      closing = null
+      progressed = false
       const tx = db.transaction('library', 'readwrite')
       const store = tx.objectStore('library')
       const read = store.get('state')
@@ -94,11 +96,18 @@ export async function storage({ restore, snapshot, notify, warning }) {
   function save() {
     if (blocked) return
     pending = true
-    if (hiding || document.hidden) flush()
+    if (closing || document.hidden) flush()
     else if (!timer && !writing) timer = setTimeout(flush, Math.max(300, last + 1000 - performance.now()))
   }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) flush() })
-  window.addEventListener('pagehide', () => { hiding = true; flush() })
-  window.addEventListener('pageshow', () => { hiding = false })
-  return { handles, save }
+  function hide() {
+    if (blocked) return
+    pending ||= progressed
+    flush()
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) hide() })
+  window.addEventListener('pagehide', event => {
+    hide()
+    if (writing && pending && !event.persisted) closing = { text: snapshot(), handles: new Map(handles) }
+  })
+  return { handles, save, progress() { progressed = true } }
 }
