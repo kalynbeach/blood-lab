@@ -1,0 +1,205 @@
+namespace web_audio
+
+priv const FAILED: u32 = 0
+priv const READ: u32 = 1
+priv const READY: u32 = 2
+priv const PACKETS: u32 = 3
+priv const END: u32 = 4
+
+priv fn put_span(mut out: [f64], span: media.Span) -> u32 {
+    out[0] = span.at.to_f64()
+    out[1] = span.len.to_f64()
+    READ
+}
+
+@export("source_new")
+pub fn source_new(name: [u8], size: f64) -> u64 {
+    std.hot.box_new<Source>(Source.new(std.text.from_utf8_slice(name) ?? "", size.to_u64()))
+}
+
+@export("source_free")
+pub fn source_free(handle: u64) -> bool { std.hot.try_box_drop<Source>(handle) }
+
+@export("source_open")
+pub fn source_open(handle: u64, bytes: [u8], mut out: [f64]) -> u32 {
+    let s = std.hot.box_take<Source>(handle)
+    defer { std.hot.box_put<Source>(handle, move s) }
+    try {
+        if s.open(bytes)? is .Some(span) { return put_span(mut out, span) }
+        READY
+    } catch { media.Unreadable { .. } => FAILED }
+}
+
+@export("source_shape")
+pub fn source_shape(handle: u64, mut out: [f64]) {
+    let s = std.hot.box_take<Source>(handle)
+    defer { std.hot.box_put<Source>(handle, move s) }
+    let shape = s.shape()
+    out[0] = shape.kind.to_f64()
+    out[1] = shape.rate.to_f64()
+    out[2] = shape.channels.to_f64()
+    out[3] = shape.frames.to_f64()
+    out[4] = shape.trim.to_f64()
+}
+
+priv fn copy(from: [u8], mut to: [u8]) -> u32 {
+    let n = std.num.min(from.len(), to.len())
+    for i in 0..n { to[i] = from[i] }
+    n.to_u32()
+}
+
+@export("source_codec")
+pub fn source_codec(handle: u64, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<Source>(handle)
+    defer { std.hot.box_put<Source>(handle, move s) }
+    if s.body is .Packets(d) && d.info is .Some(i) { return copy(std.bytes.of_str(i.codec), mut out) }
+    0
+}
+
+@export("source_config")
+pub fn source_config(handle: u64, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<Source>(handle)
+    defer { std.hot.box_put<Source>(handle, move s) }
+    if s.body is .Packets(d) && d.info is .Some(i) { return copy(i.config, mut out) }
+    0
+}
+
+@export("source_seek")
+pub fn source_seek(handle: u64, frame: f64) {
+    let s = std.hot.box_take<Source>(handle)
+    defer { std.hot.box_put<Source>(handle, move s) }
+    s.seek(frame.to_u64())
+}
+
+@export("source_pull")
+pub fn source_pull(handle: u64, bytes: [u8], mut left: [f32], mut right: [f32], mut out: [f64]) -> u32 {
+    let s = std.hot.box_take<Source>(handle)
+    defer { std.hot.box_put<Source>(handle, move s) }
+    try {
+        match s.pull(bytes, mut left, mut right)? {
+            .Read(span) => put_span(mut out, span)
+            .Pcm(n) => {
+                out[0] = n.to_f64()
+                READY
+            }
+            .Packets(packets) => {
+                let n = std.num.min(packets.len(), (out.len() - 1) / 3)
+                out[0] = n.to_f64()
+                for i in 0..n {
+                    out[3 * i + 1] = packets[i].span.at.to_f64()
+                    out[3 * i + 2] = packets[i].span.len.to_f64()
+                    out[3 * i + 3] = packets[i].frames.to_f64()
+                }
+                PACKETS
+            }
+            .End => END
+        }
+    } catch { media.Unreadable { .. } => FAILED }
+}
+
+@export("source_fold")
+pub fn source_fold(channels: u32, mut weights: [f32]) { fold(channels.to_u64(), mut weights) }
+
+@export("output_new")
+pub fn output_new() -> u64 { std.hot.box_new<Output>(Output.new()) }
+
+@export("output_reset")
+pub fn output_reset(handle: u64) {
+    let o = std.hot.box_take<Output>(handle)
+    defer { std.hot.box_put<Output>(handle, move o) }
+    o.reset()
+}
+
+priv fn equalize(mut m: sound.Mixer, settings: [f32]) {
+    let bands = [0.0f32; 10]
+    for i in 0u64..10 { bands[i] = settings[3 + i] }
+    m.equalize(settings[0] != 0.0, settings[2], bands, settings[1] != 0.0)
+}
+
+@export("output_equalize")
+pub fn output_equalize(handle: u64, settings: [f32]) {
+    let o = std.hot.box_take<Output>(handle)
+    defer { std.hot.box_put<Output>(handle, move o) }
+    equalize(mut o.mixer, settings)
+}
+
+@export("output_join")
+pub fn output_join(handle: u64, fade: u32) {
+    let o = std.hot.box_take<Output>(handle)
+    defer { std.hot.box_put<Output>(handle, move o) }
+    o.mixer.join(fade.to_u64())
+}
+
+priv fn slot(next: bool) -> sound.Slot { if next { .Next } else { .Now } }
+
+@export("output_start")
+pub fn output_start(handle: u64, next: bool, rate: u32, at: f64) -> f64 {
+    let o = std.hot.box_take<Output>(handle)
+    defer { std.hot.box_put<Output>(handle, move o) }
+    o.start(slot(next), rate, at.to_u64()).to_f64()
+}
+
+@export("output_feed")
+pub fn output_feed(handle: u64, next: bool, left: [f32], right: [f32]) -> u32 {
+    let o = std.hot.box_take<Output>(handle)
+    defer { std.hot.box_put<Output>(handle, move o) }
+    o.feed(slot(next), left, right).to_u32()
+}
+
+@export("output_finish")
+pub fn output_finish(handle: u64, next: bool) {
+    let o = std.hot.box_take<Output>(handle)
+    defer { std.hot.box_put<Output>(handle, move o) }
+    o.finish(slot(next))
+}
+
+@export("output_splice")
+pub fn output_splice(handle: u64) {
+    let o = std.hot.box_take<Output>(handle)
+    defer { std.hot.box_put<Output>(handle, move o) }
+    o.splice()
+}
+
+@export("output_drop_next")
+pub fn output_drop_next(handle: u64) {
+    let o = std.hot.box_take<Output>(handle)
+    defer { std.hot.box_put<Output>(handle, move o) }
+    o.drop_next()
+}
+
+@export("output_held")
+pub fn output_held(handle: u64) -> u32 {
+    let o = std.hot.box_take<Output>(handle)
+    defer { std.hot.box_put<Output>(handle, move o) }
+    o.held().to_u32()
+}
+
+@export("output_render")
+pub fn output_render(handle: u64, mut lr: [f32], mut out: [u32]) {
+    let o = std.hot.box_take<Output>(handle)
+    defer { std.hot.box_put<Output>(handle, move o) }
+    let done = o.render(mut lr)
+    out[0] = done.frames.to_u32()
+    out[1] = if done.advanced is .Some(at) { at.to_u32() + 1 } else { 0 }
+    out[2] = if done.ended { 1 } else { 0 }
+}
+
+@export("output_length")
+pub fn output_length(frames: f64, rate: u32) -> f64 { length(frames.to_u64(), rate.to_u64()).to_f64() }
+
+@export("strip_new")
+pub fn strip_new() -> u64 { std.hot.box_new<Strip>(Strip { mixer: sound.Mixer.new() }) }
+
+@export("strip_equalize")
+pub fn strip_equalize(handle: u64, settings: [f32]) {
+    let s = std.hot.box_take<Strip>(handle)
+    defer { std.hot.box_put<Strip>(handle, move s) }
+    equalize(mut s.mixer, settings)
+}
+
+@export("strip_run")
+pub fn strip_run(handle: u64, mut lr: [f32]) {
+    let s = std.hot.box_take<Strip>(handle)
+    defer { std.hot.box_put<Strip>(handle, move s) }
+    s.run(mut lr)
+}

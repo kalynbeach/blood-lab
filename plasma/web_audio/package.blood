@@ -1,0 +1,11 @@
+Package {
+    name: "web_audio"
+    caps: [.Fs]
+    deps: [
+        Dep { name: "audio", source: .Blood, caps: [.Fs] }
+        Dep { name: "flac", source: .Blood }
+        Dep { name: "media", source: .Path { path: "../media" } }
+        Dep { name: "sound", source: .Path { path: "../sound" }, caps: [.Fs] }
+    ]
+    ffi: Ffi { symbols: ["source_*", "output_*", "strip_*"] }
+}

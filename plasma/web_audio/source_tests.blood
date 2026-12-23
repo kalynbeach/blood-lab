@@ -1,0 +1,161 @@
+namespace web_audio
+
+priv struct Played { left: Vec<f32>, right: Vec<f32> }
+
+priv fn opened(file: [u8]) -> Source fails { media.Unreadable } {
+    let s = Source.new("Example", file.len())
+    let span = s.open([])?
+    while span is .Some(at) { span = s.open(file[at.at..at.at + at.len])? }
+    s
+}
+
+priv fn played(mut s: Source, file: [u8]) -> Played fails { media.Unreadable } {
+    let out = Played { left: [], right: [] }
+    let left = Vec.filled(65536, 0.0f32)
+    let right = Vec.filled(65536, 0.0f32)
+    let span = media.Span { at: 0, len: 0 }
+    loop {
+        match s.pull(file[span.at..span.at + span.len], mut left, mut right)? {
+            .Read(at) => {
+                assert at.at + at.len <= file.len()
+                span = at
+            }
+            .Pcm(n) => {
+                for i in 0..n {
+                    out.left.push(left[i])
+                    out.right.push(right[i])
+                }
+                span = media.Span { at: 0, len: 0 }
+            }
+            .Packets(_) => fail bad("packets")
+            .End => return out
+        }
+    }
+}
+
+priv fn noise(i: u64) -> i64 { ((i * 7919 + 13) % 24001).to_i64() - 12000 }
+
+priv fn flac_file(frames: u64, depth: u8) -> Vec<u8> fails { flac.Error } {
+    let pcm = std.bytes.Bytes.new()
+    for i in 0..2 * frames {
+        let v = (noise(i) + 0x100_0000).to_u32()
+        if depth == 16 { pcm.push_u16_le((v & 0xffff).to_u16()) } else { pcm.push_u24_le(v & 0xff_ffff) }
+    }
+    flac.encode(flac.Format { sample_rate: 44100, channels: 2, bits_per_sample: depth }, pcm.view_of())?
+}
+
+test "WAV reads mono, skips unknown chunks and clamps a stream with no length" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("RIFF")
+    b.push_u32_le(0xffff_ffff)
+    b.push_str("WAVEjunk")
+    b.push_u32_le(3)
+    b.push_u32_le(0)
+    b.push_str("fmt ")
+    b.push_u32_le(16)
+    b.push_u16_le(1)
+    b.push_u16_le(1)
+    b.push_u32_le(22050)
+    b.push_u32_le(44100)
+    b.push_u16_le(2)
+    b.push_u16_le(16)
+    b.push_str("data")
+    b.push_u32_le(0xffff_ffff)
+    for v in [16384u16, 49152, 32768] { b.push_u16_le(v) }
+    let s = opened(b.view_of())?
+    assert s.shape() == Shape { kind: 1, rate: 22050, channels: 1, frames: 3 }
+    let out = played(mut s, b.view_of())?
+    assert out.left == [0.5f32, -0.5, -1.0]
+    assert out.right == out.left
+    s.seek(2)
+    assert played(mut s, b.view_of())?.left == [-1.0f32]
+}
+
+test "AIFF reads big-endian 24-bit stereo and its extended sample rate" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("FORM")
+    b.push_u32_be(0)
+    b.push_str("AIFFCOMM")
+    b.push_u32_be(18)
+    b.push_u16_be(2)
+    b.push_u32_be(2)
+    b.push_u16_be(24)
+    b.push_u16_be(0x400e)
+    b.push_u64_be(44100u64 << 48)
+    b.push_str("SSND")
+    b.push_u32_be(20)
+    b.push_u64_be(0)
+    for v in [0x40_0000u32, 0xc0_0000, 0x20_0000, 0x80_0000] { b.push_u24_be(v) }
+    let s = opened(b.view_of())?
+    assert s.shape() == Shape { kind: 1, rate: 44100, channels: 2, frames: 2 }
+    let out = played(mut s, b.view_of())?
+    assert out.left == [0.5f32, 0.25] && out.right == [-0.5f32, -1.0]
+}
+
+test "surround folds to stereo without clipping and leaves the low-frequency channel out" {
+    for channels in [3u64, 4, 5, 6, 7, 8] {
+        let w = [0.0f32; 16]
+        fold(channels, mut w)
+        let left = 0.0f32
+        let right = 0.0f32
+        for c in 0..channels {
+            left += w[2 * c]
+            right += w[2 * c + 1]
+        }
+        assert std.f32.abs(left - 1.0) < 0.000001 && std.f32.abs(right - 1.0) < 0.000001
+        assert w[1] == 0.0 && w[2] == 0.0
+        if channels >= 6 { assert w[6] == 0.0 && w[7] == 0.0 }
+    }
+}
+
+test "FLAC streams bit for bit and seeks to the exact frame" {
+    for depth in [16u8, 24] {
+        let frames = 200_003u64
+        let file = flac_file(frames, depth)?
+        let s = opened(file)?
+        let scale = if depth == 16 { 32768.0f32 } else { 8388608.0 }
+        let whole = played(mut s, file)?
+        assert whole.left.len() == frames
+        for i in 0..frames {
+            assert whole.left[i] == noise(2 * i).to_f32() / scale
+            assert whole.right[i] == noise(2 * i + 1).to_f32() / scale
+        }
+        for at in [1u64, 4095, 4096, 100_001, 199_999, 200_002, 200_003] {
+            s.seek(at)
+            let rest = played(mut s, file)?
+            assert rest.left.len() == frames - at
+            if at < frames { assert rest.left[0] == whole.left[at] && rest.right[0] == whole.right[at] }
+        }
+    }
+}
+
+test "FLAC without a length finds it, and a damaged frame plays as silence in place" {
+    let file = flac_file(40_000, 16)?
+    let clean = opened(file)?
+    let whole = played(mut clean, file)?
+    for i in 21u64..26 { file[i] = if i == 21 { file[i] & 0xf0 } else { 0 } }
+    let s = opened(file)?
+    assert s.shape().frames == 40_000
+    let middle = file.len() / 2
+    for i in middle..middle + 40 { file[i] = file[i] ^ 0x5a }
+    let out = played(mut s, file)?
+    assert out.left.len() == 40_000
+    let wrong = 0u64
+    for i in 0u64..40_000 {
+        if out.left[i] == whole.left[i] { continue }
+        assert out.left[i] == 0.0
+        wrong += 1
+    }
+    assert wrong > 0 && wrong <= 8192
+}
+
+test "surround FLAC is handed to the browser whole" {
+    let file = flac_file(9000, 16)?
+    file[20] = file[20] | 10
+    assert opened(file.view_of())?.shape().kind == 3
+}
+
+test "text pretending to be music is refused" {
+    let refused = (try opened(std.bytes.of_str("RIFF0000WAVEnothing to hear in this file at all"))).is_err()
+    assert refused
+}
