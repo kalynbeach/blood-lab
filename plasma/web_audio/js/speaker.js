@@ -16,7 +16,7 @@ export class Speaker {
   constructor(wire, { pinned }) {
     this.#wire = wire
     this.#pinned = pinned
-    for (const type of GESTURES) addEventListener(type, () => { if (this.#wanted || !pinned) this.#open() }, { capture: true, passive: true })
+    for (const type of GESTURES) addEventListener(type, () => this.#open(), { capture: true, passive: true })
     document.addEventListener("visibilitychange", () => { if (!document.hidden) this.#wake() })
     navigator.mediaDevices?.addEventListener("devicechange", () => setTimeout(() => this.#check(), WATCH_MS))
   }
