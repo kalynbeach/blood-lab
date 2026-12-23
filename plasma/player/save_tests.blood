@@ -1,0 +1,125 @@
+namespace player
+
+priv fn generated_model(mut rng: std.rand.Rng, i: u64) -> Model {
+    let m = library_fixture()
+    let kinds = [Kind.Wav, .Aiff, .Flac, .Mp3, .Aac, .Alac, .Mp4, .Mov]
+    let faults = [Fault.None, .Missing, .Unsupported]
+    let modes = [Mode.Library, .Compact, .Stage]
+    let hues = [Hue.Blue, .Astral, .Phosphor, .Flame, .Magenta, .Gold]
+    let themes = [Theme.System, .Light, .Dark]
+    let visuals = [Visual.Veil, .Ripple, .Phase, .Lattice, .Trace, .Filament, .Orb, .Artwork]
+    let access = [Access.Ready, .Ask, .Reopen]
+    let repeat = [Repeat.Off, .One, .All]
+    let columns = [Column.Order, .Title, .Artist, .Album, .Genre, .Kind, .Time, .Rating, .Plays, .Year, .Track, .Added, .Played]
+    let id = m.library.tracks[0].id
+    let title = "燈\n\t\"|:🪐 $i"
+    library_msg(mut m, .Edit { tracks: [id], tags: TagEdit { title: .Some(title.clone()), album: .Some("") } })
+    library_msg(mut m, .NewList { name: title.clone(), tracks: [id, id] })
+    let list = m.library.lists[4].id
+    let units = [LimitUnit.Items, .Minutes, .Hours]
+    let order = [LimitBy.Random, .RecentlyAdded, .MostPlayed, .LeastPlayed, .HighestRated, .RecentlyPlayed, .Artist, .Album]
+    let fields = [TextField.Title, .Artist, .Album, .Genre, .Kind]
+    let ops = [TextOp.Contains, .Excludes, .Is, .IsNot, .StartsWith, .EndsWith, .IsEmpty]
+    let smart = Smart {
+        live: i % 2 == 0, all: i % 3 == 0
+        rules: [
+            .Text { field: fields[i % 5], op: ops[i % 7], value: title.clone() }
+            .Number { field: .Year, op: .Within { low: 2000, high: 2030 } }
+            .Date { field: .Skipped, op: .Never }
+            .Playlist { list, inside: true }
+        ]
+        limit: .Some(Limit { unit: units[i % 3], by: order[i % 8], count: rng.below(100) })
+    }
+    library_msg(mut m, .NewSmart { name: "", smart })
+    for t in mut m.library.tracks {
+        t.rating = rng.below(6).to_u8()
+        t.plays = rng.next().to_u32()
+        t.skips = rng.next().to_u32()
+        t.played_ms = rng.next()
+        t.skipped_ms = rng.next()
+        t.file.kind = kinds[i % 8]
+        t.fault = faults[i % 3]
+        t.file.video = i % 2 == 0
+    }
+    m.library.roots[0].access = access[i % 3]
+    m.library.extensions = std.rand.stream_bytes(rng.next(), i)
+    m.queue.source = .List(list)
+    m.queue.base = ordered_list(m, list)
+    m.queue.order = m.queue.base.clone()
+    m.queue.current = .Some(m.queue.order[0])
+    m.queue.cursor = .Some(0)
+    m.queue.history = m.queue.order.clone()
+    m.queue.up_next = m.queue.order.clone()
+    m.queue.repeat = repeat[i % 3]
+    m.queue.seed = rng.next()
+    m.queue.shuffle = i % 2 == 0
+    m.queue.stop_after = i % 3 == 0
+    m.transport = .Playing
+    m.position_ms = rng.below(30000)
+    m.duration_ms = 30000
+    m.heard_ms = rng.next()
+    m.counted = i % 2 == 0
+    m.settings.mode = modes[i % 3]
+    m.settings.hue = hues[i % 6]
+    m.settings.theme = themes[i % 3]
+    m.settings.visual = visuals[i % 8]
+    m.settings.volume = rng.unit_f32()
+    m.settings.sort = Sort { column: columns[i % 13], down: i % 2 == 0 }
+    m.settings.eq.preamp = rng.range_f32(-12.0, 12.0)
+    for band in mut m.settings.eq.bands { band = rng.range_f32(-12.0, 12.0) }
+    m.settings.presets.push(Preset { name: title, preamp: -2.5, bands: m.settings.eq.bands })
+    m.back = .Some(modes[(i + 1) % 3])
+    m.notice = .Some(match i % 7 {
+        0 => Notice.Halted
+        1 => .Full
+        2 => .Added { tracks: rng.next(), unread: 0 }
+        3 => .Missing { title: "" }
+        4 => .Damaged { title: "🌀" }
+        5 => .Reconnect { root: sample_root().id, name: "🎛" }
+        _ => .Reopen { root: sample_root().id, name: "☉" }
+    })
+    m
+}
+
+test "seeded libraries preserve each byte except autoplay and restore derived indexes" {
+    let rng = std.rand.seeded(12345123)
+    let first = save(Model {})
+    assert save(load(first)?) == first
+    for i in 0..64 {
+        let m = generated_model(mut rng, i)
+        let restored = load(save(m))?
+        assert restored.transport == .Paused && restored.position_ms == m.position_ms
+        assert restored.settings.eq == m.settings.eq && restored.queue.order == m.queue.order
+        assert restored.library.extensions == m.library.extensions
+        assert rows(restored, .Music, Filter { search: "燈" }, Sort {}).len() == 1
+        m.transport = .Paused
+        assert save(restored) == save(m)
+    }
+}
+
+priv fn rejected_save(s: str) -> bool {
+    try {
+        let _ = load(s)?
+        false
+    } catch { Corrupt { reason } => !reason.is_empty() }
+}
+
+test "load rejects damaged truncated unknown and hostile data even with a valid checksum" {
+    let text = save(library_fixture())
+    for i in 0..text.len() { assert rejected_save(text[..i]) }
+    assert rejected_save("Plasma/1:☉")
+    assert rejected_save(text.replace("Plasma/1:", "Plasma/2:"))
+    let rng = std.rand.seeded(789)
+    for i in 0..512 {
+        let data = std.rand.stream_bytes(rng.next(), i)
+        let crc = std.hash.crc32(data)
+        bind.put_le(mut data.items, crc.to_u64(), 4)
+        assert rejected_save("Plasma/1:${std.enc.base64_str(data, .Standard)}")
+    }
+    let m = library_fixture()
+    m.library.tracks[0].rating = 6
+    assert rejected_save(save(m))
+    m.library.tracks[0].rating = 0
+    m.queue.cursor = .Some(std.u64.MAX)
+    assert rejected_save(save(m))
+}

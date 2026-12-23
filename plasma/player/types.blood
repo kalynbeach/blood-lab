@@ -1,27 +1,27 @@
 namespace player
 
-@derive(Copy, Eq, Hash)
+@derive(Copy, Eq, Hash, Ord, bind.Pack)
 pub struct TrackId { pub raw: u64 }
 
-@derive(Copy, Eq, Hash)
+@derive(Copy, Eq, Hash, bind.Pack)
 pub struct ListId { pub raw: u64 }
 
-@derive(Copy, Eq, Hash)
+@derive(Copy, Eq, Hash, bind.Pack)
 pub struct EntryId { pub raw: u64 }
 
-@derive(Copy, Eq, Hash)
+@derive(Copy, Eq, Hash, bind.Pack)
 pub struct RootId { pub raw: u64 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum Kind { Wav, Aiff, Flac, Mp3, Aac, Alac, Mp4, Mov }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum Fault { None, Missing, Unsupported }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum Access { Ready, Ask, Reopen }
 
-@derive(Eq)
+@derive(Eq, bind.Pack)
 pub struct Tags {
     pub title: str = ""
     pub artist: str = ""
@@ -33,9 +33,10 @@ pub struct Tags {
     pub disc: u32 = 0
 }
 
-@derive(Eq)
+@derive(Eq, bind.Pack)
 pub struct Place { pub root: RootId, pub path: str }
 
+@derive(bind.Pack)
 pub struct Root {
     pub id: RootId
     pub name: str
@@ -43,6 +44,7 @@ pub struct Root {
     pub access: Access = .Ready
 }
 
+@derive(bind.Pack)
 pub struct Found {
     pub place: Place
     pub kind: Kind
@@ -53,6 +55,7 @@ pub struct Found {
     pub tags: Tags = Tags {}
 }
 
+@derive(bind.Pack)
 pub struct Track {
     pub id: TrackId
     pub file: Found
@@ -67,31 +70,34 @@ pub struct Track {
     pub fault: Fault = .None
 }
 
-@derive(Copy)
+@derive(Copy, bind.Pack)
 pub struct Entry { pub id: EntryId, pub track: TrackId }
 
+@derive(bind.Pack)
 pub enum Body { Manual(Vec<Entry>), Smart(Smart) }
 
+@derive(bind.Pack)
 pub struct Playlist { pub id: ListId, pub name: str, pub body: Body }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum TextField { Title, Artist, Album, Genre, Kind }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum TextOp { Contains, Excludes, Is, IsNot, StartsWith, EndsWith, IsEmpty }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum NumberField { Rating, Plays, Skips, Year, Seconds }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum NumberOp { Is(u64), IsNot(u64), Above(u64), Below(u64), Within { low: u64, high: u64 } }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum DateField { Added, Played, Skipped }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum DateOp { InLastDays(u64), NotInLastDays(u64), Before(u64), After(u64), Never }
 
+@derive(bind.Pack)
 pub enum Rule {
     Text { field: TextField, op: TextOp, value: str }
     Number { field: NumberField, op: NumberOp }
@@ -99,15 +105,16 @@ pub enum Rule {
     Playlist { list: ListId, inside: bool }
 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum LimitUnit { Items, Minutes, Hours }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum LimitBy { Random, RecentlyAdded, MostPlayed, LeastPlayed, HighestRated, RecentlyPlayed, Artist, Album }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub struct Limit { pub count: u64, pub unit: LimitUnit, pub by: LimitBy }
 
+@derive(bind.Pack)
 pub struct Smart {
     pub all: bool = true
     pub rules: Vec<Rule>
@@ -116,13 +123,13 @@ pub struct Smart {
     pub frozen: Vec<TrackId> = []
 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum Column { Order, Title, Artist, Album, Genre, Kind, Time, Rating, Plays, Year, Track, Added, Played }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub struct Sort { pub column: Column = .Artist, pub down: bool = false }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum Source { Music, List(ListId) }
 
 pub struct Filter {
@@ -132,15 +139,16 @@ pub struct Filter {
     pub albums: Vec<str> = []
 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub struct Item { pub track: TrackId, pub entry: Option<EntryId> = .None }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum Repeat { Off, All, One }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum Transport { Stopped, Playing, Paused }
 
+@derive(bind.Pack)
 pub struct Queue {
     pub current: Option<Item> = .None
     pub history: Vec<Item> = []
@@ -165,18 +173,19 @@ pub struct Equalizer {
 
 pub struct Preset { pub name: str, pub preamp: f32, pub bands: [f32; 10] }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum Mode { Library, Compact, Stage }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum Theme { System, Dark, Light }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum Hue { Blue, Astral, Phosphor, Flame, Magenta, Gold }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum Visual { Veil, Ripple, Phase, Lattice, Trace, Filament, Orb, Artwork }
 
+@derive(bind.Pack)
 pub struct Settings {
     pub mode: Mode = .Library
     pub theme: Theme = .System
@@ -208,12 +217,14 @@ pub struct Library {
     pub keys: Vec<SearchKey> = []
     pub pending: Set<TrackId> = Set.new()
     pub started: bool = false
+    pub extensions: Vec<u8> = []
     pub next: u64 = 1
 }
 
 @derive(Copy, Eq)
 pub enum Join { Gapless, Fade { ms: u32 } }
 
+@derive(bind.Pack)
 pub enum Notice {
     Missing { title: str }
     Damaged { title: str }
@@ -224,8 +235,10 @@ pub enum Notice {
     Full
 }
 
+@derive(bind.Pack)
 pub struct Scan { pub root: RootId, pub seen: u64 = 0, pub added: u64 = 0, pub unread: u64 = 0, pub folder: str = "" }
 
+@derive(bind.Pack)
 pub struct Model {
     pub library: Library = Library {}
     pub queue: Queue = Queue {}
