@@ -58,6 +58,8 @@ Glass tint belongs in the shader. Metal blends in linear light and the browser i
 - `Place` is a root and a relative path. It identifies a file. A second scan of the same place updates the file facts and keeps ratings, counts and edits.
 - User files are opened for reading only.
 - `player.save` and `player.load` turn the whole model into one text and back. macOS writes it to a temporary file and renames it. The web stores it in IndexedDB.
+- `player.load` rejects damaged text. The host then keeps the damaged copy under another name, starts empty and says so. It never overwrites the only copy.
+- `Save` can arrive many times a second during a scan. The host writes at most once a second, and once more when it quits.
 
 ## Code rules
 
