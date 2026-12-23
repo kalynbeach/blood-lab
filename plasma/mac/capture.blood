@@ -34,7 +34,7 @@ fn capture(dir: str, out: str, temp: str, crew: Crew) -> Report needs { Hosts } 
             let (bgra, size) = d.pixels()
             let name = "${match mode { .Library => "library", .Compact => "compact", .Stage => "stage" }}-${if theme is .Dark { "dark" } else { "light" }}.png"
             let lit = lit_pixels(bgra)
-            let saved = lit > 0 && Disk.png(bgra, size.w, size.h, std.bytes.of_str("$out/$name"))
+            let saved = lit * 2 > size.w.to_u64() * size.h.to_u64() && Disk.png(bgra, size.w, size.h, std.bytes.of_str("$out/$name"))
             r.note(name, saved, "${size.w}x${size.h}, $lit lit")
         }
     }
