@@ -79,17 +79,22 @@ priv fn Desk.known_in(d: Desk, root: player.RootId) -> Vec<player.Found> {
     all
 }
 
-priv fn Desk.elsewhere(d: Desk, root: player.RootId) -> Vec<str> {
+priv fn Desk.other_folders(d: Desk, root: player.RootId) -> Vec<str> {
     let taken: Vec<str> = []
     for r in d.known_roots() {
-        if r.id == root { continue }
-        let .Some(at) = d.homes.lookup(r.id) else { continue }
-        if !is_files(r) { taken.push(at); continue }
-        for t in d.face.app.player.library.tracks {
-            if t.file.place.root == r.id { taken.push(under(at, t.file.place.path)) }
-        }
+        if r.id != root && !is_files(r) && d.homes.lookup(r.id) is .Some(at) { taken.push(at) }
     }
     taken
+}
+
+priv fn Desk.rows_outside(d: Desk, root: Option<player.RootId>) -> Vec<Row> {
+    let all: Vec<Row> = []
+    for t in d.face.app.player.library.tracks {
+        let place = t.file.place
+        if Option<player.RootId>.Some(place.root) == root { continue }
+        if d.path_of(place) is .Some(path) { all.push(Row { place: place.clone(), path, bytes: t.file.bytes }) }
+    }
+    all
 }
 
 priv fn Desk.queue(mut d: Desk, next: Sweep) {
@@ -138,16 +143,18 @@ priv fn Desk.place_of(d: Desk, path: str) -> (str, str) {
 }
 
 fn Desk.add(mut d: Desk, paths: Vec<str>, play: bool) needs { Hosts } {
-    let files: Vec<str> = []
+    let files: Vec<(str, u64)> = []
     for raw in paths {
         let path = std.path.resolve(raw) catch { std.sys.IoError { .. } => continue }
-        let kind = (std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => continue }).kind
-        if kind is .Dir { d.add_folder(d.home_over(path) ?? path, .None, []) } else if media.supported(path) { files.push(path) }
+        let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => continue }
+        if st.kind is .Dir { d.add_folder(d.home_over(path) ?? path, .None, []) } else if media.supported(path) { files.push((path, st.len)) }
     }
+    let rows = Rows.of(if files.is_empty() { [] } else { d.rows_outside(.None) })
     let chosen: std.OrderedMap<str, Vec<str>> = std.OrderedMap.new()
     let places: Vec<(str, str)> = []
-    for path in files {
-        let (home, name) = d.place_of(path)
+    for (path, bytes) in files {
+        let listed = rows.find(path, bytes)
+        let (home, name) = if listed is .Some(at) && d.homes.lookup(at.root) is .Some(home) { (home, at.path.clone()) } else { d.place_of(path) }
         let names = chosen.get_cloned(home) ?? []
         names.push(name.clone())
         chosen.insert(home.clone(), names)
@@ -183,7 +190,8 @@ fn Desk.start_sweep(mut d: Desk, scanner: Scanner) {
     if d.sweeping.is_some() || d.sweeps.is_empty() { return }
     let sweep = d.sweeps.remove(0) catch { std.NotFound {} => return }
     sweep.known = d.known_in(sweep.root.id)
-    sweep.taken = d.elsewhere(sweep.root.id)
+    sweep.taken = d.other_folders(sweep.root.id)
+    sweep.rows = d.rows_outside(.Some(sweep.root.id))
     d.sweeping = .Some(sweep.root.clone())
     scanner.sweep(sweep)
 }

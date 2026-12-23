@@ -5,6 +5,7 @@ priv enum Step {
     Open(Vec<str>)
     Forget(str)
     Volume(f32)
+    Rate(u8)
     Block
     Unblock
     Interrupt
@@ -40,6 +41,7 @@ priv fn library_after(dir: str, steps: Vec<Step>) -> Seen needs { Hosts, std.tas
                 .Open(paths) => d.add(paths, true)
                 .Forget(path) => std.sys.Fs.remove(path)?
                 .Volume(v) => d.say(.Volume(v))
+                .Rate(stars) => d.say(.Rate { tracks: [t.id for t in d.face.app.player.library.tracks], stars })
                 .Block => {
                     std.sys.Fs.make_dir_all("$dir/library-draft/full")?
                     let _ = d.until(crew, 5000) { d => d.face.app.player.notice is .Some(.Full) }
@@ -221,5 +223,41 @@ test "The picture waits when the sound stalls" {
         std.sys.Fs.make_dir_all("$home/music/inner")?
         song("$home/music/one.wav", "One")?
         assert library_after("$home/data", [.Add(["$home/music"]), .Stall])?.heard_ms <= 100
+    }
+}
+
+test "A song keeps its one row and its rating, whatever brings it in next" {
+    provide { std.sys.Host, mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.path.resolve(t.path())?
+        std.sys.Fs.make_dir_all("$home/music/inner")?
+        song("$home/music/inner/one.wav", "One")?
+        let _ = library_after("$home/data", [.Add(["$home/music/inner/one.wav"]), .Rate(4)])?
+        let _ = library_after("$home/data", [.Add(["$home/music"])])?
+        let opened = library_after("$home/data", [.Open(["$home/music/inner/one.wav"])])?
+        assert titles(opened.model) == "One" && opened.loads == 1
+        let t = opened.model.library.tracks[0].clone()
+        assert t.rating == 4 && t.fault is .None
+    }
+}
+
+test "A song first found through a link stays one row when its own folder or file arrives" {
+    provide { std.sys.Host, mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.path.resolve(t.path())?
+        std.sys.Fs.make_dir_all("$home/links")?
+        std.sys.Fs.make_dir_all("$home/music")?
+        song("$home/music/one.wav", "One")?
+        std.sys.Fs.symlink("$home/music/one.wav", "$home/links/a.wav")?
+        let _ = library_after("$home/data", [.Add(["$home/links"]), .Rate(4)])?
+        std.sys.Fs.symlink("$home/music/one.wav", "$home/links/0.wav")?
+        let opened = library_after("$home/data", [.Open(["$home/music/one.wav"])])?
+        assert titles(opened.model) == "One" && opened.loads == 1
+        assert opened.model.library.tracks[0].fault is .None
+        let m = library_after("$home/data", [.Add(["$home/music"]), .Add(["$home/links"])])?.model
+        assert titles(m) == "One"
+        assert m.library.tracks[0].rating == 4 && m.library.tracks[0].fault is .None
     }
 }

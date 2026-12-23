@@ -311,7 +311,7 @@ fn Desk.obey(mut d: Desk, crew: Crew) needs { Hosts } {
     }
 }
 
-priv fn Desk.path_of(d: Desk, place: player.Place) -> Option<str> {
+fn Desk.path_of(d: Desk, place: player.Place) -> Option<str> {
     if d.homes.get_view(place.root) is .Some(home) { .Some(under(home.to_owned(), place.path)) } else { .None }
 }
 

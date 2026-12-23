@@ -13,6 +13,35 @@ struct Sweep {
     first: Vec<str> = []
     known: Vec<player.Found> = []
     taken: Vec<str> = []
+    rows: Vec<Row> = []
+}
+
+struct Row { place: player.Place, path: str, bytes: u64 }
+
+struct Rows {
+    priv at: Map<str, player.Place>
+    priv unread: Map<u64, Vec<Row>>
+}
+
+fn Rows.of(all: Vec<Row>) -> Rows {
+    let at: Map<str, player.Place> = Map.new()
+    let unread: Map<u64, Vec<Row>> = Map.new()
+    for row in all {
+        at.insert(row.path.clone(), row.place.clone())
+        let same = unread.remove(row.bytes) ?? []
+        same.push(row.clone())
+        unread.insert(row.bytes, same)
+    }
+    Rows { at, unread }
+}
+
+fn Rows.find(mut r: Rows, path: str, bytes: u64) -> Option<player.Place> needs { std.sys.Fs } {
+    if r.at.lookup(path) is .Some(place) { return .Some(place) }
+    for row in r.unread.remove(bytes) ?? [] {
+        let real = std.path.resolve(row.path) catch { std.sys.IoError { .. } => continue }
+        if !r.at.contains(real) { r.at.insert(real, row.place.clone()) }
+    }
+    r.at.lookup(path)
 }
 
 priv struct Turn { sweep: Sweep, epoch: u64 }
@@ -29,6 +58,7 @@ priv struct Walk {
     epoch: u64
     known: Map<str, player.Found>
     taken: Set<str>
+    rows: Rows
     real: str
     files: Set<str> = Set.new()
     links: Vec<str> = []
@@ -79,7 +109,7 @@ priv fn Scanner.walk_root(s: Scanner, turn: Turn) needs { std.sys.Fs, std.sys.Cl
     for f in sweep.known { known.insert(f.place.path.clone(), f.clone()) }
     let taken: Set<str> = Set.new()
     for path in sweep.taken { let _ = taken.insert(path.clone()) }
-    let w = Walk { root: sweep.root.id, home: sweep.home.clone(), epoch: turn.epoch, known, taken, real: std.path.resolve(sweep.home) ?? sweep.home, sent_ns: std.sys.Clock.now() }
+    let w = Walk { root: sweep.root.id, home: sweep.home.clone(), epoch: turn.epoch, known, taken, rows: Rows.of(sweep.rows), real: std.path.resolve(sweep.home) ?? sweep.home, sent_ns: std.sys.Clock.now() }
     if s.stopped(w) { return }
     if (try std.sys.Fs.list(sweep.home)).is_err() {
         s.emit(.RootAccess { root: w.root, access: .Reopen })
@@ -88,13 +118,14 @@ priv fn Scanner.walk_root(s: Scanner, turn: Turn) needs { std.sys.Fs, std.sys.Cl
     s.emit(.RootOpened(sweep.root.clone()))
     let done: Set<str> = Set.new()
     for path in sweep.first {
-        if done.insert(path.clone()) { s.visit(mut w, path) }
+        if s.stopped(w) { return }
+        if done.insert(path.clone()) { s.visit(mut w, path, under(w.real, path)) }
     }
     if !done.is_empty() { s.flush(mut w) }
     match sweep.extent {
         .Files => for f in sweep.known {
             if s.stopped(w) { return }
-            if done.insert(f.place.path.clone()) { s.visit(mut w, f.place.path) }
+            if done.insert(f.place.path.clone()) { s.visit(mut w, f.place.path, under(w.real, f.place.path)) }
         }
         .Folder => {
             s.walk_folder(mut w, done)
@@ -123,7 +154,7 @@ priv fn Scanner.walk_folder(s: Scanner, mut w: Walk, done: Set<str>) needs { std
                 .Dir => inner.push(path)
                 .File => if media.supported(e.name) {
                     let _ = w.files.insert(path.clone())
-                    if !done.contains(path) { s.visit(mut w, path) }
+                    if !done.contains(path) { s.visit(mut w, path, under(w.real, path)) }
                 }
                 .Symlink => if media.supported(e.name) { w.links.push(path) }
                 .Other => ()
@@ -135,13 +166,15 @@ priv fn Scanner.walk_folder(s: Scanner, mut w: Walk, done: Set<str>) needs { std
 
 priv fn Scanner.follow_links(s: Scanner, mut w: Walk, done: Set<str>) needs { std.sys.Fs, std.sys.Clock, Bell } {
     let followed: Set<str> = Set.new()
-    for path in std.mem.take(mut w.links) {
+    let links = w.links.filter { path => w.known.contains(path) }
+    for path in w.links { if !w.known.contains(path) { links.push(path.clone()) } }
+    for path in links {
         if s.stopped(w) { return }
-        if done.contains(path) { continue }
         let target = std.path.resolve(under(w.home, path)) ?? under(w.home, path)
+        if !followed.insert(target.clone()) || done.contains(path) { continue }
         if holds(w.real, target) && w.files.contains(target[w.real.len() + 1..]) { continue }
-        if listed(w.taken, target) || !followed.insert(target) { continue }
-        s.visit(mut w, path)
+        if listed(w.taken, target) && !w.known.contains(path) { continue }
+        s.visit(mut w, path, target)
     }
 }
 
@@ -154,9 +187,9 @@ priv fn listed(taken: Set<str>, target: str) -> bool {
     }
 }
 
-priv fn Scanner.visit(s: Scanner, mut w: Walk, path: str) needs { std.sys.Fs, std.sys.Clock, Bell } {
+priv fn Scanner.visit(s: Scanner, mut w: Walk, path: str, target: str) needs { std.sys.Fs, std.sys.Clock, Bell } {
     w.seen += 1
-    try { w.batch.push(look_at(w, path)?) } catch {
+    try { if look_at(mut w, path, target)? is .Some(f) { w.batch.push(f.clone()) } } catch {
         std.sys.IoError { .. } => w.unread += 1
         media.Unreadable { .. } => w.unread += 1
     }
@@ -169,19 +202,21 @@ priv fn Scanner.flush(s: Scanner, mut w: Walk) needs { std.sys.Clock, Bell } {
     if !w.batch.is_empty() { s.emit(.Scanned { root: w.root, files: std.mem.take(mut w.batch) }) }
 }
 
-priv fn look_at(w: Walk, path: str) -> player.Found needs { std.sys.Fs } fails { std.sys.IoError, media.Unreadable } {
+priv fn look_at(mut w: Walk, path: str, target: str) -> Option<player.Found> needs { std.sys.Fs } fails { std.sys.IoError, media.Unreadable } {
     let fd = std.sys.Fs.open(under(w.home, path), .ReadNonBlock)?
     defer std.sys.Fs.close_quiet(move fd)
     let st = std.sys.Fs.stat_fd(fd)?
     if !(st.kind is .File) { fail media.Unreadable { reason: "not a file" } }
     let modified_ms = (st.modified.ns / 1000000).to_u64()
-    if w.known.get_view(path) is .Some(old) && old.bytes == st.len && old.modified_ms == modified_ms { return old.to_owned() }
+    if w.known.get_view(path) is .Some(old) {
+        if old.bytes == st.len && old.modified_ms == modified_ms { return .Some(old.to_owned()) }
+    } else if w.rows.find(target, st.len).is_some() { return .None }
     let info = probe(fd, path, st.len)?
-    player.Found {
+    .Some(player.Found {
         place: player.Place { root: w.root, path: path.clone() }
         kind: info.kind, video: info.video, duration_ms: info.duration_ms
         bytes: st.len, modified_ms, tags: info.tags.clone()
-    }
+    })
 }
 
 fn probe(fd: std.os.Fd, name: str, size: u64) -> media.Info needs { std.sys.Fs } fails { std.sys.IoError, media.Unreadable } {

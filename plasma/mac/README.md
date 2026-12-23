@@ -19,4 +19,4 @@ Both check modes keep their library in a new folder under `/private/tmp` and rem
 
 One copy of Plasma holds the folder at a time, through a lock macOS releases when that copy closes or crashes. A second copy says so, brings the first one forward and closes. A change counts as unsaved until its write succeeds. A failed save is tried again after 30 seconds, at the next change and before quitting, where Plasma asks before it gives up.
 
-Folders are remembered by bookmark, so they can be moved or renamed. Media files are only ever opened for reading. A link to a file that is already in the library adds no second row.
+Folders are remembered by bookmark, so they can be moved or renamed. Media files are only ever opened for reading. One file is one row, whether it arrives on its own, in a folder or through a link, and in any order. A file already listed keeps its first row, with its rating and counts. A link is recognized by the size its song had when it was last scanned, so a song that changes size before its own folder is added can still be listed twice. Stopping a scan, or quitting during one, leaves out the loose files it had not reached. Add them again.

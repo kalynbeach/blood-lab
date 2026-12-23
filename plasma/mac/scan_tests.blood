@@ -100,6 +100,32 @@ test "loose files are read alone and folders already in the library are skipped"
     }
 }
 
+test "stopping a scan of loose files leaves the rest unread" {
+    provide { std.sys.Host, Bell, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let sweep = sweep_of(t.path(), .Files)
+        for i in 0..1500 {
+            sweep.first.push("$i.wav")
+            write_wav("${t.path()}/$i.wav", player.Tags { title: "Tape $i" }, b"", 10, 0, 200.0)?
+        }
+        let s = Scanner.new()
+        defer Scanner.close(move s)
+        s.sweep(sweep)
+        let all: Vec<player.Event> = []
+        scope {
+            let work = fork { s.run() }
+            defer std.tasks.Task.join_ok(move work)
+            defer s.shutdown()
+            let end = std.sys.Clock.now() + 10000000000
+            while files_in(all).is_empty() && std.sys.Clock.now() < end { if s.poll() is .Some(e) { all.push(e.clone()) } }
+        }
+        while s.poll() is .Some(e) { all.push(e.clone()) }
+        let read = files_in(all).len()
+        assert read > 0 && read < 1500
+    }
+}
+
 test "a folder that is gone asks to be opened again" {
     provide { std.sys.Host, Bell, std.tasks.PoolTasks } {
         let all = hear_all(sweep_of("/private/tmp/plasma-no-such-folder", .Folder))
