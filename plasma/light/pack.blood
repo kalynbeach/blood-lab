@@ -1,0 +1,139 @@
+namespace light
+
+priv const AWAY: f32 = -99999.0
+
+pub fn frame(s: Scene, scope: sound.Scope, scale: f32) -> Vec<u8> {
+    shader.pack_frame(shader.frame_values((s.w * scale).round().to_u64(), (s.h * scale).round().to_u64(), scope.clock, scale, 0.5, 0.5, 0.0))
+}
+
+pub fn params(s: Scene, scope: sound.Scope) -> Vec<u8> requires s.panels.len() <= PANELS && s.dials.len() <= DIALS && s.icons.len() <= ICONS {
+    let out: Vec<u8> = Vec.with_capacity<u8>(4096)
+    let seek = s.seek ?? Seek { x: AWAY, y: AWAY, w: 0.0, done: 0.0 }
+    put(mut out, flag(s.dark), visual_code(s.visual), flag(s.bed), s.show)
+    put(mut out, scope.level, scope.bass, scope.mid, scope.high)
+    tint(mut out, s.ink, 0.0)
+    tint(mut out, s.ink2, 0.0)
+    tint(mut out, s.lens0, 0.0)
+    tint(mut out, s.lens1, 0.0)
+    put(mut out, s.pointer_x, s.pointer_y, seek.x + seek.w * seek.done, seek.y)
+    put(mut out, s.orb_x, s.orb_y, std.f32.max(s.orb_r, 0.001), 0.0)
+    put(mut out, seek.x, seek.y, seek.w, seek.done)
+    for i in 0..PANELS {
+        if i < s.panels.len() {
+            let p = s.panels[i]
+            put(mut out, p.at.x, p.at.y, p.at.w, p.at.h)
+            put(mut out, p.radius, glass_code(p.glass), p.bend, p.strip)
+        } else {
+            put(mut out, AWAY, AWAY, 0.0, 0.0)
+            put(mut out, 0.0, 0.0, 0.0, 0.0)
+        }
+    }
+    for i in 0..DIALS {
+        if i < s.dials.len() {
+            let d = s.dials[i]
+            put(mut out, d.x, d.y, d.radius, cap_code(d.cap))
+            put(mut out, d.hot, d.press, d.lit, d.off)
+        } else {
+            put(mut out, AWAY, AWAY, 0.0, 0.0)
+            put(mut out, 0.0, 0.0, 0.0, 0.0)
+        }
+    }
+    veil(mut out, scope)
+    let low = 0.25 * (heard(scope, 0.04, 0.0) + heard(scope, 0.07, 0.11) + heard(scope, 0.12, 0.23) + heard(scope, 0.09, 0.36))
+    put(mut out, scope.step, low, heard(scope, 0.81, 0.0), 0.0)
+    for i in 0..sound.BANDS { number(mut out, scope.bands[i]) }
+    for i in 0..8u64 { number(mut out, heard(scope, std.f32.min(i.to_f32() * 0.2, 1.0), 0.0)) }
+    for r in 0..sound.ROWS { number(mut out, band(scope, r, 0.19)) }
+    for v in scope.bands { out.push_byte((std.f32.clamp(v, 0.0, 1.0) * 255.0).round().to_u8()) }
+    trace(mut out, s, scope)
+    out
+}
+
+priv fn veil(mut out: Vec<u8>, scope: sound.Scope) {
+    let t = scope.clock
+    let live = std.f32.smoothstep(0.0, 0.23, scope.level)
+    let bass = live * scope.bass
+    let energy = 0.55 * live + 0.45 * scope.level
+    let drift = live * (0.072 * (t * 0.28).sin() + 0.032 * (t * 0.49).sin())
+    let crest = 0.766 + 0.086 * live * (0.36 * t - 1.1).sin()
+    put(mut out, drift, crest, 0.47 + 0.42 * (t * 0.52 - 0.4).sin(), 0.14 * live * (t * 0.287).sin())
+    put(mut out, 0.11 + 0.56 * energy + 0.33 * bass, bass, live * scope.mid, live * scope.high)
+    put(mut out, 1.0 / (0.109 + 0.029 * live * (0.38 * t).sin()), 0.30 + 0.066 * (t * 0.53).sin(), 0.13 + 0.75 * energy + 0.3 * bass, energy)
+}
+
+@derive(Copy)
+priv struct Point { x: f32, y: f32 }
+
+priv fn trace(mut out: Vec<u8>, s: Scene, scope: sound.Scope) {
+    let t = scope.clock
+    let grow = 0.88 + 0.12 * scope.level
+    let turn_x = 0.78 + 0.30 * (t * 0.21).sin()
+    let turn_y = 0.12 * (t * 0.17).sin()
+    let bare: Vec<Point> = []
+    for i in 0..sound.WAVE {
+        let a = i.to_f32() / sound.WAVE.to_f32() * std.f32.TAU
+        let k = grow * (1.0 + 0.032 * scope.bass * (a * 9.0 + t * 4.0).sin())
+        bare.push(Point { x: 0.9884 * 0.265 * s.w * k * (5.0 * a + turn_x).sin(), y: 0.9926 * 0.385 * s.h * k * (4.0 * a + turn_y).sin() })
+    }
+    let points: Vec<Point> = []
+    for i in 0..sound.WAVE {
+        let a = bare[(i + sound.WAVE - 1) % sound.WAVE]
+        let b = bare[(i + 1) % sound.WAVE]
+        let p = bare[i]
+        let along = i.to_f32() / sound.WAVE.to_f32()
+        let joined = std.f32.smoothstep(0.0, 0.06, along) * std.f32.smoothstep(0.0, 0.06, 1.0 - along)
+        let push = 0.018 * s.h * scope.wave[i] * joined / std.f32.max(std.f32.hypot(b.x - a.x, b.y - a.y), 1.0)
+        points.push(Point { x: p.x + (a.y - b.y) * push, y: p.y + (b.x - a.x) * push })
+    }
+    for g in 0..16u64 {
+        let low = Point { x: std.f32.MAX, y: std.f32.MAX }
+        let high = Point { x: std.f32.MIN, y: std.f32.MIN }
+        for i in 0..10u64 {
+            let p = points[(g * 8 + i + sound.WAVE - 1) % sound.WAVE]
+            low = Point { x: std.f32.min(low.x, p.x), y: std.f32.min(low.y, p.y) }
+            high = Point { x: std.f32.max(high.x, p.x), y: std.f32.max(high.y, p.y) }
+        }
+        put(mut out, low.x, low.y, high.x, high.y)
+    }
+    for p in points {
+        number(mut out, p.x)
+        number(mut out, p.y)
+    }
+}
+
+priv fn number(mut out: Vec<u8>, x: f32) { out.push_u32_le(std.f32.to_bits(x)) }
+
+priv fn put(mut out: Vec<u8>, a: f32, b: f32, c: f32, d: f32) {
+    number(mut out, a)
+    number(mut out, b)
+    number(mut out, c)
+    number(mut out, d)
+}
+
+priv fn tint(mut out: Vec<u8>, c: Rgb, a: f32) { put(mut out, c.r, c.g, c.b, a) }
+
+priv fn flag(on: bool) -> f32 { if on { 1.0 } else { 0.0 } }
+
+priv fn band(scope: sound.Scope, row: u64, f: f32) -> f32 {
+    let x = std.f32.clamp(f, 0.0, 1.0) * 15.0
+    let i = std.num.min(x.to_u64(), 14)
+    let at = row * sound.BANDS + i
+    std.f32.lerp(scope.bands[at], scope.bands[at + 1], x - i.to_f32())
+}
+
+priv fn heard(scope: sound.Scope, f: f32, age: f32) -> f32 {
+    let x = age * 30.0
+    if age == 0.0 { return band(scope, 0, f) }
+    if x < scope.step { return std.f32.lerp(band(scope, 0, f), band(scope, 1, f), x / scope.step) }
+    let k = std.f32.min(x - scope.step, 30.0)
+    let r = std.num.min(k.to_u64(), 29)
+    std.f32.lerp(band(scope, r + 1, f), band(scope, r + 2, f), k - r.to_f32())
+}
+
+priv fn visual_code(v: Visual) -> f32 {
+    match v { .None => 0.0, .Veil => 1.0, .Trace => 2.0, .Filament => 3.0, .Orb => 4.0, .Ripple => 5.0, .Phase => 6.0, .Lattice => 7.0 }
+}
+
+priv fn glass_code(g: Glass) -> f32 { match g { .Clear => 0.0, .Deep => 1.0, .Sheet => 2.0 } }
+
+priv fn cap_code(c: Cap) -> f32 { match c { .Metal => 0.0, .Clear => 1.0, .Play => 2.0 } }

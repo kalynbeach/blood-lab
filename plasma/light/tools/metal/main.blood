@@ -1,0 +1,60 @@
+namespace light_metal
+
+extern service Metal {
+    fn compile(msl: [u8]) -> i32 = "plasma_light_compile"
+    fn draw(frame: [u8], params: [u8], mut times: [f32], mut pixels: [u8]) -> i32 = "plasma_light_draw"
+}
+
+@derive(std.Json)
+struct Sound {
+    bands: Vec<f32>, step: f32, wave: Vec<f32>
+    level: f32, bass: f32, mid: f32, high: f32, clock: f32
+}
+
+@derive(std.Json)
+struct Shot { scene: light.Scene, sound: Sound, scale: f32 }
+
+fn run() -> u8 needs { Metal, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { shader.Error, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let args = std.os.args()
+    if args.len() < 3 {
+        std.sys.Stdio.eprintln("light_metal FOLDER SAMPLES NAME...")
+        return 2u8
+    }
+    let folder = args[0].clone()
+    let samples = std.num.parse_u64(args[1]) ?? fail std.Malformed { at: 0 }
+    let sh = shader.load_source("light", std.sys.Fs.read_text("$folder/light.wgsl")?)?
+    let msl = sh.msl()?
+    std.sys.write_text("$folder/light.metal", msl)?
+    std.sys.write_text("$folder/module.wgsl", sh.wgsl)?
+    if Metal.compile(msl) != 1i32 { return 3u8 }
+    for name in args.view_of()[2..args.len()] {
+        let shot = std.json.decode<Shot>(std.sys.Fs.read_text("$folder/$name.json")?)?
+        let scope = sound.Scope {
+            bands: shot.sound.bands.clone(), step: shot.sound.step, wave: shot.sound.wave.clone()
+            level: shot.sound.level, bass: shot.sound.bass, mid: shot.sound.mid, high: shot.sound.high, clock: shot.sound.clock, still: false
+        }
+        let frame = light.frame(shot.scene, scope, shot.scale)
+        let params = light.params(shot.scene, scope)
+        let w = (shot.scene.w * shot.scale).round().to_u64()
+        let h = (shot.scene.h * shot.scale).round().to_u64()
+        let times: Vec<f32> = Vec.filled(samples, 0.0f32)
+        let pixels: Vec<u8> = Vec.filled(w * h * 4, 0u8)
+        if Metal.draw(frame, params, mut times, mut pixels) != 1i32 { return 4u8 }
+        std.sys.Fs.write("$folder/$name.frame", frame)?
+        std.sys.Fs.write("$folder/$name.params", params)?
+        std.sys.Fs.write("$folder/$name.metal", pixels)?
+        std.sys.write_text("$folder/$name.metal.times", std.json.encode(times))?
+    }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Metal } {
+        try { run()? } catch {
+            shader.Error { line, msg } => { std.sys.Stdio.eprintln("light.wgsl:$line $msg"); 5u8 }
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("a file could not be read or written"); 6u8 }
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("malformed text"); 7u8 }
+            std.json.Bad { at, expected, .. } => { std.sys.Stdio.eprintln("bad scene at byte $at, expected $expected"); 8u8 }
+        }
+    }
+}

@@ -1,0 +1,7 @@
+namespace light
+
+test "the shader compiles for Metal and the CPU reference" {
+    let sh = shader.load_source("light", wgsl())?
+    assert sh.runs is .Anywhere
+    assert sh.msl()?.len() > 0
+}

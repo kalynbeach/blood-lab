@@ -1,42 +1,43 @@
 namespace light
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub enum Glass { Clear, Deep, Sheet }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub enum Visual { None, Veil, Trace, Filament, Orb, Ripple, Phase, Lattice }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub enum Cap { Metal, Clear, Play }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub enum Glyph {
     Play, Pause, Previous, Next, Stop, Shuffle, Repeat, RepeatOne, Volume, Muted
     Equalizer, Queue, Browser, Fullscreen, Search, Plus, Close, More, Star, StarEmpty, Chevron, Gear
 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub struct Rgb { pub r: f32, pub g: f32, pub b: f32 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub struct Rect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub struct Panel { pub at: Rect, pub radius: f32, pub glass: Glass, pub bend: f32, pub strip: f32 = 0.0 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub struct Dial {
     pub x: f32, pub y: f32, pub radius: f32
     pub cap: Cap
     pub hot: f32 = 0.0, pub press: f32 = 0.0, pub lit: f32 = 0.0, pub off: f32 = 0.0
 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub struct Icon { pub glyph: Glyph, pub x: f32, pub y: f32, pub size: f32, pub ink: Rgb, pub alpha: f32 = 1.0 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub struct Seek { pub x: f32, pub y: f32, pub w: f32, pub done: f32 }
 
+@derive(std.Json)
 pub struct Scene {
     pub w: f32
     pub h: f32
@@ -62,11 +63,3 @@ pub struct Scene {
 pub const PANELS: u64 = 5
 pub const DIALS: u64 = 4
 pub const ICONS: u64 = 20
-
-pub fn wgsl() -> str { "fn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(0.02, 0.025, 0.04, 1.0); }" }
-
-pub fn frame(s: Scene, scope: sound.Scope, scale: f32) -> Vec<u8> {
-    shader.pack_frame(shader.frame_values((s.w * scale).to_u64(), (s.h * scale).to_u64(), scope.clock, scale, 0.5, 0.5, 0.0))
-}
-
-pub fn params(_s: Scene, _scope: sound.Scope) -> Vec<u8> { [] }

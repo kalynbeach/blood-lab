@@ -1,1 +1,1 @@
-Workspace { members: ["plasma/*"] }
+Workspace { members: ["plasma/*", "plasma/light/tools/metal"] }
