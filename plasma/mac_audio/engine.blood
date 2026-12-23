@@ -1,0 +1,91 @@
+namespace mac_audio
+
+@derive(Copy, Eq)
+pub enum Output { Silent, Fast, Device }
+
+pub struct Engine {
+    priv commands: std.sync.Channel<Request>
+    priv events: std.sync.Channel<player.Event>
+    priv output: u64
+}
+
+struct Request {
+    command: player.Cmd
+    path: str
+}
+
+pub shareable extern service Native {
+    fn create(mode: i32) -> u64 = "plasma_audio_create"
+    fn dispose(output: u64) = "plasma_audio_dispose"
+    fn claim(output: u64) -> bool = "plasma_audio_claim"
+    fn open(path: [u8], frame: u64, video: bool) -> u64 = "plasma_audio_open"
+    fn length(file: u64) -> u64 = "plasma_audio_length"
+    fn read(file: u64, mut lr: [f32]) -> i64 = "plasma_audio_read"
+    fn close(file: u64) = "plasma_audio_close"
+    fn play(output: u64, on: bool) = "plasma_audio_play"
+    fn volume(output: u64, gain: f32) = "plasma_audio_volume"
+    fn played(output: u64) -> u64 = "plasma_audio_played"
+    fn room(output: u64) -> u64 = "plasma_audio_room"
+    fn push(output: u64, lr: [f32]) = "plasma_audio_push"
+    fn tick(output: u64) -> bool = "plasma_audio_tick"
+    fn cut(output: u64) -> u64 = "plasma_audio_cut"
+    fn retract(output: u64, join: u64) -> bool = "plasma_audio_retract"
+    fn copy_heard(output: u64, mut lr: [f32]) -> bool = "plasma_audio_copy_heard"
+    fn unplugged(output: u64) -> bool = "plasma_audio_unplugged"
+}
+
+pub fn Engine.send(e: Engine, cmd: player.Cmd, path: str) {
+    let _ = e.commands.try_send(Request { command: cmd.clone(), path: path.clone() })
+}
+
+pub fn Engine.poll(e: Engine) -> Option<player.Event> {
+    e.events.try_recv().ok()
+}
+
+pub fn Engine.copy_heard(e: Engine, mut lr: [f32]) -> bool needs { Native } {
+    Native.copy_heard(e.output, mut lr)
+}
+
+pub fn Engine.unplugged(e: Engine) -> bool needs { Native } {
+    Native.unplugged(e.output)
+}
+
+pub fn Engine.close(move e: Engine) needs { Native } {
+    let Engine { output, commands, events } = move e
+    Native.dispose(output)
+    std.sync.Channel.release(move commands)
+    std.sync.Channel.release(move events)
+}
+
+pub fn Engine.new(mode: Output) -> Engine needs { Native } {
+    let output = Native.create(match mode { .Silent => 0, .Fast => 1, .Device => 2 })
+    assert output != 0
+    Engine { commands: std.sync.Channel.unbounded(), events: std.sync.Channel.unbounded(), output }
+}
+
+pub fn Engine.shutdown(e: Engine) {
+    e.commands.close()
+}
+
+fn Engine.emit(e: Engine, move event: player.Event) {
+    let _ = e.events.try_send(move event)
+}
+
+pub fn Engine.run(e: view Engine) needs { Native } {
+    if !Native.claim(e.output) { return }
+    let p = Producer { mixer: sound.Mixer.new() }
+    defer p.release()
+    let wait = false
+    while !e.commands.is_closed() {
+        let pending = if wait {
+            e.commands.recv_timeout(if p.current.is_none() { 50000000u64 } else { 2000000u64 }).ok()
+        } else { e.commands.try_recv().ok() }
+        if pending is .Some(request) {
+            p.observe(e)
+            p.apply(e, request)
+        }
+        wait = !p.fill(e)
+        if Native.tick(e.output) { wait = false }
+        p.observe(e)
+    }
+}

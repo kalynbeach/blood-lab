@@ -1,0 +1,95 @@
+namespace mac_audio
+
+priv fn fixture(frames: u32, seed: u32) -> Vec<u8> {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("RIFF")
+    bytes.push_u32_le(36 + 4 * frames)
+    bytes.push_str("WAVEfmt ")
+    bytes.push_u32_le(16)
+    bytes.push_u16_le(1)
+    bytes.push_u16_le(2)
+    bytes.push_u32_le(48000)
+    bytes.push_u32_le(192000)
+    bytes.push_u16_le(4)
+    bytes.push_u16_le(16)
+    bytes.push_str("data")
+    bytes.push_u32_le(frames * 4)
+    for i in 0..frames {
+        let x = (seed + i * 17) % 20000
+        bytes.push_u16_le(x.to_u16())
+        bytes.push_u16_le((30000 - x).to_u16())
+    }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+priv fn place() -> player.Place {
+    player.Place { root: player.RootId { raw: 1 }, path: "Glass.wav" }
+}
+
+priv fn load(id: u64, play: bool) -> player.Cmd {
+    .Load(player.Load { item: player.Item { track: player.TrackId { raw: id } }, place: place(), video: false, at_ms: 0, play })
+}
+
+test "the open descriptor reads to EOF after deletion and a new open reports missing" {
+    provide { Native, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("Wave.wav")?
+        std.sys.Fs.write(path, fixture(128037, 19))?
+        let file = Native.open(path, 480, false)
+        assert file > 1
+        defer Native.close(file)
+        assert Native.length(file) == 128037
+        let lr = Vec.filled(2048, 0.0f32)
+        assert Native.read(file, mut lr) == 1024
+        assert lr[0] == 8179.0 / 32768.0
+        std.sys.Fs.remove(path)?
+        let total = 1024u64
+        loop {
+            let n = Native.read(file, mut lr)
+            assert n >= 0
+            if n == 0 { break }
+            total += n.to_u64()
+        }
+        assert total == 128037 - 480
+        assert Native.open(path, 0, false) == 0
+    }
+}
+
+test "the window posts a command storm and receives distinct missing and corrupt failures" {
+    provide { Native, std.tasks.PoolTasks, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("Ripple.wav")?
+        std.sys.Fs.write(path, fixture(24000, 2))?
+        let bad = dir.join("Broken.flac")?
+        std.sys.Fs.write(bad, [1, 2, 3, 4])?
+        let e = Engine.new(.Silent)
+        defer Engine.close(move e)
+        scope {
+            let worker = fork { Engine.run(e) }
+            defer std.tasks.Task.join_ok(move worker)
+            defer e.shutdown()
+            for i in 0u64..334 {
+                e.send(load(i + 1, false), path)
+                e.send(.Seek(i), "")
+                e.send(.Halt, "")
+            }
+            e.send(load(500, true), dir.join("Absent.wav")?)
+            e.send(load(501, true), bad)
+            let missing = false
+            let corrupt = false
+            let started = std.sys.Clock.now()
+            while !corrupt && std.sys.Clock.now() - started < 8000000000 {
+                if e.poll() is .Some(event) {
+                    if event is .Failed { track, fault } {
+                        if track.raw == 500 { missing = fault == .Missing }
+                        if track.raw == 501 { corrupt = fault == .Unsupported }
+                    }
+                } else { std.sys.Clock.sleep(std.time.millis(1)) }
+            }
+            assert missing && corrupt
+            assert !e.unplugged()
+        }
+    }
+}
