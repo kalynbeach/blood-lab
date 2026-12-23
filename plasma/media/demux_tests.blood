@@ -1,0 +1,77 @@
+namespace media
+
+priv fn open_bytes(b: [u8]) -> Demux fails { Unreadable } {
+    let d = Demux.new("Track", b.len())
+    let read = Span { at: 0, len: 0 }
+    while d.open(b[read.at..read.at + read.len])? is .Some(s) {
+        assert s.len > 0 && s.len <= WINDOW && s.at + s.len <= b.len()
+        read = s
+    }
+    d
+}
+
+test "MP3 seek keeps ten whole VBR packets and drops the partial packet prefix" {
+    let b = std.bytes.Bytes.new()
+    for i in 0..26 {
+        let at = b.len()
+        if i % 2 == 0 {
+            b.push_u32_be(0xfffb1400)
+            b.resize(at + 96, 0)
+        } else {
+            b.push_u32_be(0xfffb2400)
+            b.resize(at + 120, 0)
+        }
+    }
+    let d = open_bytes(b.view_of())?
+    d.seek(14 * 1152 + 27)
+    let .Some(stream) = d.info else { fail bad("No stream") }
+    assert stream.frames == 26 * 1152 && stream.trim == 10 * 1152 + 27
+    let .Packets(batch) = d.pull(b"")? else { fail bad("No packets") }
+    assert batch.len() == 22
+    assert batch[0].at == 4 * 1152 && batch[0].span == Span { at: 432, len: 96 }
+    assert batch[10].at == 14 * 1152
+    assert d.pull(b"")? is .End
+    d.seek(std.u64.MAX)
+    assert d.pull(b"")? is .End
+    d.seek(0)
+    let .Some(reset) = d.info else { fail bad("No stream") }
+    assert reset.trim == 0
+}
+
+test "MP3 excludes the Xing frame and compensates for synthesis delay at both ends" {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(0xfffb1400)
+    b.resize(36, 0)
+    b.push_str("Xing")
+    b.push_u32_be(1)
+    b.push_u32_be(3)
+    b.push_str("LAME")
+    b.resize(69, 0)
+    b.push_u24_be((576 << 12) | 800)
+    b.resize(96, 0)
+    for _ in 0..3 {
+        let end = b.len() + 96
+        b.push_u32_be(0xfffb1400)
+        b.resize(end, 0)
+    }
+    let info = probe_bytes(b.view_of())?
+    assert info.frames == 3 * 1152 - 576 - 800
+    let d = open_bytes(b.view_of())?
+    let .Some(stream) = d.info else { fail bad("No stream") }
+    assert stream.trim == 1105 && stream.frames == info.frames
+    let .Packets(batch) = d.pull(b"")? else { fail bad("No packets") }
+    assert batch.len() == 3 && batch[0].span.at == 96
+    assert batch[0].at == 0 && batch[1].at == 47
+}
+
+test "ADTS returns raw AAC payload and AudioSpecificConfig even with a CRC" {
+    let b = std.text.from_hex("fff15080013ffc1234fff05080017ffc00005678")?
+    let d = open_bytes(b)?
+    let .Some(stream) = d.info else { fail bad("No stream") }
+    assert stream.codec == "mp4a.40.2" && stream.rate == 44100 && stream.channels == 2
+    assert stream.config == [18u8,16] && stream.frames == 2048
+    let .Packets(batch) = d.pull(b"")? else { fail bad("No packets") }
+    assert batch[0].span == Span { at: 7, len: 2 }
+    assert batch[1].span == Span { at: 18, len: 2 }
+    assert batch[1].at == 1024
+}
