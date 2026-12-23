@@ -169,8 +169,7 @@ fn source_base(m: Model) -> Option<Vec<Item>> {
             let live = list_items(entries)
             .Some(if m.queue.follows { live } else { keep_items(m.queue.base, live) })
         }
-        .Smart(smart) => {
-            if smart.limit is .Some(limit) && limit.by == .Random { return .None }
+        .Smart(_) => {
             let live = Set.new<TrackId>()
             for row in rows(m, m.queue.source, Filter {}, Sort { column: .Order }) { live.insert(row.track) }
             .Some(m.queue.base.filter { x => live.contains(x.track) })

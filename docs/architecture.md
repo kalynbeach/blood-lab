@@ -84,4 +84,6 @@ Glass tint belongs in the shader. Metal blends in linear light and the browser i
 - `play.blood` and its neighbors own transport, queue, shuffle, repeat, counts, EQ, presets, settings and every `Load` and `Cue`.
 - `library.blood` and its neighbors own tracks, folders, scans, playlists, smart rules, search and sort.
 
-After a change that could affect what plays next, the library half calls `queue_changed`. It compares the queue with the library and playlists, applies section 1.6 of the experience spec, and cues again. When a play or skip is counted, the play half calls `note_play`, and smart playlists that depend on counts refresh.
+After a change that could affect what plays next, the library half calls `queue_changed`. It compares the queue with the library and playlists, applies section 1.6 of the experience spec, and cues again. Counting a play or skip refreshes the queue the same way, so smart playlists that depend on counts stay right.
+
+A smart playlist limited at random keeps its own seed, so its choice holds still until the matching tracks change.

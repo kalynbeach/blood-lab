@@ -78,10 +78,21 @@ priv fn matches_rule(t: Track, rule: Rule, now: u64, members: Map<ListId, Set<Tr
     }
 }
 
-priv fn apply_limit(m: Model, mut result: Vec<Row>, limit: Limit) {
+@derive(Copy)
+priv struct Drawn { key: u64, row: Row }
+
+priv fn draw(lib: Library, mut result: Vec<Row>, seed: u64) {
+    let drawn = result.map { row =>
+        let rng = std.rand.seeded(seed ^ (lib.tracks[row.at].id.raw << 32))
+        Drawn { key: rng.next(), row }
+    }
+    drawn.sort_by { a, b => a.key.cmp(b.key) }
+    result = drawn.map { d => d.row }
+}
+
+priv fn apply_limit(m: Model, mut result: Vec<Row>, limit: Limit, seed: u64) {
     if limit.by == .Random {
-        let rng = std.rand.seeded(m.queue.seed)
-        rng.shuffle(mut result.view_of_mut())
+        draw(m.library, mut result, seed)
     } else {
         let sort = match limit.by {
             .MostPlayed => Sort { column: .Plays, down: true }
@@ -129,7 +140,7 @@ priv fn evaluate(m: Model, s: Smart, members: Map<ListId, Set<TrackId>>) -> Vec<
         } else { s.all }
         if hit { result.push(Row { at }) }
     }
-    if s.limit is .Some(limit) { apply_limit(m, mut result, limit) }
+    if s.limit is .Some(limit) { apply_limit(m, mut result, limit, s.seed) }
     else { sort_rows(m.library, mut result, Sort {}) }
     result
 }
@@ -207,6 +218,7 @@ fn smart_rows(m: Model, s: Smart) -> Vec<Row> {
 
 fn smart_body(m: Model, move s: Smart) -> Body {
     s.frozen.clear()
+    if s.seed == 0 { s.seed = m.library.next }
     if !s.live {
         s.live = true
         let matches = smart_rows(m, s)

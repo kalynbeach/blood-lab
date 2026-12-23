@@ -120,6 +120,7 @@ pub struct Smart {
     pub rules: Vec<Rule>
     pub limit: Option<Limit> = .None
     pub live: bool = true
+    pub seed: u64 = 0
     pub frozen: Vec<TrackId> = []
 }
 

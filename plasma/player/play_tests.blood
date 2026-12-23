@@ -442,14 +442,19 @@ test "a smart playlist that loses the current track keeps playing it" {
     assert d.now() == after && d.broken == []
 }
 
-test "a random smart playlist survives the shuffle seed moving on" {
+test "a random smart playlist holds still while shuffle and unrelated edits happen" {
     let d = deck_of(demo_model(40))
     let smart = Smart { rules: [.Number { field: .Rating, op: .Is(0) }], limit: .Some(Limit { count: 6, unit: .Items, by: .Random }) }
     d.send(.NewSmart { name: "Six at random", smart })
     let list = d.m.library.lists[0].id
-    let rows = rows(d.m, .List(list), Filter {}, Sort { column: .Order })
-    d.send(.Start { source: .List(list), rows, at: 0 })
+    let before = rows(d.m, .List(list), Filter {}, Sort { column: .Order })
+    d.send(.Start { source: .List(list), rows: before.clone(), at: 0 })
     d.send(.Shuffle)
     d.hear(170000)
     assert d.m.queue.order.len() == 6 && d.broken == []
+    assert rows(d.m, .List(list), Filter {}, Sort { column: .Order }) == before
+    d.send(.Rate { tracks: [before[2].track], stars: 5 })
+    let after = rows(d.m, .List(list), Filter {}, Sort { column: .Order })
+    assert after.len() == 6 && after[0] == before[0] && after[1] == before[1]
+    assert after[2] == before[3] && after[4] == before[5]
 }
