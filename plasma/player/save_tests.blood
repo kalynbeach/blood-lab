@@ -85,6 +85,12 @@ priv fn generated_model(mut rng: std.rand.Rng, i: u64) -> Model {
     m
 }
 
+test "a library whose last save worked opens without the old disk warning" {
+    let m = library_fixture()
+    library_msg(mut m, .Host(.SaveFailed))
+    assert m.notice is .Some(.Full) && load(save(m))?.notice.is_none()
+}
+
 test "seeded libraries preserve each byte except autoplay and restore derived indexes" {
     let rng = std.rand.seeded(12345123)
     let first = save(Model {})
@@ -97,6 +103,7 @@ test "seeded libraries preserve each byte except autoplay and restore derived in
         assert restored.library.extensions == m.library.extensions
         assert rows(restored, .Music, Filter { search: "燈" }, Sort {}).len() == 1
         m.transport = .Paused
+        if m.notice is .Some(.Full) { m.notice = .None }
         assert save(restored) == save(m)
     }
 }

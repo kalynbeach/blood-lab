@@ -109,6 +109,7 @@ pub fn load(text: str) -> Model fails { Corrupt } {
         fail Corrupt { reason: "Duplicate track or file" }
     }
     if m.transport == .Playing { m.transport = .Paused }
+    if m.notice is .Some(.Full) { m.notice = .None }
     forget_removed(mut m)
     m
 }
