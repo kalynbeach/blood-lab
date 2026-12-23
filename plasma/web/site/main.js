@@ -5,6 +5,7 @@ import { lighting } from './light.js'
 import { library } from './files.js'
 import { media } from './media.js'
 import { playback } from './playback.js'
+import { rows } from './rows.js'
 import { storage } from './storage.js'
 
 const dark = matchMedia('(prefers-color-scheme: dark)')
@@ -24,15 +25,15 @@ function warning(text, retry) {
   }
 }
 
-function keys(send, notify) {
+function keys(send) {
   const special = { ArrowUp: 63232, ArrowDown: 63233, ArrowLeft: 63234, ArrowRight: 63235, Delete: 63272, Backspace: 127, Enter: 13 }
   window.addEventListener('keydown', e => {
     if (e.defaultPrevented || e.isComposing || e.altKey || e.target.isContentEditable) return
     const edit = e.target.matches?.('input,textarea,select')
     if (e.ctrlKey || e.metaKey) {
-      if (!edit && !e.shiftKey && e.key.toLowerCase() === 'a' && surface.contains(e.target) && e.target.hasAttribute('aria-pressed')) {
+      if (!edit && !e.shiftKey && e.key.toLowerCase() === 'a') {
         e.preventDefault()
-        send(EV.key, 1, 97)
+        if (e.target.role === 'listbox') send(EV.key, 1, 97)
       }
       return
     }
@@ -46,18 +47,11 @@ function keys(send, notify) {
     if (e.target.matches?.('button') && !surface.contains(e.target)) return
     if (e.shiftKey && /^Digit[123]$/.test(e.code)) {
       e.preventDefault()
-      if (!e.repeat) notify({ type: 'Mode', mode: Number(e.code.at(-1)) })
+      if (!e.repeat) send(EV.key, 2, '!@#'.charCodeAt(e.code.at(-1) - 1))
     } else if (e.key === '/' && !e.shiftKey) {
       e.preventDefault()
-      surface.focus({ preventScroll: true })
-      send(EV.key, 0, 47)
-      document.querySelector('#access input[aria-label*="search" i]')?.focus()
-    } else if (e.key.toLowerCase() === 'f' && !e.shiftKey && surface.dataset.mode === 'Stage') {
-      e.preventDefault()
-      if (!e.repeat) {
-        const action = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()
-        action?.catch(() => warning('Full screen is unavailable in this browser.'))
-      }
+      const focus = send(EV.key, 0, 47)?.focus
+      if (focus) document.querySelector(`#access input[data-id="${focus.toString(16).padStart(16, '0')}"]`)?.focus()
     } else if (e.key === ' ' && e.target.matches?.('button')) {
       e.preventDefault()
       if (!e.repeat) e.target.click()
@@ -74,7 +68,16 @@ function keys(send, notify) {
   }, true)
 }
 
-let paint
+async function fullScreen() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen()
+    else await document.documentElement.requestFullscreen()
+  } catch {
+    warning('Full screen is unavailable in this browser.')
+  }
+}
+
+let paint, synced
 async function open({ wasm, handle }, send, resize) {
   const { write, read, json } = bridge(wasm)
   let ready = false, pending = false, closed = false
@@ -110,7 +113,7 @@ async function open({ wasm, handle }, send, resize) {
       invalidate()
     },
   })
-  const light = lighting({ wasm, handle, read, json, copyHeard: audio.copyHeard, limiting: audio.limiting, refresh: invalidate })
+  const light = lighting({ wasm, handle, read, copyHeard: audio.copyHeard, limiting: audio.limiting, refresh: invalidate })
   function drain(permissionOnly = false) {
     const batch = wasm.plasma_commands(handle)
     if (!batch) return
@@ -124,6 +127,7 @@ async function open({ wasm, handle }, send, resize) {
         case 'Metadata': display.metadata(command); break
         case 'Clear': display.metadata(null); break
         case 'Mode': surface.dataset.mode = command.mode; break
+        case 'FullScreen': fullScreen(); break
         default: audio.run(command)
       }
     }
@@ -147,11 +151,12 @@ async function open({ wasm, handle }, send, resize) {
     display.paint(frame.surfaces, flags)
     light(scale)
   }
+  synced = rows({ wasm, handle, json, send })
   surface.dataset.mode = 'Library'
   preferences()
   dark.onchange = reduced.onchange = preferences
   watchScale()
-  keys(send, notify)
+  keys(send)
   surface.addEventListener('contextmenu', e => {
     if (e.target.matches?.('input')) return
     e.preventDefault()
@@ -164,5 +169,5 @@ async function open({ wasm, handle }, send, resize) {
 }
 
 await document.fonts.load('11px "Departure Mono"').catch(() => {})
-start({ open, paint: (frame, scale) => paint(frame, scale) }).catch(err => warning(err.message))
+start({ open, paint: (frame, scale) => paint(frame, scale), synced: () => synced() }).catch(err => warning(err.message))
 navigator.serviceWorker?.register('./offline.js').catch(() => warning('Offline playback will be available after a successful online visit.'))

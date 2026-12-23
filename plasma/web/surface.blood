@@ -3,6 +3,7 @@ namespace web
 priv struct State {
     model: Host
     surface: ui.web.Surface<panel.Msg>
+    rows: str = "[]"
 }
 
 @export("open_surface")

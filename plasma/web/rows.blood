@@ -1,0 +1,46 @@
+namespace web
+
+@derive(std.Json)
+priv struct Line { id: str, name: str, at: u32, of: u32, on: bool, x: f32, y: f32, w: f32, h: f32 }
+
+@derive(std.Json)
+priv struct Listing { id: str, many: bool, now: u64, rows: Vec<Line> }
+
+priv fn listings(s: State) -> Vec<Listing> {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let gone: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = s.surface.win.a11y.pack_full(mut nodes, mut gone, mut bytes)
+    let face = ui.key("plasma").child("face")
+    let table = face.child("table").child("rows").bits
+    let queue = face.child("queue").child("rows").bits
+    let out: Vec<Listing> = []
+    let row: Option<ui.engine.A11yNode> = .None
+    let list: u64 = 0
+    for n in nodes {
+        if n.role == ui.engine.Role.List.raw() {
+            list = n.id
+            let now = if list == table { s.model.app.picked.cursor + 1 } else { 0 }
+            out.push(Listing { id: "${list}", many: list != queue, now, rows: [] })
+        } else if n.role == ui.engine.Role.ListItem.raw() && n.parent == list {
+            row = .Some(n)
+        } else if row is .Some(r) && n.id == (ui.Id { bits: r.id }).child("name").bits {
+            let from = n.label_at.to_u64()
+            let name = std.text.from_utf8_slice(bytes.view_of()[from..from + n.label_len.to_u64()]) ?? ""
+            out[out.len() - 1].rows.push(Line {
+                id: "${r.id}", name, at: r.pos_in_set, of: r.set_size, on: r.flags & ui.SELECTED != 0, x: r.x, y: r.y, w: r.w, h: r.h
+            })
+        }
+    }
+    out
+}
+
+@export("plasma_rows")
+pub fn rows(handle: u64) -> u64 {
+    std.hot.with_box_mut<State, u64>(handle) { mut s =>
+        let text = std.json.encode(listings(s))
+        if text == s.rows { return 0 }
+        s.rows = text.clone()
+        response(move text)
+    }
+}

@@ -18,6 +18,7 @@ priv enum Command {
     Reconnect { root: u64 }
     CancelScan
     Mode { mode: str }
+    FullScreen
     Metadata { track: u64, root: u64, path: str, title: str, artist: str, album: str, video: bool }
     Clear
 }
@@ -83,6 +84,10 @@ priv fn commands(mut host: Host) -> Vec<Command> {
 pub fn drain(handle: u64) -> u64 {
     std.hot.with_box_mut<State, u64>(handle) { mut s =>
         let out = commands(mut s.model)
+        if s.surface.shell.core.fullscreen {
+            s.surface.shell.core.fullscreen = false
+            out.push(.FullScreen)
+        }
         if out.len() == 0 { 0u64 } else { response(std.json.encode(out)) }
     }
 }

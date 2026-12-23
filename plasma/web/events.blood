@@ -24,7 +24,6 @@ priv enum Event {
     Previous
     Seek { ms: u64 }
     Nudge { ms: i64 }
-    Mode { mode: u32 }
     Cancel
     Menu { x: f32, y: f32 }
 }
@@ -65,7 +64,6 @@ priv fn event(mut s: State, move e: Event) {
         .Previous => .Previous
         .Seek { ms } => .Seek(ms)
         .Nudge { ms } => .Nudge(ms)
-        .Mode { mode } => .Mode(match mode { 2 => .Compact, 3 => .Stage, _ => .Library })
         .Cancel => .CancelScan
         .Menu { x, y } => { say(mut s, .Menu { x, y }); return }
     }
