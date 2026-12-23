@@ -118,3 +118,40 @@ test "a streamed cue advances at the fade start and starvation preserves the old
     assert m.render(mut out) == Rendered { frames: 6, ended: true }
     assert out[0] < last && out[0] > 0.3 && out[10] < 0.04
 }
+
+test "a full deck accepts only free pairs across the physical wrap" {
+    let m = Mixer.new()
+    let capacity = m.room(.Now)
+    assert capacity >= 13 * RATE && m.room(.Next) == capacity
+    let pcm = Vec.filled(2 * capacity, 0.0f32)
+    assert m.feed(.Now, pcm.view_of()[..2 * capacity - 4]) == capacity - 2
+    assert m.render(mut pcm.slice_mut(0, 6)).frames == 3
+    assert m.feed(.Now, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.0, 0.0, 0.0]) == 5
+    assert m.room(.Now) == 0
+    assert m.render(mut pcm).frames == capacity
+    assert pcm[2 * capacity - 10] == 0.1 && pcm[2 * capacity - 6] == 0.5 && pcm[2 * capacity - 2] == 0.9
+}
+
+test "rapid gain reversals at 125 Hz keep a smooth signal and hit the settled center gain" {
+    let m = Mixer.new()
+    let pcm = Vec.filled(2 * 24000, 0.0f32)
+    for i in 0u64..24000 {
+        pcm[2 * i] = 0.1 * std.f64.cos(i.to_f64() * std.f64.PI / 192.0).to_f32()
+    }
+    assert m.feed(.Now, pcm) == 24000
+    let gains = [0.0f32; 10]
+    gains[2] = 12.0
+    m.equalize(true, 0.0, gains, true)
+    assert m.render(mut pcm.slice_mut(0, 23040)).frames == 11520
+    assert std.f32.abs(pcm[2 * 11136] - 0.39810717) < 0.0001
+    for i in 0u64..30 {
+        gains[2] = if i % 2 == 0 { -12.0 } else { 12.0 }
+        m.equalize(true, 0.0, gains, true)
+        let start = 23040 + i * 384
+        assert m.render(mut pcm.slice_mut(start, start + 384)).frames == 192
+    }
+    for i in 11520u64..17280 {
+        assert std.f32.abs(pcm[2 * i] - pcm[2 * i - 2]) < 0.007
+        assert pcm[2 * i + 1] == 0.0
+    }
+}

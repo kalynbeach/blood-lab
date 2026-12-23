@@ -72,3 +72,14 @@ test "after a day of play the 30 Hz shader phase still advances at 120 fps" {
     assert s.step < 0.00001
     assert std.f32.abs(s.clock - 4719.4) < 0.0005
 }
+
+test "the shader clock wraps on a whole history tick without resetting the scroll" {
+    let s = Scope.new()
+    observe(mut s, tone(93.75, 0.0), true, 6283.1875)
+    let before = s.clock * 30.0
+    assert s.step == 0.8125
+    let old = s.bands[BANDS + 3]
+    observe(mut s, [], true, 0.03125)
+    assert s.step == 0.28125 && s.bands[2 * BANDS + 3] == old
+    assert std.f32.abs(s.clock * 30.0 + 188496.0 - before - 0.9375) < 0.02
+}
