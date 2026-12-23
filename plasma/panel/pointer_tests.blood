@@ -1,0 +1,226 @@
+namespace panel
+
+test "a dial eases in under the pointer, follows the light, and acts on release inside it" {
+    let b = bench(demo.app())
+    let r = b.at("Pause")
+    let (x, y) = (r.x + 20.0, r.y + 20.0)
+    b.move_to(x, y)
+    assert moving(b.rig.a) && scene(b.rig.a).pointer_x == x && scene(b.rig.a).pointer_y == y
+    b.wait(0.03)
+    let part = scene(b.rig.a).dials[1].hot
+    assert part > 0.05 && part < 0.95
+    b.wait(2.0)
+    assert !moving(b.rig.a) && scene(b.rig.a).dials[1].hot == 1.0
+    b.down(x, y)
+    b.wait(1.0)
+    assert scene(b.rig.a).dials[1].press == 1.0 && b.rig.a.player.transport is .Playing
+    b.up(x, y)
+    assert b.rig.a.player.transport is .Paused
+    b.down(x, y)
+    b.move_to(600.0, 600.0)
+    b.up(600.0, 600.0)
+    assert b.rig.a.player.transport is .Paused
+    b.wait(2.0)
+    assert !moving(b.rig.a) && scene(b.rig.a).dials[1].hot == 0.0
+}
+
+test "reduced motion settles every change at once" {
+    let a = demo.app()
+    a.reduced = true
+    let b = bench(a)
+    assert b.press("Pause") && !moving(b.rig.a)
+    assert b.press("Stage") && !moving(b.rig.a) && scene(b.rig.a).show == 1.0
+}
+
+test "every icon does what its name says" {
+    let b = bench(demo.app())
+    assert b.press("Next") && now_playing(b.rig.a) == "Prelude for an Empty Hall"
+    assert b.press("Shuffle: On") && !b.rig.a.player.queue.shuffle
+    assert b.press("Repeat: Off") && b.press("Repeat: All") && b.rig.a.player.queue.repeat is .One
+    assert b.press("Mute") && b.rig.a.player.settings.muted && b.press("Unmute")
+    assert b.press("Hide Column Browser") && layout(b.rig.a).browser.is_none()
+    assert b.press("Show Equalizer") && layout(b.rig.a).eq.is_some()
+    assert b.press("Show Column Browser") && layout(b.rig.a).eq.is_none() && layout(b.rig.a).browser.is_some()
+    assert b.press("Show Queue") && layout(b.rig.a).queue.is_some()
+    assert b.press("Settings") && b.rig.a.sheet is .Settings && b.press("Done") && b.rig.a.sheet is .None
+    assert b.press("New Playlist") && b.rig.a.sheet is .Name(_)
+}
+
+test "click, shift-click and command-click select rows, and a plain click on a selection collapses it" {
+    let b = bench(demo.app())
+    assert b.press("Magnetic North") && chosen(b.rig.a) == ["Magnetic North"]
+    let r = b.at("Leadline")
+    b.click(r.x + 60.0, r.y + 10.0, ui.Mods { shift: true })
+    assert chosen(b.rig.a) == ["Magnetic North", "Half Fathom", "Leadline"]
+    let half = b.at("Half Fathom")
+    b.click(half.x + 60.0, half.y + 10.0, ui.Mods { cmd: true })
+    assert chosen(b.rig.a) == ["Magnetic North", "Leadline"]
+    assert b.press("Leadline") && chosen(b.rig.a) == ["Leadline"]
+}
+
+test "a double-click plays the row from the list on screen" {
+    let b = bench(demo.app())
+    let r = b.at("Dead Air")
+    b.double(r.x + 60.0, r.y + 10.0)
+    assert now_playing(b.rig.a) == "Dead Air"
+    let loads: u64 = 0
+    for c in b.rig.out { if c is .Load(_) { loads += 1 } }
+    assert loads == 1
+}
+
+test "a star sets the rating and the same star clears it" {
+    let b = bench(demo.app())
+    let r = b.at("Leadline")
+    let cells = columns(b.rig.a, (layout(b.rig.a).table ?? box(0.0, 0.0, 0.0, 0.0)).w)
+    let x: f32 = 0.0
+    for c in cells { if c.column is .Rating { x = r.x + c.x + 21.0 + STAR * 3.5 } }
+    b.click(x, r.y + 12.0)
+    assert b.find("Leadline, Dead Reckoners, 2:58, 4 of 5 stars").is_some()
+    b.click(x, r.y + 12.0)
+    assert b.find("Leadline, Dead Reckoners, 2:58, 4 of 5 stars").is_none()
+}
+
+test "a header click sorts, a second turns it over, and dragging its edge resizes the column" {
+    let b = bench(demo.app())
+    assert b.press("Sort by Time") && b.find("Sort by Time, ascending").is_some()
+    assert track(b.rig.a, b.rig.a.rows[0].track) is .Some(t) && player.title(t) == "rain loop 88bpm"
+    assert b.press("Sort by Time") && b.find("Sort by Time, descending").is_some()
+    let album = b.at("Sort by Album")
+    let was = b.rig.a.widths
+    b.drag(album.x - 4.0, album.y + 8.0, album.x + 26.0, album.y + 8.0)
+    assert (b.rig.a.widths.album - (was.album - 30.0)).abs() < 1.0 && (b.rig.a.widths.artist - (was.artist + 30.0)).abs() < 1.0
+    assert sort_of(b.rig.a).column is .Time
+}
+
+test "the wheel and the scrollbar move the table and stop at its ends" {
+    let b = bench(demo.many(400))
+    let .Some(r) = pane_rect(layout(b.rig.a), .Table) else { assert false; return }
+    b.wheel(r.x + 100.0, r.y + 50.0, 250.0)
+    assert b.rig.a.scroll[0] == 250.0
+    b.wheel(r.x + 100.0, r.y + 50.0, -9000.0)
+    assert b.rig.a.scroll[0] == 0.0
+    let .Some(thumb) = bar(b.rig.a, layout(b.rig.a), .Table) else { assert false; return }
+    b.drag(thumb.x + 2.0, thumb.y + 8.0, thumb.x + 2.0, r.y + r.h + 40.0)
+    assert b.rig.a.scroll[0] == extent(b.rig.a, .Table) - r.h
+    assert b.scene.node_count() < 1200
+}
+
+test "rows drag to a playlist and to the queue, and a playlist reorders by dragging" {
+    let b = bench(demo.app())
+    assert b.press("Show Queue")
+    let row = b.at("Magnetic North")
+    let list = b.at("Set list, draft")
+    b.drag(row.x + 60.0, row.y + 10.0, list.x + 40.0, list.y + 12.0)
+    assert entries(b.rig.a, "Set list, draft") == ["Magnetic North"]
+    let .Some(q) = layout(b.rig.a).queue else { assert false; return }
+    let before = waiting(b.rig.a).len()
+    b.drag(row.x + 60.0, row.y + 10.0, q.x + 40.0, q.y + 100.0)
+    assert waiting(b.rig.a).len() == before + 1 && waiting(b.rig.a)[before] == "Magnetic North"
+    assert b.press("Sunday kitchen") && b.rig.a.source == player.Source.List(list_named(b.rig.a, "Sunday kitchen"))
+    let was = entries(b.rig.a, "Sunday kitchen")
+    let .Some(table) = pane_rect(layout(b.rig.a), .Table) else { assert false; return }
+    b.drag(table.x + 80.0, table.y + 12.0, table.x + 80.0, table.y + ROW * 3.0)
+    assert entries(b.rig.a, "Sunday kitchen") == [was[1].clone(), was[2].clone(), was[0].clone(), was[3].clone()]
+}
+
+test "the queue reorders by dragging and plays a line on double-click" {
+    let a = demo.app()
+    demo.tell(mut a, .Do(.Queue))
+    let b = bench(a)
+    let was = waiting(b.rig.a)
+    let .Some(q) = layout(b.rig.a).queue else { assert false; return }
+    b.drag(q.x + 60.0, q.y + ROW * 1.5, q.x + 60.0, q.y + ROW * 4.0)
+    assert waiting(b.rig.a) == [was[1].clone(), was[2].clone(), was[0].clone()]
+    b.double(q.x + 60.0, q.y + ROW * 1.5)
+    assert now_playing(b.rig.a) == was[1]
+}
+
+test "adding tracks already in a playlist asks first" {
+    let b = bench(demo.app())
+    let id = list_named(b.rig.a, "Night drive")
+    let was = entries(b.rig.a, "Night drive")
+    let row = b.at("Soundings")
+    let list = b.at("Night drive")
+    demo.tell(mut b.rig.a, .Player(.AddTo { list: id, tracks: picked_tracks(b.rig.a), repeats: true }))
+    b.drag(row.x + 60.0, row.y + 10.0, list.x + 40.0, list.y + 12.0)
+    assert b.rig.a.sheet is .Ask(.Repeats { .. })
+    assert b.press("Skip") && entries(b.rig.a, "Night drive").len() == was.len() + 1
+    b.drag(row.x + 60.0, row.y + 10.0, list.x + 40.0, list.y + 12.0)
+    assert b.press("Add Anyway") && entries(b.rig.a, "Night drive").len() == was.len() + 2
+}
+
+test "sliders follow a drag, and seeking lands only on release" {
+    let b = bench(demo.app())
+    let l = layout(b.rig.a)
+    b.down(l.volume.x + l.volume.w * 0.25, l.volume.y)
+    assert (b.rig.a.player.settings.volume - 0.25).abs() < 0.02
+    b.move_to(l.volume.x - 200.0, l.volume.y + 90.0)
+    assert b.rig.a.player.settings.volume == 0.0
+    b.up(l.volume.x, l.volume.y)
+    b.rig.out.clear()
+    b.wait(1.0)
+    b.down(l.seek.x + l.seek.w * 0.25, l.seek.y)
+    b.move_to(l.seek.x + l.seek.w * 0.5, l.seek.y)
+    assert b.rig.a.player.position_ms == 258000 && b.rig.out.is_empty() && (scene(b.rig.a).seek ?? light.Seek { x: 0.0, y: 0.0, w: 0.0, done: 0.0 }).done == 0.5
+    b.up(l.seek.x + l.seek.w * 0.5, l.seek.y)
+    assert b.rig.a.player.position_ms.to_i64() - 276000 < 400 && b.rig.a.player.position_ms >= 275600 && !b.rig.out.is_empty()
+}
+
+test "an equalizer fader follows the pointer, snaps to zero and resets on double-click" {
+    let a = demo.app()
+    demo.tell(mut a, .Do(.Equalizer))
+    let b = bench(a)
+    let r = b.at("32 Hz")
+    b.down(r.x + r.w / 2.0, r.y + 6.0)
+    assert b.rig.a.player.settings.eq.bands[0] == 12.0 && b.rig.a.player.settings.preset == "Custom"
+    b.move_to(r.x, r.y + r.h / 2.0 + 1.0)
+    assert b.rig.a.player.settings.eq.bands[0] == 0.0
+    b.move_to(r.x, r.y + r.h + 50.0)
+    b.up(r.x, r.y + r.h + 50.0)
+    assert b.rig.a.player.settings.eq.bands[0] == -12.0
+    b.double(r.x + r.w / 2.0, r.y + r.h - 8.0)
+    assert b.rig.a.player.settings.eq.bands[0] == 0.0
+}
+
+test "a right click opens a menu for the row under it, and choosing acts and closes it" {
+    let b = bench(demo.app())
+    let r = b.at("Leadline")
+    demo.tell(mut b.rig.a, .Menu { x: r.x + 80.0, y: r.y + 10.0 })
+    b.scene.invalidate()
+    b.wait(0.1)
+    assert chosen(b.rig.a) == ["Leadline"] && b.rig.a.menu.is_some()
+    assert b.press("Play Next") && b.rig.a.menu.is_none() && waiting(b.rig.a)[0] == "Leadline"
+    let now = now_playing(b.rig.a)
+    demo.tell(mut b.rig.a, .Menu { x: r.x + 80.0, y: r.y + 10.0 })
+    b.scene.invalidate()
+    b.wait(0.1)
+    b.click(20.0, 700.0)
+    assert b.rig.a.menu.is_none() && now_playing(b.rig.a) == now
+}
+
+test "Control-click opens the menu on a Mac and adds to the selection in a browser" {
+    let b = bench(demo.app())
+    let r = b.at("Leadline")
+    b.click(r.x + 80.0, r.y + 10.0, ui.Mods { ctrl: true })
+    assert b.rig.a.menu.is_some()
+    let a = demo.app()
+    a.platform = .Web
+    let w = bench(a)
+    w.click(r.x + 80.0, r.y + 10.0, ui.Mods { ctrl: true })
+    assert w.rig.a.menu.is_none() && chosen(w.rig.a) == ["Leadline", "Soundings"]
+}
+
+test "Stage controls rest while a film plays and any pointer movement brings them back" {
+    let a = demo.show("stage-video")
+    a.w = 1180.0
+    let b = bench(a)
+    b.move_to(300.0, 300.0)
+    b.move_to(340.0, 330.0)
+    assert curtain(b.rig.a) > 0.9
+    b.wait(2.6)
+    for _ in 0..60u64 { b.wait(0.017) }
+    assert curtain(b.rig.a) == 0.0 && !moving(b.rig.a) && b.find("Pause").is_none()
+    b.move_to(500.0, 400.0)
+    for _ in 0..60u64 { b.wait(0.017) }
+    assert curtain(b.rig.a) == 1.0 && b.find("Pause").is_some()
+}
