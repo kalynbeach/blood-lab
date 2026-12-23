@@ -1,0 +1,64 @@
+namespace player
+
+test "moving a slider turns the equalizer on and makes the preset custom" {
+    let d = deck_of(demo_model(1))
+    assert !d.m.settings.eq.on && d.m.settings.eq.limiter
+    d.send(.Preset("Rock"))
+    assert !d.m.settings.eq.on && d.m.settings.preset == "Rock"
+    d.send(.Band { index: 3, db: 40.0 })
+    assert d.eq.on && d.eq.bands[3] == 12.0 && d.m.settings.preset == "Custom"
+    d.send(.Preamp(-40.0))
+    assert d.eq.preamp == -12.0
+    d.send(.Preamp(-13.0))
+    assert d.out.is_empty()
+    d.send(.Band { index: 10, db: 1.0 })
+    assert d.out.is_empty()
+    d.send(.Preset("Flat"))
+    assert d.eq.preamp == 0.0 && d.eq.bands == [0.0; 10] && d.eq.on
+    assert d.broken == []
+}
+
+test "a preset can be saved, renamed, replaced and deleted" {
+    let d = deck_of(demo_model(1))
+    d.send(.Band { index: 0, db: 5.0 })
+    d.send(.SavePreset("  Porch  "))
+    assert d.m.settings.preset == "Porch" && d.m.settings.presets.len() == 1
+    d.send(.SavePreset("Attic"))
+    d.send(.DeletePreset("Porch"))
+    assert d.m.settings.preset == "Attic" && d.m.settings.presets.len() == 1
+    d.send(.Band { index: 0, db: 2.0 })
+    d.send(.SavePreset("Attic"))
+    d.send(.Preset("Flat"))
+    d.send(.Preset("Attic"))
+    assert d.eq.bands[0] == 2.0 && d.m.settings.presets.len() == 1
+    d.send(.DeletePreset("Attic"))
+    assert d.m.settings.preset == "Custom" && d.eq.bands[0] == 2.0
+}
+
+test "built-in presets cannot be replaced or deleted" {
+    let d = deck_of(demo_model(1))
+    for name in ["Rock", "Custom", "  "] {
+        d.send(.SavePreset(name.clone()))
+        assert d.out.is_empty()
+    }
+    d.send(.DeletePreset("Rock"))
+    assert d.out.is_empty() && d.m.settings.presets.is_empty()
+}
+
+test "the twelve presets are distinct and within range" {
+    let names = [p.name.clone() for p in presets()]
+    assert names == ["Flat", "Acoustic", "Bass Booster", "Bass Reducer", "Classical", "Dance", "Electronic", "Jazz", "Loudness", "Pop", "Rock", "Vocal Booster"]
+    for p in presets() {
+        let eq = Equalizer { preamp: p.preamp, bands: p.bands }
+        assert clamp_equalizer(eq) == eq
+        assert presets().filter({ x => x.bands == p.bands }).len() == 1
+    }
+}
+
+test "settings from outside are brought into range" {
+    let d = demo_deck(3, 0)
+    let eq = Equalizer { on: true, preamp: 90.0, bands: [-90.0; 10] }
+    d.send(.Settings(Settings { volume: 3.0, crossfade_s: 90, eq, mode: .Compact }))
+    assert d.volume == 1.0 && d.eq.preamp == 12.0 && d.eq.bands[9] == -12.0 && d.mode == .Compact
+    assert d.join() == .Some(.Fade { ms: 12000 }) && d.broken == []
+}
