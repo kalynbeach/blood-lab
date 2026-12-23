@@ -12,7 +12,7 @@ pub fn live(_host: u64, ev: ui.engine.HostEvent, slot: u64) -> u64 needs { Metal
     if ev.kind == ui.engine.EV_RESIZE { d.resize(ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0) } else {
         let _ = ui.engine.route_event_step(mut d.window, ev, mut d.scene, mut d.face)
     }
-    d.observe(d.playing_now())
+    d.observe(d.playing_now(), false)
     d.frame()
     std.hot.box_put<Desk>(slot, move d)
     1
@@ -29,7 +29,7 @@ priv fn Desk.compose_text(mut d: Desk) needs { ui.WindowHost } {
 fn Desk.turn(mut d: Desk, crew: Crew) needs { Hosts } {
     d.work(crew)
     let heard = d.playing_now() && crew.playback.copy_heard(mut d.heard.view_of_mut())
-    d.observe(heard)
+    d.observe(heard, crew.playback.limiting())
     d.frame()
 }
 

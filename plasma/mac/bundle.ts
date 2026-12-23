@@ -6,6 +6,8 @@ import { join, resolve } from 'node:path'
 const here = import.meta.dir
 const out = resolve(process.argv[2] ?? join(here, 'build'))
 const icon = join(here, '../brand/Plasma.icns')
+const font = join(here, '../panel/fonts/DepartureMono-Regular.otf')
+const license = join(here, '../panel/fonts/OFL.txt')
 
 const audio = [
   'com.microsoft.waveform-audio',
@@ -60,6 +62,8 @@ try {
   await mkdir(join(contents, 'Resources'))
   await $`blood build mac.main --release -o ${join(contents, 'MacOS/Plasma')}`.cwd(here)
   await cp(icon, join(contents, 'Resources/Plasma.icns'))
+  await cp(font, join(contents, 'Resources/DepartureMono-Regular.otf'))
+  await cp(license, join(contents, 'Resources/DepartureMono-OFL.txt'))
   const plist = join(contents, 'Info.plist')
   await Bun.write(plist, JSON.stringify(info))
   await $`plutil -convert xml1 ${plist}`

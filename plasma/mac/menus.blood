@@ -91,6 +91,7 @@ fn Desk.open_mail(mut d: Desk, m: Mail) needs { Hosts } {
             d.menu = .None
             if !on { d.leaving_full = false }
         }
+        .Point { x, y } => ui.dispatch(mut d.scene, mut d.face, panel.Msg.Menu { x, y })
     }
 }
 

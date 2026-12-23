@@ -16,6 +16,7 @@ typedef NS_ENUM(int32_t, PlasmaMail) {
     PlasmaMailScrub = 8,
     PlasmaMailVolumes = 9,
     PlasmaMailFull = 10,
+    PlasmaMailPoint = 11,
 };
 
 void plasma_post(PlasmaMail kind, int64_t number, NSArray<NSString *> *texts);

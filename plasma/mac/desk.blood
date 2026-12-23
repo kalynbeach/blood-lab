@@ -92,6 +92,9 @@ fn Desk.open(presence: Presence, dir: str, move model: player.Model, frames: Fra
         heard: Vec.filled(sound.WINDOW * 2, 0.0f32)
         born_ns: now, now_ns: now, scope_ns: now
     }
+    let font = Vec.zeroed_u8(4096)
+    font.truncate(Shell.font(mut font.view_of_mut()))
+    if !font.is_empty() { let _ = d.window.font(ui.FACE_USER, std.text.from_utf8_lossy(font), 0) }
     if presence is .Screen {
         Bell.bell(d.window.host_handle())
         d.look = Look.read(Shell.attach(d.window.host_handle()))
@@ -364,7 +367,7 @@ priv fn Desk.roll_film(mut d: Desk) -> bool needs { Paint } {
         let size = f.show(mut d.window)
         d.film = .Some(f)
         if size is .Some(s) {
-            if d.face.app.picture.is_none() { d.scene.invalidate() }
+            if d.face.app.picture != Option<ui.Size>.Some(s) { d.scene.invalidate() }
             d.face.app.picture = .Some(s)
             return true
         }
@@ -372,10 +375,15 @@ priv fn Desk.roll_film(mut d: Desk) -> bool needs { Paint } {
     false
 }
 
-fn Desk.observe(mut d: Desk, heard: bool) {
+fn Desk.observe(mut d: Desk, heard: bool, limiting: bool) {
     let dt = std.num.min(d.now_ns - d.scope_ns, 100000000).to_f32() / 1000000000.0
     d.scope_ns = d.now_ns
-    if d.playing_now() || !d.scope.still { d.scope.observe(d.heard, d.playing_now() && heard, dt) }
+    if !d.playing_now() && d.scope.still { return }
+    d.scope.observe(d.heard, d.playing_now() && heard, dt)
+    if panel.listening(d.face.app) {
+        panel.hear(mut d.face.app, d.scope, limiting && d.playing_now())
+        d.scene.invalidate()
+    }
 }
 
 fn Desk.tick(mut d: Desk) needs { ui.WindowHost } {

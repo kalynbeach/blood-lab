@@ -73,6 +73,10 @@ priv fn Desk.rest_check(mut d: Desk, crew: Crew, mut r: Report, name: str) needs
     r.note(name, calm && before == after, "${after.ui - before.ui} interface, ${after.light - before.light} light and ${after.presents - before.presents} presented frames in 100 turns")
 }
 
+priv fn Desk.showing(d: Desk, track: player.TrackId) -> bool {
+    d.film is .Some(f) && f.track == track && d.face.app.picture.is_some() && d.position.is_some() && d.playing_now()
+}
+
 priv fn Desk.film_check(mut d: Desk, crew: Crew, mut r: Report) needs { Hosts } {
     let films: Vec<player.Item> = []
     for t in d.face.app.player.library.tracks { if t.file.video { films.push(player.Item { track: t.id }) } }
@@ -80,7 +84,7 @@ priv fn Desk.film_check(mut d: Desk, crew: Crew, mut r: Report) needs { Hosts } 
     d.say(.Mode(.Stage))
     for i in 0..films.len() {
         d.say(.Start { source: .Music, rows: [films[i]], at: 0 })
-        let shown = d.until(crew, 10000) { d => d.face.app.picture.is_some() && d.position.is_some() }
+        let shown = d.until(crew, 10000) { d => d.showing(films[i].track) }
         d.linger(crew, 200)
         let lag = if d.film is .Some(f) { f.lag_ms(d.heard_ms()) } else { 9999i64 }
         let size = d.face.app.picture ?? ui.Size { w: 0.0, h: 0.0 }
@@ -88,7 +92,27 @@ priv fn Desk.film_check(mut d: Desk, crew: Crew, mut r: Report) needs { Hosts } 
         d.say(.Pause)
         d.rest_check(crew, mut r, "idle when video ${i + 1} is paused")
     }
+    let songs: Vec<player.Item> = []
+    for t in d.face.app.player.library.tracks { if !t.file.video && t.fault == .None { songs.push(player.Item { track: t.id }) } }
+    if !songs.is_empty() {
+        let song = songs[0].track
+        let film = films[0].track
+        d.say(.Start { source: .Music, rows: [songs[0], films[0], songs[0]], at: 0 })
+        let _ = d.until(crew, 10000) { d => d.position.is_some() && d.track() == Option<player.TrackId>.Some(song) }
+        d.say(.Seek(d.end_of(song)))
+        let into = d.until(crew, 10000) { d => d.showing(film) }
+        d.say(.Seek(d.end_of(film)))
+        let out = d.until(crew, 10000) { d => d.track() == Option<player.TrackId>.Some(song) && d.film.is_none() && d.position.is_some() && d.playing_now() }
+        r.note("a song into a video and back", into && out, "video opened: $into, song returned: $out")
+        d.say(.Pause)
+    }
     d.say(.Mode(.Library))
+}
+
+priv fn Desk.end_of(d: Desk, track: player.TrackId) -> u64 {
+    let .Some(i) = player.position(d.face.app.player, track) else { return 0 }
+    let length = d.face.app.player.library.tracks[i].file.duration_ms
+    if length > 1000 { length - 1000 } else { 0 }
 }
 
 priv fn window_check(dir: str, temp: str, crew: Crew, mut r: Report) needs { Hosts, Live } fails { NoWindow, Dark, std.sys.IoError } {
@@ -112,6 +136,10 @@ priv fn window_check(dir: str, temp: str, crew: Crew, mut r: Report) needs { Hos
     d.turn(crew)
     let _ = Shell.frame(host, mut at)
     r.note("menu to library", back && at[2] > 700.0 && d.frames.compact.is_some(), "window is ${at[2].to_i64()} points wide")
+    let clicked = Shell.right_click(host, 420.0, 300.0)
+    let spots = mail()
+    let landed = spots.len() == 1 && spots[0] is .Point { x, y } && x == 420.0 && y == 300.0
+    r.note("right click", clicked && landed, "${spots.len()} place to open a menu")
     r.note("hidden window draws nothing", !d.shown && d.drawn == Tally {}, "${d.drawn.presents} frames presented")
     d.shown = true
     d.scene.invalidate()

@@ -14,6 +14,8 @@ extern service Shell {
     fn detach() = "plasma_mac_detach"
     fn menu(bits: u64) = "plasma_mac_menu"
     fn choose(item: i64) -> bool = "plasma_mac_choose"
+    fn right_click(host: u64, x: f32, y: f32) -> bool = "plasma_mac_right_click"
+    fn font(mut out: [u8]) -> u64 = "plasma_mac_font"
     fn menu_text(mut out: [u8]) -> u64 = "plasma_mac_menu_text"
     fn frame(host: u64, mut out: [f32]) -> bool = "plasma_mac_frame"
     fn limit(host: u64, width: f32) = "plasma_mac_limit"
@@ -89,6 +91,7 @@ enum Mail {
     Player(player.Msg)
     Volumes
     Full(bool)
+    Point { x: f32, y: f32 }
 }
 
 fn Look.read(bits: i64) -> Look { Look { dark: bits & 1 != 0, reduced: bits & 2 != 0 } }
@@ -118,6 +121,7 @@ fn Mail.read(kind: i32, number: i64, text: str) -> Option<Mail> {
         8 => .Some(.Player(.Seek(std.num.max(number, 0).to_u64())))
         9 => .Some(.Volumes)
         10 => .Some(.Full(number != 0))
+        11 => .Some(.Point { x: (number >> 32).to_f32(), y: (number & 0xffff_ffff).to_f32() })
         _ => .None
     }
 }

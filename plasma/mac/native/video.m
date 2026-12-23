@@ -11,6 +11,9 @@ enum { PLASMA_VIDEO_LOADING = 0, PLASMA_VIDEO_READY = 1, PLASMA_VIDEO_SEEKING = 
 @property(nonatomic) AVPlayerItem *item;
 @property(nonatomic) AVPlayerItemVideoOutput *output;
 @property(nonatomic) CVPixelBufferRef frame;
+@property(nonatomic) CFStringRef turn;
+@property(nonatomic) VTPixelRotationSessionRef turner;
+@property(nonatomic) CVPixelBufferPoolRef upright;
 @property(nonatomic) CMTime shown;
 @property(nonatomic) uint64_t seekSerial;
 @property(nonatomic) BOOL seeking;
@@ -20,6 +23,11 @@ enum { PLASMA_VIDEO_LOADING = 0, PLASMA_VIDEO_READY = 1, PLASMA_VIDEO_SEEKING = 
 @implementation PlasmaVideo
 - (void)dealloc {
     if (_frame) CVPixelBufferRelease(_frame);
+    if (_turner) {
+        VTPixelRotationSessionInvalidate(_turner);
+        CFRelease(_turner);
+    }
+    CVPixelBufferPoolRelease(_upright);
 }
 @end
 
@@ -78,6 +86,43 @@ void plasma_mac_video_close(uint64_t video) {
     }
 }
 
+static CFStringRef turn_of(CGAffineTransform t) {
+    if (t.b > 0.5 && t.c < -0.5) return kVTRotation_CW90;
+    if (t.b < -0.5 && t.c > 0.5) return kVTRotation_CCW90;
+    if (t.a < -0.5 && t.d < -0.5) return kVTRotation_180;
+    return NULL;
+}
+
+static CVPixelBufferRef upright(PlasmaVideo *v, CVPixelBufferRef source) CF_RETURNS_RETAINED {
+    if (!v.turn) return source;
+    CVPixelBufferRef turned = NULL;
+    if (!v.turner) {
+        VTPixelRotationSessionRef session;
+        if (VTPixelRotationSessionCreate(NULL, &session) == noErr) {
+            v.turner = session;
+            VTSessionSetProperty(session, kVTPixelRotationPropertyKey_Rotation, v.turn);
+        }
+        BOOL sideways = v.turn != kVTRotation_180;
+        size_t w = CVPixelBufferGetWidth(source), h = CVPixelBufferGetHeight(source);
+        CVPixelBufferPoolRef pool = NULL;
+        CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)@{
+            (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+            (id)kCVPixelBufferWidthKey : @(sideways ? h : w),
+            (id)kCVPixelBufferHeightKey : @(sideways ? w : h),
+            (id)kCVPixelBufferMetalCompatibilityKey : @YES,
+            (id)kCVPixelBufferIOSurfacePropertiesKey : @{},
+        }, &pool);
+        v.upright = pool;
+    }
+    if (v.turner && v.upright && CVPixelBufferPoolCreatePixelBuffer(NULL, v.upright, &turned) == kCVReturnSuccess &&
+        VTPixelRotationSessionRotateImage(v.turner, source, turned) != noErr) {
+        CVPixelBufferRelease(turned);
+        turned = NULL;
+    }
+    CVPixelBufferRelease(source);
+    return turned;
+}
+
 int32_t plasma_mac_video_state(uint64_t video) {
     if (!video) return PLASMA_VIDEO_FAILED;
     PlasmaVideo *v = video_of(video);
@@ -85,8 +130,10 @@ int32_t plasma_mac_video_state(uint64_t video) {
     if (v.item.status != AVPlayerItemStatusReadyToPlay) return PLASMA_VIDEO_LOADING;
     if (!v.prepared) {
         v.prepared = YES;
-        for (AVPlayerItemTrack *t in v.item.tracks)
+        for (AVPlayerItemTrack *t in v.item.tracks) {
             if ([t.assetTrack.mediaType isEqualToString:AVMediaTypeAudio]) t.enabled = NO;
+            if ([t.assetTrack.mediaType isEqualToString:AVMediaTypeVideo]) v.turn = turn_of(t.assetTrack.preferredTransform);
+        }
     }
     if (v.item.presentationSize.width < 1) return PLASMA_VIDEO_FAILED;
     return v.seeking ? PLASMA_VIDEO_SEEKING : PLASMA_VIDEO_READY;
@@ -148,6 +195,7 @@ uint64_t plasma_mac_video_frame(uint64_t video, uint64_t host_ns, int64_t *shown
         if (![v.output hasNewPixelBufferForItemTime:at]) return 0;
         CMTime shown = kCMTimeInvalid;
         CVPixelBufferRef pb = [v.output copyPixelBufferForItemTime:at itemTimeForDisplay:&shown];
+        if (pb) pb = upright(v, pb);
         if (!pb) return 0;
         if (v.frame) CVPixelBufferRelease(v.frame);
         v.frame = pb;

@@ -18,6 +18,11 @@ void plasma_mac_pick(uint64_t host, bool folder, int64_t root) {
     [panel beginSheetModalForWindow:plasma_window(host) completionHandler:done];
 }
 
+size_t plasma_mac_font(uint8_t *out, size_t capacity) {
+    NSString *path = [NSBundle.mainBundle pathForResource:@"DepartureMono-Regular" ofType:@"otf"];
+    return plasma_fill([path dataUsingEncoding:NSUTF8StringEncoding], out, capacity);
+}
+
 void plasma_mac_reveal(const uint8_t *path, size_t length) {
     [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:plasma_text(path, length)]]];
 }

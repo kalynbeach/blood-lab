@@ -50,6 +50,7 @@ static bool fullscreen;
 @end
 
 static PlasmaChrome *chrome;
+static id pointer;
 
 static int64_t look(void) {
     NSAppearanceName name = [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
@@ -202,6 +203,24 @@ bool plasma_mac_prepare(void) {
     return delegate && class_addMethod(delegate, @selector(application:openURLs:), (IMP)open_urls, "v@:@@");
 }
 
+static void watch_pointer(void) {
+    pointer = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskRightMouseDown handler:^NSEvent *(NSEvent *event) {
+        if (!chrome || event.window != chrome.window) return event;
+        NSPoint at = [chrome convertPoint:event.locationInWindow fromView:nil];
+        plasma_post(PlasmaMailPoint, ((int64_t)lround(at.x) << 32) | (uint32_t)lround(chrome.bounds.size.height - at.y), @[]);
+        return nil;
+    }];
+}
+
+bool plasma_mac_right_click(uint64_t host, float x, float y) {
+    NSWindow *window = plasma_window(host);
+    if (!window) return false;
+    NSPoint at = NSMakePoint(x, window.contentView.bounds.size.height - y);
+    NSEvent *event = [NSEvent mouseEventWithType:NSEventTypeRightMouseDown location:at modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+    [NSApp sendEvent:event];
+    return true;
+}
+
 int64_t plasma_mac_attach(uint64_t host) {
     @autoreleasepool {
         NSWindow *window = plasma_window(host);
@@ -212,6 +231,7 @@ int64_t plasma_mac_attach(uint64_t host) {
         [chrome registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
         [window.contentView addSubview:chrome];
         build_menus(NSApp.mainMenu);
+        watch_pointer();
         [NSApp addObserver:chrome forKeyPath:@"effectiveAppearance" options:0 context:NULL];
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
         [center addObserver:chrome selector:@selector(shownChanged:) name:NSWindowDidChangeOcclusionStateNotification object:window];
@@ -226,6 +246,8 @@ int64_t plasma_mac_attach(uint64_t host) {
 
 void plasma_mac_detach(void) {
     if (!chrome) return;
+    [NSEvent removeMonitor:pointer];
+    pointer = nil;
     [NSApp removeObserver:chrome forKeyPath:@"effectiveAppearance"];
     [NSNotificationCenter.defaultCenter removeObserver:chrome];
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:chrome];
