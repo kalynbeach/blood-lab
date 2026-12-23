@@ -67,6 +67,14 @@ Glass tint belongs in the shader. Metal blends in linear light and the browser i
 - Example tracks in tests and pictures are invented. Never use names from anyone's real library.
 - Run `blood check`, `blood lint` and `blood test` before you hand work back.
 
+## Between `panel` and the hosts
+
+- `panel.LIGHT`, `panel.ART` and `panel.VIDEO` are texture slots 1, 2 and 3, used as `ui.ExternalSlot { raw }`. On macOS `draw` puts `LIGHT` first, across the whole window. On the web the light is its own canvas under the page, so `draw` leaves it out.
+- The host sets `App.art` and `App.picture` to the pixel size of the bound cover and video frame, or `.None`.
+- The host sets `App.now`, an `f64` count of seconds since launch, before every `on`, `draw` and `scene`. Easing is worked out from `now` and a stored start time.
+- `panel.moving(a)` is true while the light must be redrawn for something other than sound. The host stops drawing the light when it is false and `Scope.still` is true.
+- Native menu items for things `panel` owns arrive as their Mac key chord. Player actions arrive as `Msg.Player`.
+
 ## Inside `player`
 
 `api.blood` routes a message to one of two halves.
