@@ -3,6 +3,7 @@ export const CAPACITY = 16384
 export const UNREAD = 8192
 export const HEARD = 2048
 export const RAMP = 1440
+const QUANTUM = 128
 
 export const READ = 0
 export const WRITTEN = 1
@@ -14,21 +15,20 @@ export const GIVEN = 6
 export const PLAY = 7
 export const OWNER = 8
 const VOLUME = 9
-const LIMITED = 10
 const HOLD = 4800
 const WORDS = 16
+const CELL = 128
 
 export const since = (later, earlier) => (later - earlier) | 0
 
 export class Ring {
   constructor(buffer) {
-    const fresh = !buffer
-    buffer ??= new SharedArrayBuffer(WORDS * 4 + CAPACITY * 8)
+    buffer ??= new SharedArrayBuffer(WORDS * 4 + CAPACITY * 8 + CAPACITY / CELL)
     this.buffer = buffer
     this.state = new Int32Array(buffer, 0, WORDS)
     this.levels = new Float32Array(buffer, 0, WORDS)
-    this.samples = new Float32Array(buffer, WORDS * 4)
-    if (fresh) this.set(LIMITED, -CAPACITY)
+    this.samples = new Float32Array(buffer, WORDS * 4, CAPACITY * 2)
+    this.limited = new Uint8Array(buffer, WORDS * 4 + CAPACITY * 8)
   }
 
   get(word) { return Atomics.load(this.state, word) }
@@ -47,15 +47,12 @@ export class Ring {
     return Math.min(UNREAD - since(written, this.first()), CAPACITY - since(written, this.get(READ)))
   }
 
-  get limiting() {
-    const left = since(this.get(LIMITED), this.get(READ))
-    return left > -HOLD && left <= CAPACITY
-  }
-
-  limit() { this.set(LIMITED, this.get(WRITTEN)) }
-
-  push(pcm, frames) {
+  push(pcm, frames, limited) {
     const written = this.get(WRITTEN)
+    for (let i = written; since(written + frames, i) > 0; i += CELL - (i & (CELL - 1))) {
+      const cell = (i & (CAPACITY - 1)) / CELL | 0
+      this.limited[cell] = limited || (i & (CELL - 1) && this.limited[cell]) ? 1 : 0
+    }
     const index = written & (CAPACITY - 1)
     const head = Math.min(CAPACITY - index, frames)
     this.samples.set(pcm.subarray(0, head * 2), index * 2)
@@ -63,19 +60,44 @@ export class Ring {
     this.set(WRITTEN, (written + frames) | 0)
   }
 
+  forget(at) { this.limited[(at & (CAPACITY - 1)) / CELL | 0] = 0 }
+
   cut() {
     const written = this.get(WRITTEN)
     this.set(ENDED, 0)
     this.set(CUT, written)
+    this.forget(written)
     return written
   }
 
-  copyHeard(out, delay) {
-    const read = this.get(READ)
-    const played = since(read, this.get(CUT))
-    const wanted = Math.min(out.length >> 1, HEARD)
+  retract(at) {
+    const written = this.get(WRITTEN)
+    if (since(at, this.get(READ)) < 2 * QUANTUM) return false
+    this.set(WRITTEN, at)
+    if (since(at, this.get(READ)) >= QUANTUM) {
+      this.forget(at)
+      return true
+    }
+    this.set(WRITTEN, written)
+    return false
+  }
+
+  heard(wanted, delay) {
+    const read = this.get(READ), cut = this.get(CUT)
+    const played = since(read, cut)
     const end = (read - Math.min(delay, UNREAD - HEARD)) | 0
-    const frames = played < 0 || played >= CAPACITY ? wanted : Math.max(0, Math.min(wanted, since(end, this.get(CUT))))
+    return { end, frames: played < 0 || played >= CAPACITY ? wanted : Math.max(0, Math.min(wanted, since(end, cut))) }
+  }
+
+  limiting(delay) {
+    const { end, frames } = this.heard(Math.min(HOLD, UNREAD - Math.min(delay, UNREAD - HEARD)), delay)
+    for (let left = frames; left > 0; left -= CELL)
+      if (this.limited[((end - left) & (CAPACITY - 1)) / CELL | 0]) return true
+    return false
+  }
+
+  copyHeard(out, delay) {
+    const { end, frames } = this.heard(Math.min(out.length >> 1, HEARD), delay)
     const blank = (out.length >> 1) - frames
     out.fill(0, 0, blank * 2)
     const index = (end - frames) & (CAPACITY - 1)

@@ -103,6 +103,12 @@ pub fn source_fold(channels: u32, mut weights: [f32]) { fold(channels.to_u64(), 
 @export("output_new")
 pub fn output_new() -> u64 { std.hot.box_new<Output>(Output.new()) }
 
+@export("output_renew")
+pub fn output_renew(handle: u64) {
+    let _ = std.hot.box_take<Output>(handle)
+    std.hot.box_put<Output>(handle, Output.new())
+}
+
 @export("output_reset")
 pub fn output_reset(handle: u64) {
     let o = std.hot.box_take<Output>(handle)

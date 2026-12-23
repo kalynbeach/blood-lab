@@ -1,6 +1,6 @@
 import { Blood, SETTINGS } from "./blood.js"
 import { CUT, ENDED, GIVEN, RATE, READ, Ring, WRITTEN, since } from "./ring.js"
-import { Shelf, faultOf, openSource } from "./sources.js"
+import { DECKS, Shelf, Unplayable, faultOf, openSource } from "./sources.js"
 
 const TICK = 20
 const REPORT = RATE / 10
@@ -14,7 +14,7 @@ let ring, shelf, mixer
 let now = null, next = null
 let base = null, joins = [], ending = null, held = null
 let load = 0, epoch = 0, playing = false, timer = 0, told = -1
-let requests = 0
+let requests = 0, opening = 0, line = []
 const waiting = new Map()
 
 const send = message => postMessage({ load, epoch, ...message })
@@ -36,11 +36,18 @@ class Mixer {
   }
 
   equalize(values) {
+    this.values = values
     this.blood.floats(this.settings, SETTINGS).set(values)
     this.e.output_equalize(this.handle, this.settings, SETTINGS)
   }
 
   reset() { this.e.output_reset(this.handle) }
+
+  renew() {
+    this.e.output_renew(this.handle)
+    this.equalize(this.values)
+  }
+
   start(slot, rate, frame) { return this.e.output_start(this.handle, slot, rate, frame) }
   join(frames) { this.e.output_join(this.handle, frames) }
   splice() { this.e.output_splice(this.handle) }
@@ -70,6 +77,7 @@ class Deck {
     this.fade = Math.round(fade * RATE / 1000)
     this.at = 0
     this.heard = 0
+    this.sounded = false
     this.rewind(null)
   }
 
@@ -101,9 +109,38 @@ function decodeWhole(file) {
   })
 }
 
-async function open(deck) {
+function open(deck) {
+  line.push(deck)
+  admit()
+}
+
+function admit() {
+  line = line.filter(deck => !deck.closed)
+  while (opening < DECKS && line.length) {
+    opening++
+    prepare(line.shift()).finally(() => {
+      opening--
+      admit()
+    })
+  }
+}
+
+function refuse(fault) {
+  const { track, joined } = next
+  if (joined) mixer.dropNext()
+  next.close()
+  next = null
+  if (base?.deck.track === track) held = fault
+  else fail(track, fault)
+  turn()
+}
+
+async function prepare(deck) {
   try {
-    const source = await openSource(deck.file, shelf, decodeWhole)
+    const source = await openSource(deck.file, shelf, file => {
+      if (deck.closed) throw new Unplayable("superseded")
+      return decodeWhole(file)
+    })
     if (deck.closed) return shelf.retire(source, true)
     deck.source = source
   } catch (error) {
@@ -112,12 +149,7 @@ async function open(deck) {
     if (deck === now) {
       now = base = null
       fail(deck.track, fault)
-    } else if (deck === next) {
-      next = null
-      if (base?.deck.track === deck.track) held = fault
-      else fail(deck.track, fault)
-      turn()
-    }
+    } else if (deck === next) refuse(fault)
     return
   }
   if (deck === now) begin(deck)
@@ -157,9 +189,14 @@ async function pump(deck) {
     if (block) {
       deck.queue.push(block)
       deck.queued += block.left.length
+      deck.sounded ||= block.left.length > 0
     } else {
       deck.done = true
-      deck.broken = broken
+      deck.broken = broken ?? (deck.sounded || deck.at ? null : new Unplayable("silent"))
+      if (deck === next && !deck.sounded) {
+        refuse(deck.broken)
+        break
+      }
     }
     turn()
   }
@@ -218,8 +255,7 @@ function render() {
       now = next
       next = null
     }
-    ring.push(pcm, frames)
-    if (limited) ring.limit()
+    ring.push(pcm, frames, limited)
     if (ended && now.closing && !next) {
       ending = { at: (at + frames) | 0 }
       ring.set(ENDED, 1)
@@ -289,6 +325,25 @@ function turn() {
   render()
 }
 
+function withdraw() {
+  const [{ at, deck: { fade } }] = joins
+  if (!ring.retract(at)) return false
+  const { deck } = base
+  now.close()
+  now = deck
+  joins = []
+  ending = null
+  ring.set(ENDED, 0)
+  mixer.renew()
+  if (fade) place(deck, base.frame + since(at, base.at))
+  else {
+    deck.rewind(null)
+    deck.done = deck.closing = true
+    mixer.finish(false)
+  }
+  return true
+}
+
 function clear() {
   const decks = new Set([now, next, base?.deck, ...joins.map(join => join.deck)])
   for (const deck of decks) deck?.close()
@@ -312,7 +367,7 @@ const commands = {
 
   cue({ cue }) {
     observe()
-    if (!now || !base || base.over || joins.length) return
+    if (!now || !base || base.over || (joins.length && !withdraw())) return
     held = null
     if (next?.joined) mixer.dropNext()
     next?.close()

@@ -51,6 +51,7 @@ const equalize = (more = {}) => run("Equalize", { on: false, preamp: 0, bands: A
 const last = track => events.findLast(e => e.type === "Position" && (track === undefined || e.track === track))
 const order = () => events.filter(e => e.type !== "Position").map(e => `${e.type} ${e.track}${e.missing ? " missing" : ""}`)
 const misses = () => Atomics.load(ring, MISSES)
+const read = () => Atomics.load(ring, READ)
 
 async function until(type, track, ms = 25000) {
   const end = performance.now() + ms
@@ -183,6 +184,57 @@ window.proof = {
     await until("Ended", heard)
     await wait(200)
     return { changedMsBeforeJoin: ms - changedAt, ...compare(sound(), await samples(whole), 0, frames), order: order(), misses: misses() }
+  },
+
+  async withdrawn(a, b, ms, fade) {
+    await ready()
+    load(1, a)
+    cue(2, b, { fade })
+    while (read() < (ms - fade - 125) * 48) await wait(1)
+    run("Pause")
+    await wait(200)
+    cue(1, a)
+    await wait(100)
+    run("Uncue")
+    await wait(100)
+    run("Play")
+    await until("Ended", 1)
+    await wait(300)
+    return { order: order(), endedAtMs: last(1).ms }
+  },
+
+  async limiter(name) {
+    await ready(true)
+    const before = player.limiting()
+    load(1, name)
+    await until("Position", 1)
+    while (!player.limiting() && read() < 90000) await wait(1)
+    const litAt = read()
+    await wait(100)
+    const held = player.limiting()
+    run("Seek", { ms: 0 })
+    await wait(60)
+    const afterCut = player.limiting()
+    return { before, litAt, held, afterCut }
+  },
+
+  async flood(good, whole) {
+    let running = 0, most = 0, started = 0
+    const { decodeAudioData } = BaseAudioContext.prototype
+    BaseAudioContext.prototype.decodeAudioData = function (...args) {
+      started++
+      most = Math.max(most, ++running)
+      return decodeAudioData.apply(this, args).finally(() => { running-- })
+    }
+    await ready()
+    load(1, good)
+    await until("Position", 1)
+    for (let i = 0; i < 40; i++) {
+      cue(2, whole)
+      await wait(1)
+    }
+    await until("Advanced", 2)
+    return { started, most, order: order() }
   },
 
   async storm(name, frames) {
@@ -390,6 +442,14 @@ window.proof = {
   async lockedEnd() {
     await wait(900)
     return { contexts: takes.length, position: last(1)?.ms }
+  },
+
+  async thenVideo(name) {
+    while (navigator.userActivation.isActive) await wait(50)
+    load(2, name, { video: true })
+    await until("Position", 2)
+    await wait(1000)
+    return { position: last(2).ms, activation: navigator.userActivation.isActive, order: order() }
   },
 
   async plain(name) {

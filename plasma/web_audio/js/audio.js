@@ -48,6 +48,7 @@ class Audio {
   constructor(emit, video) {
     this.#emit = emit
     this.#video = video
+    this.#wired.promise.catch(() => {})
     this.volume(1)
     this.#music = new Speaker((context, lost) => this.#drain(context, lost), { pinned: false })
     this.#screen = new Speaker(context => this.#wire(context), { pinned: true })
@@ -102,11 +103,19 @@ class Audio {
     this.#pausing = setTimeout(() => this.#video.pause(), FADE_MS)
   }
 
-  get limiting() { return (this.#watching ? this.#picture : this.#ring).limiting }
+  get limiting() {
+    const { ring, delay } = this.#source
+    return ring.limiting(delay)
+  }
 
   copyHeard(out) {
+    const { ring, delay } = this.#source
+    return ring.copyHeard(out, delay)
+  }
+
+  get #source() {
     const [ring, speaker] = this.#watching ? [this.#picture, this.#screen] : [this.#ring, this.#music]
-    return ring.copyHeard(out, Math.round(speaker.latency * RATE))
+    return { ring, delay: Math.round(speaker.latency * RATE) }
   }
 
   #tell(type, message) { this.#worker?.postMessage({ type, ...message }) }
@@ -139,14 +148,15 @@ class Audio {
   }
 
   async #decode({ id, file }) {
+    const worker = this.#worker
     try {
       const context = new OfflineAudioContext(2, 1, RATE)
       const sound = await context.decodeAudioData(await file.arrayBuffer())
       const stereo = sound.numberOfChannels === 2 ? sound : await fold(sound)
       const left = stereo.getChannelData(0).slice(), right = stereo.getChannelData(1).slice()
-      this.#worker?.postMessage({ type: "decoded", id, left, right }, [left.buffer, right.buffer])
+      worker.postMessage({ type: "decoded", id, left, right }, [left.buffer, right.buffer])
     } catch {
-      this.#tell("decoded", { id })
+      worker.postMessage({ type: "decoded", id })
     }
   }
 
@@ -180,6 +190,7 @@ class Audio {
   }
 
   async #wire(context) {
+    if (!this.#video.src) this.#video.load()
     try {
       const [response] = await Promise.all([fetch(WASM), context.audioWorklet.addModule(WORKLET)])
       const bytes = await response.arrayBuffer()

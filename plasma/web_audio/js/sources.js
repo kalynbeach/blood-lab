@@ -5,6 +5,7 @@ const FAILED = 0, READ = 1, READY = 2, PACKETS = 3
 const BLOCK = 65536
 const FLIGHT = 32
 const GATHER = 65536
+export const DECKS = 2
 const LONGEST_WHOLE_MS = 600_000
 const LARGEST_WHOLE = 64 * 1024 * 1024
 
@@ -41,7 +42,7 @@ export class Shelf {
 
   put(reader) {
     reader.close()
-    this.#free.push(reader)
+    if (this.#free.length < DECKS) this.#free.push(reader)
   }
 }
 
