@@ -1,11 +1,11 @@
 const prefix = 'plasma:' + self.registration.scope + ':'
 const cacheName = prefix + version
 const shell = new URL('index.html', self.registration.scope).href
-const urls = new Set(assets.map(name => new URL(name, self.registration.scope).href))
+const urls = new Map(Object.entries(assets).map(([name, integrity]) => [new URL(name, self.registration.scope).href, integrity]))
 
 self.oninstall = event => event.waitUntil((async () => {
   const cache = await caches.open(cacheName)
-  await cache.addAll([...urls].map(url => new Request(url, { cache: 'reload' })))
+  await cache.addAll([...urls].map(([url, integrity]) => new Request(url, { cache: 'reload', integrity })))
 })())
 
 self.onactivate = event => event.waitUntil((async () => {

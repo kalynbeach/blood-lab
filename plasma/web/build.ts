@@ -66,11 +66,11 @@ try {
   }
   const assets = (await readdir(out, { recursive: true, withFileTypes: true }))
     .filter(file => file.isFile()).map(file => resolve(file.parentPath, file.name).slice(out.length + 1)).sort()
-  const digest = new Bun.CryptoHasher("sha256")
-  for (const name of assets) digest.update(name).update(await Bun.file(resolve(out, name)).bytes())
+  const release: Record<string, string> = {}
+  for (const name of assets) release[name] = "sha256-" + new Bun.CryptoHasher("sha256").update(await Bun.file(resolve(out, name)).bytes()).digest("base64")
   const worker = await Bun.file(resolve(import.meta.dir, "offline.js")).text()
-  const version = digest.update(worker).digest("hex").slice(0, 20)
-  await Bun.write(resolve(out, "offline.js"), `const version = "${version}"\nconst assets = ${JSON.stringify(assets)}\n${worker}`)
+  const version = new Bun.CryptoHasher("sha256").update(JSON.stringify(release)).update(worker).digest("hex").slice(0, 20)
+  await Bun.write(resolve(out, "offline.js"), `const version = "${version}"\nconst assets = ${JSON.stringify(release)}\n${worker}`)
   await rm(dist, { recursive: true, force: true })
   await rename(out, dist)
   console.info(`Plasma ${version} · ${assets.length} assets in plasma/web/dist`)
