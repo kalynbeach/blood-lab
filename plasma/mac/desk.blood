@@ -14,12 +14,14 @@ struct Face {
     app: panel.App
     out: Vec<player.Cmd> = []
     touched: bool = true
+    retry: bool = false
 }
 
 impl ui.App<panel.Msg> for Face {
     fn draw(s: Face, mut v: ui.View<panel.Msg>) { panel.draw(s.app, mut v) }
     fn on(mut s: Face, msg: panel.Msg, mut cmds: ui.Cmds<panel.Msg>) {
         s.touched = true
+        s.retry = s.retry || (msg is .Player(.Settings(_)) && s.app.player.notice is .Some(.Full))
         panel.on(mut s.app, msg.clone(), mut s.out, mut cmds)
     }
 }
@@ -64,6 +66,7 @@ struct Desk {
     menu: Option<u64> = .None
     playing: Option<NowPlaying> = .None
     position: Option<Heard> = .None
+    loading: Option<player.TrackId> = .None
     listened_ns: u64 = 0
     told_ns: u64 = 0
     film: Option<Film> = .None
@@ -267,10 +270,13 @@ fn Desk.clock(mut d: Desk) needs { std.sys.Clock } {
 
 priv fn Desk.listen(mut d: Desk, p: mac_audio.Engine) needs { Hosts } {
     let late: Option<Heard> = .None
-    while p.poll() is .Some(event) {
+    let held = d.film is .Some(f) && !f.ready()
+    while !held && p.poll() is .Some(event) {
         d.clock()
+        if event is .Loaded { track, .. } && d.loading == Option<player.TrackId>.Some(track) { d.loading = .None }
         match event {
             .Position { track, ms, heard_ms } => {
+                if d.loading.is_some() { continue }
                 late = .Some(Heard { track, ms, heard_ms, at_ns: d.now_ns })
                 d.position = late
             }
@@ -321,6 +327,7 @@ priv fn Desk.run(mut d: Desk, cmd: player.Cmd, crew: Crew) needs { Hosts } {
         .Load(l) => {
             d.drop_film()
             d.position = .None
+            d.loading = .Some(l.item.track)
             d.drawn.loads += 1
             let .Some(path) = d.path_of(l.place) else { d.give_up(l.item.track, crew.playback); return }
             if l.video {
@@ -441,13 +448,14 @@ fn Desk.frame(mut d: Desk) needs { Paint } {
 }
 
 priv fn Desk.save_soon(mut d: Desk, clerk: Clerk) needs { Hosts } {
-    if d.unsaved() && !d.saving && d.now_ns >= d.save_ns { d.save_now(clerk) }
+    if d.unsaved() && !d.saving && (d.face.retry || d.now_ns >= d.save_ns) { d.save_now(clerk) }
 }
 
 fn Desk.unsaved(d: Desk) -> bool { d.edits != d.kept }
 
 fn Desk.edit(mut d: Desk) {
-    if d.edits == d.asked { d.save_ns = d.now_ns + SAVE_NS }
+    let soon = d.now_ns + SAVE_NS
+    if d.edits == d.asked || soon < d.save_ns { d.save_ns = soon }
     d.edits += 1
 }
 
@@ -458,6 +466,7 @@ fn Desk.await_save(mut d: Desk, clerk: Clerk) needs { Hosts } {
 fn Desk.save_now(mut d: Desk, clerk: Clerk) needs { Hosts } {
     d.remember()
     d.asked = d.edits
+    d.face.retry = false
     d.saving = true
     clerk.ask(.Keep { dir: d.dir.clone(), model: d.face.app.player.clone(), frames: d.frames })
 }

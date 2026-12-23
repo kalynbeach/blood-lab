@@ -29,6 +29,8 @@ priv fn Film.state(f: Film) -> Reel needs { FilmHost } {
     match FilmHost.state(f.handle) { 0 => .Loading, 1 => .Ready, 2 => .Seeking, _ => .Failed }
 }
 
+fn Film.ready(f: Film) -> bool needs { FilmHost } { f.state() is .Ready | .Seeking }
+
 fn Film.failed(f: Film) -> bool needs { FilmHost } { f.state() is .Failed }
 
 fn Film.play(mut f: Film, on: bool) needs { FilmHost } {

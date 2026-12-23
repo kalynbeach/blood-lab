@@ -11,9 +11,12 @@ priv enum Step {
     Interrupt
     Film
     Stall
+    PickSilent(str)
+    Late
+    RetryBehind
 }
 
-priv struct Seen { model: player.Model, loads: u64, sweeps: u64 = 0, heard_ms: u64 = 0, saved: bool = false }
+priv struct Seen { model: player.Model, loads: u64, sweeps: u64 = 0, heard_ms: u64 = 0, saved: bool = false, retried: bool = false }
 
 priv fn library_after(dir: str, steps: Vec<Step>) -> Seen needs { Hosts, std.tasks.Tasks } fails { NoWindow, Dark, std.sys.IoError } {
     let playback = mac_audio.Engine.new(.Fast)
@@ -67,6 +70,47 @@ priv fn library_after(dir: str, steps: Vec<Step>) -> Seen needs { Hosts, std.tas
                     d.turn(crew)
                     seen.heard_ms = d.heard_ms()
                     d.face.app.player.transport = .Stopped
+                }
+                .PickSilent(name) => {
+                    let film: Vec<player.Item> = []
+                    let songs: Vec<player.Item> = []
+                    for t in d.face.app.player.library.tracks {
+                        if player.title(t) == name { film.push(player.Item { track: t.id }) } else { songs.push(player.Item { track: t.id }) }
+                    }
+                    for t in mut d.face.app.player.library.tracks { t.file.video = t.id == film[0].track }
+                    film.push(songs[0])
+                    d.say(.Start { source: .Music, rows: film, at: 0 })
+                    d.turn(crew)
+                    std.sys.Clock.sleep(std.time.millis(100))
+                    let _ = d.until(crew, 5000) { d => !d.playing_now() || d.face.app.player.queue.current is .Some(item) && item.track == songs[0].track }
+                }
+                .Late => {
+                    let rows = [player.Item { track: t.id } for t in d.face.app.player.library.tracks]
+                    for msg in [player.Msg.Start { source: .Music, rows, at: 0 }, .Next] {
+                        d.say(msg.clone())
+                        d.say(.Pause)
+                        d.obey(crew)
+                        let _ = d.until(crew, 5000) { d => d.position.is_some() }
+                    }
+                    d.say(.Seek(900))
+                    d.obey(crew)
+                    std.sys.Clock.sleep(std.time.millis(50))
+                    d.say(.Previous)
+                    d.obey(crew)
+                    d.work(crew)
+                    seen.heard_ms = d.heard_ms()
+                }
+                .RetryBehind => {
+                    std.sys.Fs.make_dir_all("$dir/library-draft/full")?
+                    d.edit()
+                    d.save_now(crew.clerk)
+                    d.edit()
+                    d.await_save(crew.clerk)
+                    std.sys.Fs.remove_tree("$dir/library-draft")?
+                    d.say(.Settings(d.face.app.player.settings.clone()))
+                    d.turn(crew)
+                    d.await_save(crew.clerk)
+                    seen.retried = !d.unsaved()
                 }
             }
             if step is .Volume(_) { continue }
@@ -259,5 +303,39 @@ test "A song first found through a link stays one row when its own folder or fil
         let m = library_after("$home/data", [.Add(["$home/music"]), .Add(["$home/links"])])?.model
         assert titles(m) == "One"
         assert m.library.tracks[0].rating == 4 && m.library.tracks[0].fault is .None
+    }
+}
+
+test "A picked video without a picture leaves the next song alone and says why" {
+    provide { std.sys.Host, mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.path.resolve(t.path())?
+        std.sys.Fs.make_dir_all("$home/music")?
+        song("$home/music/film.wav", "Film")?
+        song("$home/music/one.wav", "One")?
+        let m = library_after("$home/data", [.Add(["$home/music"]), .PickSilent("Film")])?.model
+        assert !(m.transport is .Playing) && m.notice is .Some(.Damaged { title }) && title == "Film"
+    }
+}
+
+test "A late report from the last song does not move the clock of the next one" {
+    provide { std.sys.Host, mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.path.resolve(t.path())?
+        std.sys.Fs.make_dir_all("$home/music")?
+        song("$home/music/one.wav", "One")?
+        song("$home/music/two.wav", "Two")?
+        assert library_after("$home/data", [.Add(["$home/music"]), .Late])?.heard_ms == 0
+    }
+}
+
+test "Trying a failed save again writes at once, even with newer changes waiting" {
+    provide { std.sys.Host, mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.path.resolve(t.path())?
+        assert library_after("$home/data", [.RetryBehind])?.retried
     }
 }
