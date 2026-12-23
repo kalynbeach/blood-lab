@@ -11,7 +11,14 @@ const profile = await mkdtemp(join(tmpdir(), 'plasma-headless-'))
 const browser = Bun.spawn([shell, '--remote-debugging-port=0', '--mute-audio', '--use-angle=metal', '--enable-gpu',
   '--ignore-gpu-blocklist', '--window-size=1180,760', '--user-data-dir=' + profile, 'about:blank'], { stderr: 'pipe' })
 const isolated = serve(0), plain = serve(0, false)
-const origins = [isolated.url.origin, plain.url.origin]
+const mixed = Bun.serve({
+  hostname: '127.0.0.1', port: 0,
+  async fetch(request) {
+    const response = await isolated.fetch(request)
+    return request.url.endsWith('/scan.js') ? new Response(await response.text() + '\n', { headers: response.headers }) : response
+  },
+})
+const origins = [isolated.url.origin, plain.url.origin, mixed.url.origin]
 const external = new Set(), errors = []
 const film = await Bun.file(new URL('./fixtures/red-signal.mp4', import.meta.url)).bytes()
 const timeout = setTimeout(() => browser.kill(), 55000)
@@ -73,6 +80,23 @@ function instrument(film) {
     }
     return { ...result, instance: { exports } }
   }
+  window.wav = (seconds, extra = []) => {
+    const audioBytes = 48000 * 4 * seconds
+    const data = new Uint8Array(44 + audioBytes + extra.length)
+    const view = new DataView(data.buffer)
+    data.set(new TextEncoder().encode('RIFF    WAVEfmt                     data'))
+    for (const [offset, value] of [[4, data.length-8], [16, 16], [24, 48000], [28, 192000], [40, audioBytes]]) view.setUint32(offset, value, true)
+    for (const [offset, value] of [[20, 1], [22, 2], [32, 4], [34, 16]]) view.setUint16(offset, value, true)
+    for (let i = 0; i < audioBytes / 2; i++) view.setInt16(44 + i * 2, 6000 * Math.sin((i >> 1) * .05), true)
+    data.set(extra, 44 + audioBytes)
+    return data
+  }
+  window.drop = (...files) => {
+    const dataTransfer = new DataTransfer()
+    for (const [name, seconds, lastModified] of files) dataTransfer.items.add(new File([wav(seconds)], name, { lastModified }))
+    dispatchEvent(new DragEvent('drop', { dataTransfer, cancelable: true }))
+  }
+  window.rows = list => [...document.querySelectorAll('[role="listbox"][aria-label="' + list + '"] [role="option"]')]
   window.btn = pattern => [...document.querySelectorAll('#surface button')].find(b => pattern.test(b.ariaLabel))
   window.showDirectoryPicker = async () => {
     const root = await navigator.storage.getDirectory()
@@ -93,17 +117,8 @@ function instrument(film) {
       ...frame('APIC', [0, ...utf8('image/png'), 0, 3, 0, ...png]),
     ]
     const id3 = [...utf8('ID3'), 3, 0, 0, 0, 0, tags.length >> 7, tags.length & 127, ...tags]
-    const audioBytes = 48000 * 4 * 8
-    const end = 44 + audioBytes
-    const data = new Uint8Array(end + 8 + id3.length + id3.length % 2)
-    const view = new DataView(data.buffer)
-    data.set(new TextEncoder().encode('RIFF    WAVEfmt                     data'))
-    for (const [offset, value] of [[4, data.length-8], [16, 16], [24, 48000], [28, 192000], [40, audioBytes]]) view.setUint32(offset, value, true)
-    for (const [offset, value] of [[20, 1], [22, 2], [32, 4], [34, 16]]) view.setUint16(offset, value, true)
-    data.set(utf8('id3 '), end)
-    view.setUint32(end+4, id3.length, true)
-    data.set(id3, end+8)
-    await stream.write(data)
+    const chunk = [...utf8('id3 '), ...[0, 8, 16, 24].map(shift => id3.length >> shift & 255), ...id3, ...id3.length % 2 ? [0] : []]
+    await stream.write(wav(8, chunk))
     await stream.close()
     const clip = await (await dir.getFileHandle('Red Signal.mp4', { create: true })).createWritable()
     await clip.write(new Uint8Array(film))
@@ -114,14 +129,15 @@ function instrument(film) {
   }
   FileSystemDirectoryHandle.prototype.queryPermission = async () => sessionStorage.ask ? 'prompt' : 'granted'
   FileSystemDirectoryHandle.prototype.requestPermission = async () => { sessionStorage.removeItem('ask'); return 'granted' }
-  window.library = async (change) => {
+  window.library = async change => {
     const db = await new Promise(resolve => { indexedDB.open('plasma').onsuccess = e => resolve(e.target.result) })
-    const tx = db.transaction('library', change ? 'readwrite' : 'readonly')
+    const tx = db.transaction('library', 'readwrite')
     const store = tx.objectStore('library')
-    const request = store.get('state')
+    const versions = IDBKeyRange.bound(0, Infinity)
+    const keys = store.getAllKeys(versions), copies = store.getAll(versions)
+    copies.onsuccess = () => change(store, keys.result, copies.result)
     return new Promise((resolve, reject) => {
-      request.onsuccess = () => { if (change) change(store, request.result) }
-      tx.oncomplete = () => { db.close(); resolve(request.result?.revision ?? 0) }
+      tx.oncomplete = () => { db.close(); resolve() }
       tx.onabort = reject
     })
   }
@@ -194,10 +210,24 @@ try {
   await until('document.fullscreenElement')
   await key('f', 'KeyF')
   await until('!document.fullscreenElement')
+  await run('btn(/full screen/i).click()')
+  await until('document.fullscreenElement')
+  await run('btn(/full screen/i).click()')
+  await until('!document.fullscreenElement')
+  await run('document.documentElement.requestFullscreen = async () => { throw TypeError() }; btn(/full screen/i).click()')
+  await until('document.querySelector("#error").textContent.includes("Full screen is unavailable")')
   await mode(1)
+  await run('document.querySelector("#surface").focus(); btn(/^settings/i).click()')
+  await until('document.activeElement.closest("#access-overlay")')
+  await run('window.held = document.activeElement')
+  await key('@', 'Digit2', 8)
+  await key('/', 'Slash')
+  assert.equal(await run('document.querySelector("#surface").dataset.mode === "Library" && document.activeElement === held'), true, 'shortcuts behind an open sheet')
+  await key('Escape', 'Escape')
+  await until('!document.querySelector("#access-overlay button")')
   assert.equal(await run(`dispatchEvent(new KeyboardEvent('keydown',{key:'r',ctrlKey:true,cancelable:true}))`), true)
   await idle()
-  console.info('WebGPU recovery, resize, scale, appearance, reduced motion, three modes, full screen, browser shortcut, 0 idle frames')
+  console.info('WebGPU recovery, resize, scale, appearance, reduced motion, three modes, full screen by key and button and when refused, shortcuts held behind a sheet, browser shortcut, 0 idle frames')
   if (!basic) {
     const { nodes } = await call('Accessibility.getFullAXTree')
     assert(nodes.some(n => n.role?.value === 'button' && /choose.*folder/i.test(n.name?.value)), 'Choose folder in accessibility tree')
@@ -223,7 +253,9 @@ try {
     await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', modifiers: 2, commands: ['selectAll'] })
     await call('Input.insertText', { text: 'red signal' })
     await until('document.activeElement.value === "red signal"')
-    await Bun.sleep(300)
+    await until('rows("Tracks").length === 1')
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', modifiers: 2, commands: ['selectAll'] })
+    assert.equal(await run('rows("Tracks")[0].ariaSelected'), 'false', 'typing never selects rows')
     await click(400, 351, { button: 'right' })
     await until('btn(/play next/i)')
     await key('Escape', 'Escape')
@@ -239,10 +271,52 @@ try {
     await key(' ', 'Space')
     await until('navigator.mediaSession.playbackState === "paused"')
     await mode(1)
+    await run('drop(["Take.wav", 1, 1000], ["Take.wav", 2, 2000])')
+    await until('events.filter(e => e.type === "Done").length === 2')
+    await run('drop(["Take.wav", 2, 2000], ["Take.wav", 1, 3000])')
+    await until('events.filter(e => e.type === "Done").length === 3')
+    await run('document.querySelector("#surface").focus()')
+    await key('/', 'Slash')
+    await until('document.activeElement.tagName === "INPUT"')
+    await key('Escape', 'Escape')
+    await until('rows("Tracks").length === 5')
+    assert.equal(await run('rows("Tracks").filter(row => /^Take,/.test(row.ariaLabel)).length'), 3, 'one row for each different file')
+    await click(400, 351)
+    await key('a', 'KeyA', 2)
+    await until('rows("Tracks").every(row => row.ariaSelected === "true")')
+    const list = (await call('Accessibility.getFullAXTree')).nodes.filter(n => !n.ignored)
+    assert(list.some(n => n.role?.value === 'listbox' && n.name?.value === 'Tracks'), 'track list in accessibility tree')
+    assert(list.some(n => n.role?.value === 'option' && n.name?.value.startsWith('Ivory Orbit, Northern Glass')), 'track in accessibility tree')
+    await click(400, 351)
+    await key('4', 'Digit4')
+    await visit(isolated.url.href + '?still')
+    await until('rows("Tracks").some(row => /4 of 5 stars/.test(row.ariaLabel))')
+    await click(400, 351)
+    await run(`new Promise(done => {
+      const begin = IDBDatabase.prototype.transaction
+      const press = key => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      IDBDatabase.prototype.transaction = function (...args) {
+        IDBDatabase.prototype.transaction = begin
+        queueMicrotask(() => { press('2'); dispatchEvent(new Event('pagehide')); done() })
+        return begin.apply(this, args)
+      }
+      press('5')
+    })`)
+    await visit(isolated.url.href + '?still=again')
+    await until('rows("Tracks").some(row => /2 of 5 stars/.test(row.ariaLabel))')
+    await run('document.querySelector("#surface").focus()')
+    await key('e', 'KeyE')
+    await key('c', 'KeyC')
+    await until('events.some(e => e.type === "Position" && e.ms > 0)')
+    const drawn = await run('framesDrawn')
+    await Bun.sleep(500)
+    assert(await run('framesDrawn') - drawn > 12, 'the equalizer moves without WebGPU')
+    await key('c', 'KeyC')
+    await until('navigator.mediaSession.playbackState === "paused"')
+    await idle()
+    await key('e', 'KeyE')
     await run('document.activeElement.blur(); sessionStorage.ask = "yes"')
-    await Bun.sleep(1400)
-    assert(await run('library()') > 0)
-    console.info('AX tree, keyboard import, nested OPFS scan, ID3 tags and cover, unreadable count, play, 0 hidden frames, Space pause, typing, right-click menu, film visible in Stage')
+    console.info('AX tree, keyboard import, nested OPFS scan, ID3 tags and cover, unreadable count, play, 0 hidden frames, Space pause, typing, right-click menu, film visible in Stage, same-named files, select all, named rows, rating kept across an instant reload, equalizer without WebGPU')
   }
   await call('Network.emulateNetworkConditions', {offline:true, latency:0, downloadThroughput:-1, uploadThroughput:-1})
   await visit(isolated.url.href + '?offline')
@@ -251,19 +325,20 @@ try {
     await run('btn(/reconnect/i).click()')
     await until('events.some(e => e.type === "Done" && e.root === 1)')
     assert.equal(await run('navigator.mediaSession.playbackState'), 'paused')
-    await run('window.originalPut = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = () => {throw new DOMException("full","QuotaExceededError")}')
+    await run('window.originalAdd = IDBObjectStore.prototype.add; IDBObjectStore.prototype.add = () => {throw new DOMException("full","QuotaExceededError")}')
     await mode(2)
     await until('events.some(e => e.type === "SaveFailed")')
-    await run('IDBObjectStore.prototype.put = originalPut; document.querySelector("#error button").click()')
+    await run('IDBObjectStore.prototype.add = originalAdd; document.querySelector("#error button").click()')
     await until('events.some(e => e.type === "Saved")')
-    await run('library((store, record) => { record.revision++; store.put(record,"state") })')
+    await run('library((store, versions, copies) => store.add(copies.at(-1), versions.at(-1) + 1))')
     await mode(1)
     await until('document.querySelector("#error").textContent.includes("another tab")')
-    await run('library((store,record) => { record.latest.text="broken";store.put(record,"state") })')
+    await run('library((store, versions, copies) => store.put({ ...copies.at(-1), text: "broken" }, window.broken = versions.at(-1)))')
+    const broken = await run('broken')
     await visit(isolated.url.href + '?corrupt')
     await until('document.querySelector("#error").textContent.includes("the version before it") && !btn(/choose.*folder/i)')
-    assert(await run(`library((store,record) => { store.get('damaged-'+record.revision).onsuccess = e => window.archived = e.target.result?.latest.text }).then(() => archived === "broken")`))
-    await run('library((store,record) => { record.latest.text=record.previous.text="broken";store.put(record,"state") })')
+    assert(await run(`library(store => { store.get('damaged-${broken}').onsuccess = e => window.archived = e.target.result?.text }).then(() => archived === "broken")`))
+    await run('library((store, versions, copies) => copies.forEach((copy, i) => store.put({ ...copy, text: "broken" }, versions[i])))')
     await visit(isolated.url.href + '?empty')
     await until('document.querySelector("#error").textContent.includes("an empty library") && btn(/choose.*folder/i)')
     console.info('Saved reload, reconnect, quota failure and retry, stale writer refused, damaged copy retained, older copy opened')
@@ -283,14 +358,23 @@ try {
   await mode(2)
   await until('document.querySelector("#still").getContext("2d").getImageData(1,1,1,1).data[3]===255')
   await idle()
+  await call('Page.navigate', { url: mixed.url.href })
+  await until(`location.origin === ${JSON.stringify(mixed.url.origin)} && document.body?.dataset.motion`)
+  assert.deepEqual(await run(`(async () => {
+    const { installing } = await navigator.serviceWorker.register('./offline.js')
+    if (installing?.state === 'installing') await new Promise(done => installing.onstatechange = done)
+    const kept = await Promise.all((await caches.keys()).map(async name => (await (await caches.open(name)).keys()).length))
+    return [installing?.state ?? 'redundant', ...kept.filter(Boolean)]
+  })()`), ['redundant'], 'a release with a file from another build')
   assert.deepEqual([...external], [])
   assert.deepEqual(errors, [])
-  console.info('Offline reload, no isolation, no WebGPU, 0 idle frames, 0 off-origin requests')
+  console.info('Offline reload, no isolation, no WebGPU, mixed release refused, 0 idle frames, 0 off-origin requests')
 } finally {
   clearTimeout(timeout)
   browser.kill()
   await browser.exited
   isolated.stop(true)
   plain.stop(true)
+  mixed.stop(true)
   await rm(profile, { recursive: true, force: true })
 }
