@@ -183,7 +183,7 @@ priv fn dependencies(lib: Library, move stack: Vec<Visit>, blocked: Option<ListI
     .Some(order)
 }
 
-fn valid_smart(lib: Library, id: ListId, s: Smart) -> bool {
+pub fn valid_smart(lib: Library, id: ListId, s: Smart) -> bool {
     let stack: Vec<Visit> = []
     references(s, mut stack)
     !s.rules.is_empty() && dependencies(lib, stack, .Some(id)).is_some()
@@ -193,6 +193,8 @@ fn acyclic(lib: Library) -> bool {
     let stack: Vec<Visit> = lib.lists.map { p => Visit.Enter(p.id) }
     dependencies(lib, stack, .None).is_some()
 }
+
+pub fn matching(m: Model, s: Smart) -> u64 { smart_rows(m, s).len() }
 
 fn smart_rows(m: Model, s: Smart) -> Vec<Row> {
     let members: Map<ListId, Set<TrackId>> = Map.new()
