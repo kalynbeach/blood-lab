@@ -296,8 +296,10 @@ test "additions to a shuffled playlist land after the current track" (seed: u64)
     d.send(.Next)
     d.send(.Next)
     let played = d.m.queue.order.slice(0, 3)
+    let ahead = d.m.queue.order.slice(3, 5)
     d.set_entries([(101, 1), (102, 2), (103, 3), (104, 4), (105, 5), (106, 6), (107, 7)])
     assert d.m.queue.order.slice(0, 3) == played && d.m.queue.order.len() == 7
+    assert d.m.queue.order.filter({ x => ahead.contains(x) }) == ahead
     assert d.m.queue.cursor == .Some(2)
     assert d.broken == []
 }

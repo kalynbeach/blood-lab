@@ -138,16 +138,8 @@ fn retreat(mut m: Model, return_to_current: bool) -> bool {
 
 fn queue_at(mut q: Queue, at: u64, item: Item) { q.up_next.insert(at, item) ?? () }
 
-fn queue_tracks(mut m: Model, at: u64, tracks: Vec<TrackId>) -> bool {
-    let i = at
-    for id in tracks {
-        let item = Item { track: id }
-        if in_library(m, item) {
-            queue_at(mut m.queue, i, item)
-            i += 1
-        }
-    }
-    i > at
+fn known_items(m: Model, tracks: Vec<TrackId>) -> Vec<Item> {
+    [Item { track: id } for id in tracks if m.library.index.contains(id)]
 }
 
 fn list_items(entries: Vec<Entry>) -> Vec<Item> { [Item { track: e.track, entry: .Some(e.id) } for e in entries] }
@@ -193,6 +185,24 @@ fn keep_items(items: Vec<Item>, wanted: Vec<Item>) -> Vec<Item> {
     items.filter { x => set.contains(x) }
 }
 
+fn scatter(items: Vec<Item>, from: u64, move extra: Vec<Item>, mut rng: std.rand.Rng) -> Vec<Item> {
+    rng.shuffle(mut extra)
+    let out = Vec.with_capacity<Item>(items.len() + extra.len())
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < items.len() || j < extra.len() {
+        let old = items.len() - i
+        if i < from || rng.below(old + extra.len() - j) < old {
+            out.push(items[i])
+            i += 1
+        } else {
+            out.push(extra[j])
+            j += 1
+        }
+    }
+    out
+}
+
 fn rebase(mut q: Queue, move base: Vec<Item>) {
     if base == q.base { return }
     let kept = item_set(base)
@@ -210,12 +220,7 @@ fn rebase(mut q: Queue, move base: Vec<Item>) {
         let known = item_set(q.order)
         q.order.retain { x => kept.contains(x) }
         let rng = std.rand.seeded(q.seed)
-        for x in base {
-            if !known.contains(x) {
-                let at = passed + rng.below(q.order.len() - passed + 1)
-                q.order.insert(at, x) ?? ()
-            }
-        }
+        q.order = scatter(q.order, passed, base.filter { x => !known.contains(x) }, mut rng)
         q.seed = rng.next()
         q.cursor = if passed > 0 { .Some(passed - 1) } else { .None }
         q.base = base

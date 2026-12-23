@@ -52,10 +52,18 @@ fn change(mut m: Model, move msg: Msg, mut out: Vec<Cmd>) -> bool {
         .Start { source, rows, at } => start(mut m, source, rows, at, mut out)
         .StartQueued(i) => start_queued(mut m, i, mut out)
         .StartContext(i) => start_context(mut m, i, mut out)
-        .PlayNext(tracks) => queue_tracks(mut m, 0, tracks)
+        .PlayNext(tracks) => {
+            let items = known_items(m, tracks)
+            if items.is_empty() { return false }
+            items.append_copy(m.queue.up_next)
+            m.queue.up_next = items
+            true
+        }
         .Enqueue(tracks) => {
-            let end = m.queue.up_next.len()
-            queue_tracks(mut m, end, tracks)
+            let items = known_items(m, tracks)
+            if items.is_empty() { return false }
+            m.queue.up_next.append_copy(items)
+            true
         }
         .Unqueue(i) => m.queue.up_next.try_remove(i).is_some()
         .MoveQueued { from, to } => {
