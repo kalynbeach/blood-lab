@@ -46,6 +46,7 @@ Five spikes tested the risky parts first. Their branches stay local. These findi
 
 - **Blood.** Version `0.0.19` on macOS 27.2, arm64, with command-line tools and no full Xcode. Web builds need `BLOOD_WASM_LD` to point at LLVM 22's `wasm-ld`. Never run two `blood` builds in one checkout at the same time.
 - **Text.** Keep a single-line text box no taller than 2.2 times its font size, or set `text_trim: .Cap`. Taller boxes switch to multi-line layout, which aligns differently on each host.
+- **Painting.** Paint text and shapes into a box before you add children to it. Blood drops whatever is painted after a child, and no test sees it, so look at the picture.
 - **Light.** Metal blends translucent boxes in linear light and the browser blends them in sRGB, so every glass tint belongs in the shader. The shader's output is already encoded for the screen. Its source is close to the 64 KiB limit.
 - **MP3.** Never subtract a fixed encoder delay. Trust Xing or Info data when it is there.
 - **WebCodecs.** Never flush a decoder before the end of a file. Give an MP3 seek ten packets of preroll. `decodeAudioData` holds the whole file in memory, so it is a fallback for short files only.
@@ -56,6 +57,9 @@ Five spikes tested the risky parts first. Their branches stay local. These findi
 
 - The Mac visualizer pauses while a window edge or a menu is held.
 - Column widths and the sort of each list are not saved.
+- With 50,000 tracks, rating one track or finishing one takes 90 to 150 ms while the lists are counted again. With 1,000 it takes under 1 ms.
+- Files opened from Finder by a second copy of the Mac app are not passed to the first.
+- A home folder on a disk without file locks cannot hold the Mac library. Plasma says so and closes.
 - Artwork comes from tags. A `cover.jpg` beside the music is not read.
 - An equalizer change is heard up to 170 ms late.
 - On the web, a file that needs `decodeAudioData` can be at most 64 MiB or 10 minutes.
