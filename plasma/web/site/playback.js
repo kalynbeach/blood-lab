@@ -59,13 +59,13 @@ export function playback({ resolve, notify, warning, video }) {
     const token = epoch, request = queued
     const live = () => token === epoch && (!cue || request === queued)
     let file
-    if (cue && (command.video || video.src || !audio)) return
+    if (cue && !audio) return
     try {
       file = await resolve(command, !cue)
       if (!live()) return
       if (cue) {
         await loading
-        if (live() && !video.src) await audio.cue({ ...command, file })
+        if (live()) await audio.cue({ ...command, file })
       }
       else if (audio && !command.video) await audio.load({ ...command, file, at, play: playing })
       else {
@@ -114,5 +114,5 @@ export function playback({ resolve, notify, warning, video }) {
         return
     }
   }
-  return { run, copyHeard: out => audio ? audio.copyHeard(out) : out.fill(0) }
+  return { run, copyHeard: out => audio ? audio.copyHeard(out) : out.fill(0), limiting: () => !!audio?.limiting }
 }

@@ -152,7 +152,7 @@ test "crossfade joins tracks unless the pair should be gapless" {
     assert d.broken == []
 }
 
-test "crossfade shortens for short tracks and skips video and loops" {
+test "crossfade shortens for short tracks and skips loops" {
     let plain = Tags { title: "Gull Song" }
     let d = fade_deck(6)
     d.retune(2, 18000, plain, false)
@@ -164,11 +164,22 @@ test "crossfade shortens for short tracks and skips video and loops" {
     d.retune(2, 3999, plain, false)
     assert d.join() == .Some(.Gapless)
     d.retune(2, 200000, plain, true)
-    assert d.join() == .Some(.Gapless)
+    assert d.join().is_none()
     d.retune(2, 200000, plain, false)
     d.send(.Repeat)
     d.send(.Repeat)
     assert d.cued() == 1 && d.join() == .Some(.Gapless)
+    assert d.broken == []
+}
+
+test "a video is loaded on its own, never joined to what comes before or after it" {
+    let d = demo_deck(3, 0)
+    d.retune(2, 200000, Tags { title: "Pier Film" }, true)
+    assert d.cued() == 0
+    d.reach_end()
+    assert d.now() == 2 && d.loads() == 1 && d.cued() == 0
+    d.reach_end()
+    assert d.now() == 3 && d.loads() == 1 && d.playing
     assert d.broken == []
 }
 

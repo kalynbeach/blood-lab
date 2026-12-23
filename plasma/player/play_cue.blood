@@ -13,7 +13,7 @@ fn follows_in_album(a: Tags, b: Tags) -> bool {
 
 fn join_of(m: Model, step: Step, a: Track, b: Track) -> Join {
     let shortest = std.num.min(a.file.duration_ms, b.file.duration_ms)
-    if m.settings.crossfade_s == 0 || a.id == b.id || a.file.video || b.file.video || shortest < SHORTEST_FADE_MS {
+    if m.settings.crossfade_s == 0 || a.id == b.id || shortest < SHORTEST_FADE_MS {
         return .Gapless
     }
     if step is .Context(_) && !m.queue.shuffle && m.queue.cursor is .Some(c) {
@@ -29,8 +29,12 @@ fn next_cue(m: Model) -> Option<Cue> {
     let step = ahead(m, .End)
     let .Some(item) = step_item(m.queue, step) else { return .None }
     let .Some(b) = position(m, item.track) else { return .None }
+    if m.library.tracks[b].file.video { return .None }
     let join: Join = match position(m, current.track) {
-        .Some(a) => join_of(m, step, m.library.tracks[a], m.library.tracks[b])
+        .Some(a) => {
+            if m.library.tracks[a].file.video { return .None }
+            join_of(m, step, m.library.tracks[a], m.library.tracks[b])
+        }
         .None => .Gapless
     }
     .Some(Cue { item, place: m.library.tracks[b].file.place.clone(), join })
