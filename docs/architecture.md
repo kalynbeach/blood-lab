@@ -36,6 +36,8 @@ The host runs one producer: a Blood thread on macOS, a Worker on the web. Both w
 - `Mixer.feed` takes 48 kHz interleaved stereo and returns the frames it accepted. `Mixer.finish` marks the end of a file. `Mixer.join(fade_frames)` sets the overlap, zero for gapless. The fade starts when a finished deck has `fade_frames` left, so a wrong duration in a header cannot break it.
 - `Mixer.render` fills a block and says where the next track took over. With a fade, that is where the overlap starts. The host turns that produced frame into `Advanced` when the listener reaches it, never when it is produced.
 - `Ended` means the last frame was heard and nothing was cued.
+- `Advanced` names the incoming track.
+- `Failed` for a cued track arrives as soon as the host knows, while the current track plays on. The reducer cues another, so playback stays gapless. When the bad cue is the current track itself, the host holds the event until that track ends.
 - `heard_ms` counts played time since the track loaded. Seeking does not add to it.
 - Every event about a track names the track. The reducer ignores an event for a track that is no longer current.
 - Volume and mute are applied after the ring, at the output, with a short ramp. They must not wait behind buffered audio.
