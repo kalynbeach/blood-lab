@@ -21,36 +21,52 @@ function finished(tx) {
   })
 }
 
+async function read(db, name, ask) {
+  const tx = db.transaction(name)
+  const request = ask(tx.objectStore(name))
+  await finished(tx)
+  return request.result
+}
+
 export async function storage({ restore, snapshot, notify, warning }) {
   let last = -Infinity, retrying = false, progressed = false
   let db, saved = 0, good = 0, current, timer, blocked = false, pending = false
   const known = new Map()
   try {
     db = await database()
-    const read = db.transaction(['library', 'handles'])
-    const store = read.objectStore('library'), folders = read.objectStore('handles')
-    const keys = store.getAllKeys(versions), pieces = store.getAll(versions)
-    const names = folders.getAllKeys(), opened = folders.getAll()
-    await finished(read)
-    names.result.forEach((key, i) => known.set(key, opened.result[i]))
-    const newest = [...Map.groupBy(keys.result.keys(), i => keys.result[i][0])]
-      .map(([version, parts]) => ({ version, text: parts.map(i => pieces.result[i]).join('') })).reverse()
-    if (newest.length) {
-      saved = good = newest[0].version
-      const at = newest.findIndex(copy => restore(copy.text))
-      const damaged = at < 0 ? newest : newest.slice(0, at)
-      if (at >= 0) good = newest[at].version
-      if (damaged.length) {
-        const tx = db.transaction('library', 'readwrite')
-        for (const { version, text } of damaged) tx.objectStore('library').put(text, 'damaged-' + version)
-        await finished(tx)
-        warning('The saved library was damaged. Plasma kept a copy and opened ' + (at < 0 ? 'an empty library.' : 'the version before it.'))
+    const keys = await read(db, 'library', store => store.getAllKeys(versions))
+    const copies = [...new Set(keys.map(([version]) => version))].reverse()
+    const damaged = []
+    let opened = false
+    for (const version of copies) {
+      const pieces = await read(db, 'library', store => store.getAll(IDBKeyRange.bound([version], [version, Infinity]))).catch(() => [])
+      const copy = pieces.every(piece => typeof piece === 'string') ? pieces.join('') : pieces
+      opened = typeof copy === 'string' && restore(copy)
+      if (opened) {
+        good = version
+        break
       }
+      damaged.push([copy, 'damaged-' + version])
+    }
+    if (copies.length) saved = copies[0]
+    if (damaged.length) {
+      if (!opened) good = saved
+      const tx = db.transaction('library', 'readwrite')
+      for (const [copy, key] of damaged) tx.objectStore('library').put(copy, key)
+      await finished(tx)
+      warning('The saved library was damaged. Plasma kept a copy and opened ' + (opened ? 'the version before it.' : 'an empty library.'))
     }
   } catch {
     blocked = true
     warning('Browser storage is unavailable. This library will last until the tab closes.')
   }
+
+  try {
+    const tx = db.transaction('handles'), store = tx.objectStore('handles')
+    const names = store.getAllKeys(), folders = store.getAll()
+    await finished(tx)
+    names.result.forEach((key, i) => known.set(key, folders.result[i]))
+  } catch {}
 
   function refuse() {
     blocked = true
@@ -65,12 +81,14 @@ export async function storage({ restore, snapshot, notify, warning }) {
   function flush(leaving) {
     clearTimeout(timer)
     timer = null
+    let version = saved + 1
     if (current) {
       if (!leaving || current.leaving) return
+      if (current.newer) return refuse()
       try {
         current.tx.abort()
       } catch {
-        saved = current.version
+        version = current.version + 1
       }
       current = null
       pending = true
@@ -78,28 +96,27 @@ export async function storage({ restore, snapshot, notify, warning }) {
     if (blocked || !pending) return
     pending = progressed = false
     last = performance.now()
-    const version = saved + 1
-    let newer = false
     try {
       const text = snapshot()
       const tx = db.transaction('library', 'readwrite')
       const store = tx.objectStore('library')
-      store.add(text.slice(0, PIECE), [version, 0]).onerror = e => { newer = e.target.error.name === 'ConstraintError' }
+      const write = { tx, version, leaving, newer: false }
+      store.add(text.slice(0, PIECE), [version, 0]).onerror = e => { write.newer = e.target.error.name === 'ConstraintError' }
       for (let i = 1; i * PIECE < text.length; i++) store.add(text.slice(i * PIECE, (i + 1) * PIECE), [version, i])
       store.delete(IDBKeyRange.bound([-1], [good], false, true))
-      store.openKeyCursor(versions, 'prev').onsuccess = e => { newer ||= e.target.result.key[0] > version }
-      const write = current = { tx, version, leaving }
+      store.openKeyCursor(versions, 'prev').onsuccess = e => { write.newer ||= e.target.result.key[0] > version }
+      current = write
       tx.onabort = () => {
         if (current !== write) return
         current = null
-        if (newer) refuse()
+        if (write.newer) refuse()
         else failed()
       }
       tx.oncomplete = () => {
+        if (!write.newer) saved = good = version
         if (current !== write) return
         current = null
-        if (newer) return refuse()
-        saved = good = version
+        if (write.newer) return refuse()
         if (pending) return save()
         if (retrying) warning('')
         retrying = false
