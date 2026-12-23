@@ -1,0 +1,66 @@
+# Plasma architecture
+
+How the code is divided, what each part owns, and the contracts between them. `docs/plasma.md` holds the product decisions and spike results. `docs/experience.md` holds the behavior.
+
+## Packages
+
+| Package | Owns | May use |
+|---|---|---|
+| `plasma/player` | Library, queue, playlists, smart rules, search, sort, settings, saved data. One reducer, `player.on`. | Nothing. No capabilities. |
+| `plasma/sound` | `Mixer`: two decks, gapless and crossfade, EQ, limiter. `Scope`: spectrum, history and waveform for the light. | `audio` |
+| `plasma/media` | Reads tags, duration and artwork position from file bytes. Splits compressed audio into packets for WebCodecs. | `player` |
+| `plasma/light` | The one WGSL shader: backdrop, glass, dials, icons, seek beam and seven visualizers. Packs its uniforms. | `sound`, `shader` |
+| `plasma/panel` | Everything the user sees and touches. View state, layout, `draw`, `on`, and `scene`, which places the light. | `player`, `sound`, `light`, `ui` |
+| `plasma/mac` | macOS host: window, Metal, Core Audio, files, saved data, menus, media keys, video. | all of the above |
+| `plasma/web` | Browser host: page, WebGPU, Worker, AudioWorklet, WebCodecs, files, saved data, media session, video. | all of the above |
+
+The first five packages are pure Blood and run the same on both hosts. A host owns only what a platform must.
+
+## The loop
+
+`panel.App` holds the whole state. Everything that happens is a message.
+
+1. Input makes a `panel.Msg`. Anything about music is wrapped as `panel.Msg.Player(player.Msg)`.
+2. `panel.on` updates the state and appends `player.Cmd` values.
+3. The host runs each command, then reports what happened as `player.Msg.Host(player.Event)`.
+4. `panel.draw` and `panel.scene` read the state. They never change it.
+
+`player.on` is deterministic. Time comes from `Event.Clock` and shuffles from `Queue.seed`. It never reads a clock, a file or a random source.
+
+## Playing
+
+The host runs one producer: a Blood thread on macOS, a Worker on the web. Both wrap the same `sound.Mixer`.
+
+- `Cmd.Load` starts a track now. The producer resets the mixer, opens the file at `at_ms` and reports `Loaded`. A 30 ms ramp hides the cut.
+- `Cmd.Cue` names what follows, or nothing. The producer opens it early and feeds `Slot.Next`. `Cue` may change at any time before the join. The reducer sends a new one whenever the answer changes.
+- `Mixer.feed` takes 48 kHz interleaved stereo and returns the frames it accepted. `Mixer.finish` marks the end of a file. `Mixer.join(fade_frames)` sets the overlap, zero for gapless. The fade starts when a finished deck has `fade_frames` left, so a wrong duration in a header cannot break it.
+- `Mixer.render` fills a block and says where the next track took over. With a fade, that is where the overlap starts. The host turns that produced frame into `Advanced` when the listener reaches it, never when it is produced.
+- `Ended` means the last frame was heard and nothing was cued.
+- `heard_ms` counts played time since the track loaded. Seeking does not add to it.
+- Every event about a track names the track. The reducer ignores an event for a track that is no longer current.
+- Volume and mute are applied after the ring, at the output, with a short ramp. They must not wait behind buffered audio.
+
+The ring holds 16,384 frames and the producer keeps at most 8,192 unread. The played half stays intact, so the interface can copy the last 2,048 heard frames. `Scope.observe` turns those into everything the visualizers use. The picture follows what is heard, after EQ, on both hosts.
+
+`Scope` layout: `bands` is 32 rows of 16. Row 0 is now. Rows 1 to 31 sit on a fixed 15 Hz grid, and `step` is how far now is past row 1, from 0 to 1. Bands run from 20 Hz to 20 kHz on a log scale. `level`, `bass`, `mid` and `high` are smoothed. When paused, `clock` stops, levels settle to zero, and `still` becomes true so the host can stop drawing.
+
+## Light and interface
+
+The shader draws the backdrop, glass, dials, control icons, the seek beam and visualizers. `pkg/ui` draws text, lists, hairlines and thin sliders over it, and owns all input. `panel` gives both the same rectangles through `panel.layout`, so they cannot drift.
+
+Glass tint belongs in the shader. Metal blends in linear light and the browser in sRGB, so a translucent box in the interface looks different on each.
+
+## Files
+
+- `player.Root` is a folder the user opened. `Root.key` is the host's own handle: a bookmark on macOS, an IndexedDB key on the web.
+- `Place` is a root and a relative path. It identifies a file. A second scan of the same place updates the file facts and keeps ratings, counts and edits.
+- User files are opened for reading only.
+- `player.save` and `player.load` turn the whole model into one text and back. macOS writes it to a temporary file and renames it. The web stores it in IndexedDB.
+
+## Code rules
+
+- No comments, except a link to an external source.
+- Types say what is possible. A new state is a new variant, never a second boolean.
+- Tests live beside the code in `*_tests.blood` and assert what a caller can see.
+- Example tracks in tests and pictures are invented. Never use names from anyone's real library.
+- Run `blood check`, `blood lint` and `blood test` before you hand work back.

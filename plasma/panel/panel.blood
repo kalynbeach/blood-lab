@@ -1,0 +1,38 @@
+namespace panel
+
+@derive(Copy, Eq)
+pub enum Platform { Mac, Web }
+
+pub struct App {
+    pub player: player.Model = player.Model {}
+    pub platform: Platform = .Mac
+    pub w: f32 = 1180.0
+    pub h: f32 = 760.0
+    pub dark: bool = true
+    pub reduced: bool = false
+    pub rows: Vec<player.Item> = []
+}
+
+pub enum Msg {
+    Player(player.Msg)
+}
+
+pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut _ui: ui.Cmds<Msg>) {
+    match move msg {
+        .Player(m) => player.on(mut a.player, move m, mut out)
+    }
+}
+
+pub fn draw(_a: App, mut v: ui.View<Msg>) {
+    v.col("plasma", ui.Box { h: .Fill }) { mut _v => () }
+}
+
+pub fn scene(a: App) -> light.Scene {
+    light.Scene {
+        w: a.w, h: a.h, dark: a.dark
+        ink: light.Rgb { r: 0.36, g: 0.56, b: 1.0 }
+        ink2: light.Rgb { r: 1.0, g: 0.60, b: 0.22 }
+        lens0: light.Rgb { r: 0.08, g: 0.10, b: 0.17 }
+        lens1: light.Rgb { r: 0.03, g: 0.04, b: 0.08 }
+    }
+}

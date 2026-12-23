@@ -1,0 +1,5 @@
+Package {
+    name: "media"
+    caps: []
+    deps: [Dep { name: "player", source: .Path { path: "../player" } }]
+}

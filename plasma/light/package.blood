@@ -1,0 +1,7 @@
+Package {
+    name: "light"
+    deps: [
+        Dep { name: "shader", source: .Blood }
+        Dep { name: "sound", source: .Path { path: "../sound" }, caps: [.Fs] }
+    ]
+}

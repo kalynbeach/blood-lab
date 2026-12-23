@@ -1,0 +1,5 @@
+Package {
+    name: "sound"
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+}

@@ -1,0 +1,54 @@
+namespace sound
+
+pub const RATE: u64 = 48000
+pub const BANDS: u64 = 16
+pub const ROWS: u64 = 32
+pub const WINDOW: u64 = 2048
+pub const WAVE: u64 = 128
+
+@derive(Copy, Eq)
+pub enum Slot { Now, Next }
+
+pub struct Mixer { priv idle: bool = true }
+
+@derive(Copy, Eq)
+pub struct Rendered {
+    pub frames: u64 = 0
+    pub advanced: Option<u64> = .None
+    pub ended: bool = false
+    pub limited: bool = false
+}
+
+pub fn Mixer.new() -> Mixer { Mixer {} }
+
+pub fn Mixer.reset(mut m: Mixer) { m.idle = true }
+
+pub fn Mixer.equalize(mut _m: Mixer, _on: bool, _preamp: f32, _bands: [f32; 10], _limiter: bool) {}
+
+pub fn Mixer.join(mut _m: Mixer, _fade_frames: u64) {}
+
+pub fn Mixer.room(_m: Mixer, _slot: Slot) -> u64 { 0 }
+
+pub fn Mixer.feed(mut _m: Mixer, _slot: Slot, _lr: [f32]) -> u64 { 0 }
+
+pub fn Mixer.finish(mut _m: Mixer, _slot: Slot) {}
+
+pub fn Mixer.drop_next(mut _m: Mixer) {}
+
+pub fn Mixer.render(mut _m: Mixer, mut _lr: [f32]) -> Rendered { Rendered {} }
+
+pub struct Scope {
+    pub bands: Vec<f32>
+    pub step: f32 = 0.0
+    pub wave: Vec<f32>
+    pub level: f32 = 0.0
+    pub bass: f32 = 0.0
+    pub mid: f32 = 0.0
+    pub high: f32 = 0.0
+    pub clock: f32 = 0.0
+    pub still: bool = true
+}
+
+pub fn Scope.new() -> Scope { Scope { bands: Vec.filled(ROWS * BANDS, 0.0f32), wave: Vec.filled(WAVE, 0.0f32) } }
+
+pub fn Scope.observe(mut _s: Scope, _lr: [f32], _playing: bool, _dt: f32) {}

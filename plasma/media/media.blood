@@ -1,0 +1,54 @@
+namespace media
+
+pub struct Unreadable { pub reason: str }
+
+@derive(Copy, Eq)
+pub struct Span { pub at: u64, pub len: u64 }
+
+pub struct Cover { pub span: Span, pub mime: str }
+
+pub struct Info {
+    pub kind: player.Kind
+    pub video: bool = false
+    pub rate: u32 = 0
+    pub channels: u32 = 0
+    pub frames: u64 = 0
+    pub duration_ms: u64 = 0
+    pub tags: player.Tags = player.Tags {}
+    pub cover: Option<Cover> = .None
+}
+
+pub enum Step { Read(Span), Done(Info) }
+
+pub struct Probe { pub name: str, pub size: u64 }
+
+pub fn supported(_name: str) -> bool { false }
+
+pub fn Probe.new(name: str, size: u64) -> Probe { Probe { name: name.clone(), size } }
+
+pub fn Probe.step(mut _p: Probe, _bytes: [u8]) -> Step fails { Unreadable } { fail Unreadable { reason: "not built" } }
+
+@derive(Copy, Eq)
+pub struct Packet { pub span: Span, pub at: u64, pub frames: u32 }
+
+pub struct Stream {
+    pub codec: str
+    pub config: Vec<u8> = []
+    pub rate: u32
+    pub channels: u32
+    pub trim: u64 = 0
+    pub frames: u64
+    pub preroll: u32 = 0
+}
+
+pub enum Pull { Read(Span), Packets(Vec<Packet>), End }
+
+pub struct Demux { pub info: Option<Stream> = .None, pub size: u64 }
+
+pub fn Demux.new(_name: str, size: u64) -> Demux { Demux { size } }
+
+pub fn Demux.open(mut _d: Demux, _bytes: [u8]) -> Option<Span> fails { Unreadable } { fail Unreadable { reason: "not built" } }
+
+pub fn Demux.seek(mut _d: Demux, _frame: u64) {}
+
+pub fn Demux.pull(mut _d: Demux, _bytes: [u8]) -> Pull fails { Unreadable } { .End }
