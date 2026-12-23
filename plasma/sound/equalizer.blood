@@ -1,0 +1,112 @@
+namespace sound
+
+priv const SMOOTH: u64 = 960
+
+@derive(Copy)
+priv struct Ramp {
+    value: f64
+    target: f64
+    delta: f64 = 0.0
+    left: u64 = 0
+}
+
+priv fn ramp(value: f64) -> Ramp { Ramp { value, target: value } }
+
+priv fn Ramp.set(mut r: Ramp, target: f64) {
+    if target == r.target { return }
+    r.target = target
+    r.delta = (target - r.value) / SMOOTH.to_f64()
+    r.left = SMOOTH
+}
+
+@inline
+priv fn Ramp.tick(mut r: Ramp) -> f64 {
+    if r.left > 0 {
+        r.left -= 1
+        r.value = if r.left == 0 { r.target } else { r.value + r.delta }
+    }
+    r.value
+}
+
+@derive(Copy)
+priv struct Integrators { band: f64 = 0.0, low: f64 = 0.0 }
+
+priv struct Bell {
+    g: f64
+    norm: Ramp
+    gain: Ramp
+    left: Integrators = Integrators {}
+    right: Integrators = Integrators {}
+}
+
+priv fn amplitude(db: f32) -> f64 {
+    let safe = if std.f32.is_finite(db) { std.f32.clamp(db, -12.0, 12.0) } else { 0.0f32 }
+    std.f64.pow(10.0, safe.to_f64() / 40.0)
+}
+
+priv fn Bell.tune(mut b: Bell, db: f32) {
+    let a = amplitude(db)
+    let damping = 1.0 / (1.414 * a)
+    b.norm.set(1.0 / (1.0 + b.g * (b.g + damping)))
+    b.gain.set(damping * (a * a - 1.0))
+}
+
+@inline
+priv fn Integrators.tick(mut state: Integrators, x: f64, g: f64, norm: f64, gain: f64) -> f64 {
+    let band = norm * (state.band + g * (x - state.low))
+    state.low += 2.0 * g * band
+    state.band = 2.0 * band - state.band
+    x + gain * band
+}
+
+priv struct Equalizer {
+    wet: Ramp
+    preamp: Ramp
+    bands: [Bell; 10]
+}
+
+priv fn bell(hz: f64) -> Bell {
+    let g = std.f64.tan(std.f64.PI * hz / RATE.to_f64())
+    Bell { g, norm: ramp(1.0 / (1.0 + g * (g + 1.0 / 1.414))), gain: ramp(0.0) }
+}
+
+priv fn new_eq() -> Equalizer {
+    Equalizer {
+        wet: ramp(0.0)
+        preamp: ramp(1.0)
+        bands: [
+            bell(32.0), bell(64.0), bell(125.0), bell(250.0), bell(500.0),
+            bell(1000.0), bell(2000.0), bell(4000.0), bell(8000.0), bell(16000.0)
+        ]
+    }
+}
+
+priv fn clear_eq(mut eq: Equalizer) {
+    for b in mut eq.bands {
+        b.left = Integrators {}
+        b.right = Integrators {}
+    }
+}
+
+priv fn configure(mut eq: Equalizer, on: bool, preamp: f32, bands: [f32; 10]) {
+    let a = amplitude(preamp)
+    eq.preamp.set(a * a)
+    eq.wet.set(if on { 1.0 } else { 0.0 })
+    for i in 0u64..10 { eq.bands[i].tune(bands[i]) }
+}
+
+priv fn process(mut eq: Equalizer, dry: Stereo) -> Stereo {
+    let wet = eq.wet.tick()
+    let scale = eq.preamp.tick()
+    let l = dry.l * scale
+    let r = dry.r * scale
+    for b in mut eq.bands {
+        let norm = b.norm.tick()
+        let gain = b.gain.tick()
+        l = b.left.tick(l, b.g, norm, gain)
+        r = b.right.tick(r, b.g, norm, gain)
+    }
+    if wet == 0.0 || (l == dry.l && r == dry.r) { return dry }
+    if wet == 1.0 { return Stereo { l, r } }
+    Stereo { l: dry.l + wet * (l - dry.l), r: dry.r + wet * (r - dry.r) }
+}

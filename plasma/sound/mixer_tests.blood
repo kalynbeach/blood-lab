@@ -1,0 +1,120 @@
+namespace sound
+
+@budget(max_heap_allocs: 0)
+priv fn render_join(mut m: Mixer, a: [f32], b: [f32], mut out: [f32]) -> Rendered {
+    assert m.feed(.Now, a) == a.len() / 2
+    m.finish(.Now)
+    assert m.feed(.Next, b) == b.len() / 2
+    m.finish(.Next)
+    m.render(mut out)
+}
+
+test "gapless join spans a render and ends on the last stereo pair" {
+    let m = Mixer.new()
+    let out = [0.75f32; 12]
+    let report = render_join(mut m, [0.1, -0.1, 0.2, -0.2], [0.5, 0.3, -0.0, 0.4, 0.5, 0.6], mut out)
+    assert report == Rendered { frames: 5, advanced: .Some(2), ended: true }
+    assert out[3] == -0.2 && out[4] == 0.5 && out[9] == 0.6 && out[10] == 0.75
+    assert std.f32.to_bits(out[6]) == 0x80000000
+}
+
+test "empty unfinished deck waits and reports the join on the next block" {
+    let m = Mixer.new()
+    let out = [0.5f32; 4]
+    assert m.feed(.Now, [0.1, 0.2, 0.3]) == 1
+    assert m.feed(.Next, [0.3, 0.4]) == 1
+    assert m.render(mut out) == Rendered { frames: 1 }
+    assert m.render(mut out) == Rendered {}
+    m.finish(.Now)
+    assert m.render(mut out) == Rendered { frames: 1, advanced: .Some(0) }
+    assert out[0] == 0.3 && out[1] == 0.4 && out[2] == 0.5
+    assert m.feed(.Now, [0.3, 0.2]) == 1
+    m.finish(.Now)
+    assert m.render(mut out) == Rendered { frames: 1, ended: true }
+}
+
+test "replacing the following cue mid-fade preserves both sides of the overlap" {
+    let m = Mixer.new()
+    let left = [0.0f32; 256]
+    let right = [0.0f32; 256]
+    for i in 0u64..128 {
+        left[2 * i] = 0.5
+        right[2 * i + 1] = 0.5
+    }
+    let out = Vec.filled(400, 0.0f32)
+    m.join(96)
+    let report = render_join(mut m, left, right, mut out.slice_mut(0, 160))
+    assert report == Rendered { frames: 80, advanced: .Some(32) }
+    assert m.feed(.Next, left) == 128
+    m.drop_next()
+    assert m.feed(.Next, [0.2, 0.1]) == 1
+    m.finish(.Next)
+    assert m.render(mut out.slice_mut(160, 400)) == Rendered { frames: 81, advanced: .Some(80), ended: true }
+    for i in 32u64..128 {
+        let l = out[i * 2]
+        let r = out[i * 2 + 1]
+        assert std.f32.abs(l * l + r * r - 0.25) < 0.000001
+        assert l < out[i * 2 - 2] && r > out[i * 2 - 1]
+    }
+    assert out[320] == 0.2 && out[321] == 0.1
+}
+
+test "reset ramps up for exactly thirty milliseconds" {
+    let m = Mixer.new()
+    m.reset()
+    let out = Vec.filled(3000, 0.5f32)
+    assert m.feed(.Now, out) == 1500
+    assert m.render(mut out).frames == 1500
+    assert out[0] == 0.0 && out[1440] == 0.25 && out[2879] < 0.5 && out[2880] == 0.5
+}
+
+test "look-ahead reaches across a block and a join without moving the peak" {
+    let m = Mixer.new()
+    let a = Vec.filled(2048, 0.25f32)
+    let b = Vec.filled(2048, 0.25f32)
+    b[0] = 16.0
+    b[1] = -8.0
+    let out = Vec.filled(4096, 0.0f32)
+    let report = render_join(mut m, a, b, mut out)
+    assert report == Rendered { frames: 2048, advanced: .Some(1024), ended: true, limited: true }
+    assert out[1952] == 0.25 && out[1954] < 0.25 && out[2046] < 0.022
+    assert out[2048] > 0.966 && out[2048] <= 0.96605087 && out[2049] == -out[2048] * 0.5
+    assert out[2050] < out[4094] && out[4094] < 0.1
+}
+
+test "a preset change retains filter history and both bypass paths settle to the input" {
+    let m = Mixer.new()
+    let source = Vec.filled(8192, 0.0f32)
+    let result = Vec.filled(8192, 0.0f32)
+    for i in 0u64..4096 {
+        source[2 * i] = (0.01 * std.f64.cos(i.to_f64() * std.f64.PI / 192.0)).to_f32()
+    }
+    m.equalize(true, 2.0, [12.0; 10], false)
+    let _ = render_join(mut m, source, source, mut result)
+    assert result[8190] != source[8190] && result[8191] == 0.0
+    m.equalize(true, 0.0, [0.0; 10], false)
+    assert m.render(mut result).frames == 4096
+    for i in 1920u64..8192 { assert result[i] == source[i] }
+    m.reset()
+    m.equalize(true, -3.0, [-12.0; 10], false)
+    let _ = render_join(mut m, source, source, mut result)
+    m.equalize(false, -3.0, [-12.0; 10], false)
+    assert m.render(mut result).frames == 4096
+    for i in 1920u64..8192 { assert result[i] == source[i] }
+}
+
+test "a streamed cue advances at the fade start and starvation preserves the old tail" {
+    let m = Mixer.new()
+    let out = [0.0f32; 24]
+    assert m.feed(.Now, [0.4f32; 20]) == 10
+    m.finish(.Now)
+    m.join(8)
+    assert m.feed(.Next, [0.0f32; 4]) == 2
+    assert m.render(mut out) == Rendered { frames: 4, advanced: .Some(2) }
+    assert m.render(mut out).frames == 0
+    let last = out[6]
+    assert m.feed(.Now, [0.0f32; 12]) == 6
+    m.finish(.Now)
+    assert m.render(mut out) == Rendered { frames: 6, ended: true }
+    assert out[0] < last && out[0] > 0.3 && out[10] < 0.04
+}

@@ -1,0 +1,17 @@
+namespace sound
+
+pub struct Scope {
+    pub bands: Vec<f32>
+    pub step: f32 = 0.0
+    pub wave: Vec<f32>
+    pub level: f32 = 0.0
+    pub bass: f32 = 0.0
+    pub mid: f32 = 0.0
+    pub high: f32 = 0.0
+    pub clock: f32 = 0.0
+    pub still: bool = true
+}
+
+pub fn Scope.new() -> Scope { Scope { bands: Vec.filled(ROWS * BANDS, 0.0f32), wave: Vec.filled(WAVE, 0.0f32) } }
+
+pub fn Scope.observe(mut _s: Scope, _lr: [f32], _playing: bool, _dt: f32) {}

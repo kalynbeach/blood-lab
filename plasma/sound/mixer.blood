@@ -1,0 +1,190 @@
+namespace sound
+
+priv const CAPACITY: u64 = RATE * 13
+priv const CUT: u64 = 1440
+priv const BLOCK: u64 = 1024
+
+priv struct Deck {
+    pcm: Vec<f32>
+    head: u64 = 0
+    count: u64 = 0
+    finished: bool = false
+}
+
+priv fn Deck.new() -> Deck { Deck { pcm: Vec.filled(2 * CAPACITY, 0.0f32) } }
+
+priv fn Deck.room(d: Deck) -> u64 { if d.finished { 0 } else { CAPACITY - d.count } }
+
+priv fn Deck.append(mut d: Deck, lr: [f32], n: u64) -> u64 {
+    let start = (d.head + d.count) % CAPACITY
+    let first = std.num.min(n, CAPACITY - start)
+    std.slice.copy_from(mut d.pcm.slice_mut(2 * start, 2 * (start + first)), lr[..2 * first])
+    if n > first {
+        std.slice.copy_from(mut d.pcm.slice_mut(0, 2 * (n - first)), lr[2 * first..2 * n])
+    }
+    d.count += n
+    n
+}
+
+priv fn Deck.skip(mut d: Deck, n: u64) {
+    d.head = (d.head + n) % CAPACITY
+    d.count -= n
+}
+
+@inline
+priv fn Deck.frame(d: Deck, offset: u64) -> Stereo {
+    let i = 2 * (offset % CAPACITY)
+    let l = d.pcm[i]
+    let r = d.pcm[i + 1]
+    Stereo {
+        l: if std.f32.is_finite(l) { l.to_f64() } else { 0.0 }
+        r: if std.f32.is_finite(r) { r.to_f64() } else { 0.0 }
+    }
+}
+
+@derive(Copy)
+priv struct Tail { head: u64 = 0, length: u64 = 0, left: u64 = 0 }
+
+pub struct Mixer {
+    priv now: Deck
+    priv next: Deck
+    priv tail: Tail = Tail {}
+    priv fade: u64 = 0
+    priv ramp: u64 = 0
+    priv eq: Equalizer
+    priv limiter: bool = true
+    priv gain: f64 = 1.0
+    priv samples: Vec<Stereo>
+    priv envelope: Vec<f64>
+}
+
+pub fn Mixer.new() -> Mixer {
+    Mixer {
+        now: Deck.new()
+        next: Deck.new()
+        eq: new_eq()
+        samples: Vec.filled(BLOCK + ATTACK, Stereo { l: 0.0, r: 0.0 })
+        envelope: Vec.filled(BLOCK, 1.0f64)
+    }
+}
+
+pub fn Mixer.reset(mut m: Mixer) {
+    m.now.count = 0
+    m.now.finished = false
+    m.tail = Tail {}
+    m.drop_next()
+    m.gain = 1.0
+    m.ramp = CUT
+    clear_eq(mut m.eq)
+}
+
+pub fn Mixer.equalize(mut m: Mixer, on: bool, preamp: f32, bands: [f32; 10], limiter: bool) {
+    configure(mut m.eq, on, preamp, bands)
+    m.limiter = limiter
+    if !limiter { m.gain = 1.0 }
+}
+
+pub fn Mixer.join(mut m: Mixer, fade_frames: u64) {
+    m.fade = std.num.min(fade_frames, CAPACITY - RATE)
+}
+
+pub fn Mixer.room(m: Mixer, slot: Slot) -> u64 {
+    if slot == .Now { return m.now.room() }
+    if m.tail.left == 0 { return m.next.room() }
+    let reserved = (m.next.head + CAPACITY - m.tail.head) % CAPACITY
+    m.next.room().saturating_sub(reserved)
+}
+
+pub fn Mixer.feed(mut m: Mixer, slot: Slot, lr: [f32]) -> u64 {
+    let n = std.num.min(m.room(slot), lr.len() / 2)
+    match slot { .Now => m.now.append(lr, n), .Next => m.next.append(lr, n) }
+}
+
+pub fn Mixer.finish(mut m: Mixer, slot: Slot) {
+    match slot {
+        .Next => m.next.finished = true,
+        .Now => {
+            m.now.finished = true
+            if m.now.count < m.tail.left {
+                m.tail.length = m.tail.length * m.now.count / m.tail.left
+                m.tail.left = m.now.count
+            }
+        }
+    }
+}
+
+pub fn Mixer.drop_next(mut m: Mixer) {
+    m.next.count = 0
+    m.next.finished = false
+    m.fade = 0
+}
+
+priv fn blend(a: Stereo, b: Stereo, at: u64, length: u64) -> Stereo {
+    let angle = (at.to_f64() + 0.5) * (std.f64.PI * 0.5 / length.to_f64())
+    let (s, c) = std.f64.sin_cos(angle)
+    Stereo { l: a.l * c + b.l * s, r: a.r * c + b.r * s }
+}
+
+priv fn mixed(now: Deck, next: Deck, tail: Tail, join_at: u64, i: u64) -> Stereo {
+    if i < tail.left {
+        return blend(next.frame(tail.head + i), now.frame(now.head + i), tail.length - tail.left + i, tail.length)
+    }
+    if i < join_at { return now.frame(now.head + i) }
+    let b = next.frame(next.head + i - join_at)
+    if i >= now.count { return b }
+    blend(now.frame(now.head + i), b, i - join_at, now.count - join_at)
+}
+
+priv fn Mixer.advance(mut m: Mixer, n: u64, join_at: u64) -> Option<u64> {
+    m.ramp = m.ramp.saturating_sub(n)
+    m.now.skip(std.num.min(m.now.count, n))
+    if n <= join_at {
+        m.tail.head = (m.tail.head + n) % CAPACITY
+        m.tail.left = m.tail.left.saturating_sub(n)
+        return .None
+    }
+    m.next.skip(n - join_at)
+    std.mem.swap(mut m.now, mut m.next)
+    let left = m.next.count
+    m.tail = Tail { head: m.next.head, left, length: left + n - join_at }
+    m.next.skip(left)
+    m.drop_next()
+    .Some(join_at)
+}
+
+pub fn Mixer.render(mut m: Mixer, mut lr: [f32]) -> Rendered {
+    let queued = if m.now.finished { m.next.count } else { 0u64 }
+    let fade = if queued == 0 || m.next.finished { std.num.min(queued, m.fade) } else { m.fade }
+    let overlap = std.num.min(fade, m.now.count.saturating_sub(m.tail.left))
+    let join_at = m.now.count - overlap
+    let available = join_at + queued
+    let frames = std.num.min(available, lr.len() / 2)
+    let limited = false
+    let start = 0u64
+    while start < frames {
+        let n = std.num.min(frames - start, BLOCK)
+        let end = start + n
+        let look = if m.limiter { std.num.min(available - end, ATTACK) } else { 0u64 }
+        for i in start..end + look {
+            let x = mixed(m.now, m.next, m.tail, join_at, i)
+            if i < m.ramp {
+                let scale = (CUT - m.ramp + i).to_f64() / CUT.to_f64()
+                x.l *= scale
+                x.r *= scale
+            }
+            m.samples[i - start] = x
+        }
+        for j in 0..n { m.samples[j] = process(mut m.eq, m.samples[j]) }
+        if look > 0 {
+            let preview = m.eq.clone()
+            for j in n..n + look { m.samples[j] = process(mut preview, m.samples[j]) }
+        }
+        if output(m.samples, mut m.envelope.slice_mut(0, n), look, m.limiter, mut m.gain, mut lr[2 * start..2 * end]) {
+            limited = true
+        }
+        start = end
+    }
+    let advanced = m.advance(frames, join_at)
+    let ended = m.now.finished && m.now.count == 0 && m.next.count == 0
+    Rendered { frames, advanced, ended, limited }
+}

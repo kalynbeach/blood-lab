@@ -1,0 +1,34 @@
+namespace sound
+
+priv const ATTACK: u64 = 48
+priv const CEILING: f64 = 0.9660508632659912
+priv const RELEASE: f64 = 0.9997396172388102
+
+priv fn output(samples: [Stereo], mut envelope: [f64], look: u64, enabled: bool, mut gain: f64, mut lr: [f32]) -> bool {
+    let n = envelope.len()
+    for g in mut envelope { g = 1.0 }
+    if enabled {
+        for i in 0..n + look {
+            let peak = std.f64.max(std.f64.abs(samples[i].l), std.f64.abs(samples[i].r))
+            if peak <= CEILING { continue }
+            let target = CEILING / peak
+            let slope = (1.0 - target) / ATTACK.to_f64()
+            let end = std.num.min(i + 1, n)
+            for j in (i + 1).saturating_sub(ATTACK)..end {
+                envelope[j] = std.f64.min(envelope[j], target + (i - j).to_f64() * slope)
+            }
+        }
+    }
+    let limited = false
+    for i in 0..n {
+        if gain < 1.0 {
+            gain = 1.0 - (1.0 - gain) * RELEASE
+            if gain > 0.99999999 { gain = 1.0 }
+        }
+        gain = std.f64.min(gain, envelope[i])
+        if gain < 1.0 { limited = true }
+        lr[2 * i] = (samples[i].l * gain).to_f32()
+        lr[2 * i + 1] = (samples[i].r * gain).to_f32()
+    }
+    limited
+}
