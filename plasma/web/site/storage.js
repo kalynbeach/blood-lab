@@ -1,9 +1,14 @@
-const versions = IDBKeyRange.bound(0, Infinity)
+const PIECE = 30000
+const versions = IDBKeyRange.bound([0], [Infinity])
 
 function database() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('plasma', 1)
-    request.onupgradeneeded = () => request.result.createObjectStore('library')
+    const request = indexedDB.open('plasma', 2)
+    request.onupgradeneeded = () => {
+      for (const name of ['library', 'handles']) {
+        if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name)
+      }
+    }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
   })
@@ -19,25 +24,25 @@ function finished(tx) {
 export async function storage({ restore, snapshot, notify, warning }) {
   let last = -Infinity, retrying = false, progressed = false
   let db, saved = 0, good = 0, current, timer, blocked = false, pending = false
-  const handles = new Map()
+  const known = new Map()
   try {
     db = await database()
-    const read = db.transaction('library')
-    const store = read.objectStore('library')
-    const keys = store.getAllKeys(versions), copies = store.getAll(versions)
+    const read = db.transaction(['library', 'handles'])
+    const store = read.objectStore('library'), folders = read.objectStore('handles')
+    const keys = store.getAllKeys(versions), pieces = store.getAll(versions)
+    const names = folders.getAllKeys(), opened = folders.getAll()
     await finished(read)
-    const newest = keys.result.map((version, i) => ({ version, ...copies.result[i] })).reverse()
+    names.result.forEach((key, i) => known.set(key, opened.result[i]))
+    const newest = [...Map.groupBy(keys.result.keys(), i => keys.result[i][0])]
+      .map(([version, parts]) => ({ version, text: parts.map(i => pieces.result[i]).join('') })).reverse()
     if (newest.length) {
       saved = good = newest[0].version
       const at = newest.findIndex(copy => restore(copy.text))
       const damaged = at < 0 ? newest : newest.slice(0, at)
-      if (at >= 0) {
-        good = newest[at].version
-        for (const [key, handle] of newest[at].handles) handles.set(key, handle)
-      }
+      if (at >= 0) good = newest[at].version
       if (damaged.length) {
         const tx = db.transaction('library', 'readwrite')
-        for (const { version, ...copy } of damaged) tx.objectStore('library').put(copy, 'damaged-' + version)
+        for (const { version, text } of damaged) tx.objectStore('library').put(text, 'damaged-' + version)
         await finished(tx)
         warning('The saved library was damaged. Plasma kept a copy and opened ' + (at < 0 ? 'an empty library.' : 'the version before it.'))
       }
@@ -76,13 +81,13 @@ export async function storage({ restore, snapshot, notify, warning }) {
     const version = saved + 1
     let newer = false
     try {
+      const text = snapshot()
       const tx = db.transaction('library', 'readwrite')
       const store = tx.objectStore('library')
-      store.add({ text: snapshot(), handles: new Map(handles) }, version).onerror = e => {
-        newer = e.target.error.name === 'ConstraintError'
-      }
-      store.delete(IDBKeyRange.bound(-1, good, false, true))
-      store.openKeyCursor(versions, 'prev').onsuccess = e => { newer ||= e.target.result.key > version }
+      store.add(text.slice(0, PIECE), [version, 0]).onerror = e => { newer = e.target.error.name === 'ConstraintError' }
+      for (let i = 1; i * PIECE < text.length; i++) store.add(text.slice(i * PIECE, (i + 1) * PIECE), [version, i])
+      store.delete(IDBKeyRange.bound([-1], [good], false, true))
+      store.openKeyCursor(versions, 'prev').onsuccess = e => { newer ||= e.target.result.key[0] > version }
       const write = current = { tx, version, leaving }
       tx.onabort = () => {
         if (current !== write) return
@@ -104,6 +109,22 @@ export async function storage({ restore, snapshot, notify, warning }) {
     } catch {
       failed()
     }
+  }
+
+  function keep(change) {
+    try {
+      change(db.transaction('handles', 'readwrite').objectStore('handles'))
+    } catch {}
+  }
+  const handles = {
+    get: key => known.get(key),
+    set(key, handle) {
+      known.set(key, handle)
+      keep(store => store.put(handle, key))
+    },
+    delete(key) {
+      if (known.delete(key)) keep(store => store.delete(key))
+    },
   }
 
   function save() {

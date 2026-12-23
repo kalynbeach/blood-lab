@@ -6,7 +6,7 @@ Serve `plasma/web/dist/` over HTTPS with `Cross-Origin-Opener-Policy: same-origi
 
 The worker caches only the built shell. The build writes a hash of every file into `offline.js`, and an install that meets a file from another release is refused whole. Do not let a host rewrite the files. A new release activates after the last tab using the previous version closes. Keep the origin and port stable to retain the library and directory handles. Music plays through `plasma/web_audio`.
 
-Each save adds a new numbered copy of the library to IndexedDB and removes the copies before the last good one. Adding fails if another tab already wrote that number, so a stale tab cannot replace newer work. A change made just before the page closes is queued before it goes. If it lands in the few milliseconds while another save is finishing, Chromium can still drop it.
+Each save adds a new numbered copy of the library to IndexedDB and removes the copies before the last good one. Chromium drops the last write of a closing page if it holds a value over 64 KiB or a folder handle, so a copy is stored in small pieces and the handles have their own store. Adding fails if another tab already wrote that number, so a stale tab cannot replace newer work. A change made just before the page closes is queued before it goes. If it lands in the few milliseconds while another save is finishing, Chromium can still drop it.
 
 Files dropped or picked on their own share one folder entry and are told apart by size, modification time and name. Browsers keep no handle to them, so after a reload they need to be added again.
 
