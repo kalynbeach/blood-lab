@@ -20,18 +20,19 @@ export async function storage({ restore, snapshot, notify, warning }) {
     })
     if (record) {
       revision = record.revision
-      if (restore(record.latest.text)) {
-        good = record.latest
+      const opened = [record.latest, record.previous].find(copy => copy && restore(copy.text))
+      if (opened) {
+        good = opened
         for (const [key, handle] of good.handles) handles.set(key, handle)
-      } else {
+      }
+      if (opened !== record.latest) {
         await new Promise((resolve, reject) => {
           const tx = db.transaction('library', 'readwrite')
           tx.objectStore('library').put(record, 'damaged-' + revision)
           tx.oncomplete = resolve
           tx.onabort = () => reject(tx.error)
         })
-        good = record.previous
-        warning('The saved library was damaged. Plasma kept a copy and opened an empty library.')
+        warning('The saved library was damaged. Plasma kept a copy and opened ' + (opened ? 'the version before it.' : 'an empty library.'))
       }
     }
   } catch {
