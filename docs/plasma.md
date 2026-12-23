@@ -33,6 +33,26 @@ These are hypotheses until the spikes settle them: how audio reaches the device 
 - `Window.upload_external` takes CPU pixels. `Window.bind_external` takes a Metal texture, `CVPixelBuffer` or `IOSurface` and needs `ui.MacUnsafeHost`.
 - `pkg/flac` decodes FLAC and `pkg/audio` decodes WAV, both in Blood. Blood has no MP3 or AAC decoder.
 
+## Spike results
+
+### Web audio, accepted
+
+Branch `feat/web-audio-engine-spike`, commit `6c453f9`. The lead reran its proof and got the same results.
+
+- Blood runs as wasm in a Worker and fills a `SharedArrayBuffer` ring. A small AudioWorklet only drains it. This needs a cross-origin isolated page.
+- WAV is decoded in bounded slices by Blood. Compressed audio is demuxed in chunks and decoded by WebCodecs, which needs Chromium 94, Firefox 130 or Safari 26. `decodeAudioData` is a fallback for short files only, because the 13:46 MP3 peaked near 920 MiB that way and 54 MiB when streamed.
+- Never flush the WebCodecs decoder before the end of a file. Seek MP3 with ten packets of preroll.
+
+The product must fix these before it reuses the spike:
+
+- Ring positions are `Int32`. After 12.4 hours without a seek they overflow, which corrupts audio and stops the Worker. Use wrapping cursor arithmetic with a power-of-two capacity.
+- `configure` clears filter history. A 0.5 dB slider move made a step 21 times larger than the signal's own. Change coefficients without clearing history, and smooth them.
+- EQ and volume changes sit behind up to 683 ms of buffered audio. Shorten the buffer or apply volume in the callback.
+- MP3 support covers only untagged 320 kbps CBR at 48 kHz. Tags, VBR, other rates, encoder delay trimming and AAC are missing.
+- `spectrum` allocates on every call.
+
+Unproven: Safari, Firefox, background tabs, real speakers.
+
 ## Working rules
 
 - Read `AGENTS.md`, then `blood guide` and the topics your task needs. Blood is newer than your training data, so check signatures with `blood map --sig` and `blood show` before you write a call.
