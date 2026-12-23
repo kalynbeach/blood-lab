@@ -19,6 +19,27 @@ priv const SOURCE: str = "struct Params {
   dialAt1: vec4f, dialState1: vec4f,
   dialAt2: vec4f, dialState2: vec4f,
   dialAt3: vec4f, dialState3: vec4f,
+  iconBox0: vec4f,  iconBox1: vec4f,  iconBox2: vec4f,  iconBox3: vec4f,
+  iconAt0: vec4f, iconInk0: vec4f,
+  iconAt1: vec4f, iconInk1: vec4f,
+  iconAt2: vec4f, iconInk2: vec4f,
+  iconAt3: vec4f, iconInk3: vec4f,
+  iconAt4: vec4f, iconInk4: vec4f,
+  iconAt5: vec4f, iconInk5: vec4f,
+  iconAt6: vec4f, iconInk6: vec4f,
+  iconAt7: vec4f, iconInk7: vec4f,
+  iconAt8: vec4f, iconInk8: vec4f,
+  iconAt9: vec4f, iconInk9: vec4f,
+  iconAt10: vec4f, iconInk10: vec4f,
+  iconAt11: vec4f, iconInk11: vec4f,
+  iconAt12: vec4f, iconInk12: vec4f,
+  iconAt13: vec4f, iconInk13: vec4f,
+  iconAt14: vec4f, iconInk14: vec4f,
+  iconAt15: vec4f, iconInk15: vec4f,
+  iconAt16: vec4f, iconInk16: vec4f,
+  iconAt17: vec4f, iconInk17: vec4f,
+  iconAt18: vec4f, iconInk18: vec4f,
+  iconAt19: vec4f, iconInk19: vec4f,
   veil0: vec4f, veil1: vec4f, veil2: vec4f,
   heard: vec4f,
   now0: vec4f, now1: vec4f, now2: vec4f, now3: vec4f,
@@ -212,37 +233,26 @@ fn trace_near(u: vec2f, v: vec2f, k: vec2f) -> vec2f {
   return u - v*s - k*(0.5*s*s);
 }
 
-fn trace_box(i: i32) -> vec4f {
-  if (i < 8) {
-    if (i < 4) {
-      if (i < 2) {
-        if (i < 1) { return params.traceBox0; }
-        return params.traceBox1;
-      }
-      if (i < 3) { return params.traceBox2; }
-      return params.traceBox3;
-    }
-    if (i < 6) {
-      if (i < 5) { return params.traceBox4; }
-      return params.traceBox5;
-    }
-    if (i < 7) { return params.traceBox6; }
-    return params.traceBox7;
-  }
-  if (i < 12) {
-    if (i < 10) {
-      if (i < 9) { return params.traceBox8; }
-      return params.traceBox9;
-    }
-    if (i < 11) { return params.traceBox10; }
-    return params.traceBox11;
-  }
-  if (i < 14) {
-    if (i < 13) { return params.traceBox12; }
-    return params.traceBox13;
-  }
-  if (i < 15) { return params.traceBox14; }
-  return params.traceBox15;
+fn trace_gap(q: vec2f, box: vec4f) -> f32 {
+  let gap = max(max(box.xy - q, q - box.zw), vec2f(0.0));
+  return dot(gap, gap);
+}
+
+fn trace_four0(g: i32) -> vec4f {
+  if (g < 2) { return select(params.traceBox4, params.traceBox0, g < 1); }
+  return select(params.traceBox12, params.traceBox8, g < 3);
+}
+fn trace_four1(g: i32) -> vec4f {
+  if (g < 2) { return select(params.traceBox5, params.traceBox1, g < 1); }
+  return select(params.traceBox13, params.traceBox9, g < 3);
+}
+fn trace_four2(g: i32) -> vec4f {
+  if (g < 2) { return select(params.traceBox6, params.traceBox2, g < 1); }
+  return select(params.traceBox14, params.traceBox10, g < 3);
+}
+fn trace_four3(g: i32) -> vec4f {
+  if (g < 2) { return select(params.traceBox7, params.traceBox3, g < 1); }
+  return select(params.traceBox15, params.traceBox11, g < 3);
 }
 
 fn trace_pair0(i: i32) -> vec4f {
@@ -380,31 +390,35 @@ fn trace_pair3(i: i32) -> vec4f {
 fn trace(p: vec2f, size: vec2f, e: f32, bg: vec3f) -> vec3f {
   let q = p - size*vec2f(0.5, 0.462);
   var c = vec3f(1e4, 1e2, 1e2);
-  for (var i = 0; i < 16; i++) {
-    let box = trace_box(i);
-    let gap = max(max(box.xy - q, q - box.zw), vec2f(0.0));
-    if (dot(gap, gap) < min(c.x, 2400.0)) {
-      let w0 = trace_pair0(i);
-      let w1 = trace_pair1(i);
-      let w2 = trace_pair2(i);
-      let w3 = trace_pair3(i);
-      let w4 = trace_pair0((i + 1) & 15);
-      var a = trace_pair3((i + 15) & 15).zw;
-      var b = w0.xy;
-      for (var j = 0; j < 8; j++) {
-        let pair = select(select(w0, w1, j > 0), select(select(w2, w3, j > 4), w4, j > 6), j > 2);
-        let n = select(pair.xy, pair.zw, (j & 1) == 0);
-        let v = (n - a)*0.5;
-        let k = n - 2.0*b + a;
-        let u = q - b - k*0.125;
-        if (dot(u, u) < 0.6*dot(v, v) + 2.0*min(c.x, 2400.0)) {
-          let o = trace_near(u, v, k);
-          let d = dot(o, o);
-          if (d < c.x) { c = vec3f(d, o); }
-        }
-        a = b;
-        b = n;
+  var left = 0u;
+  for (var g = 0; g < 4; g++) {
+    let near = vec4f(trace_gap(q, trace_four0(g)), trace_gap(q, trace_four1(g)), trace_gap(q, trace_four2(g)), trace_gap(q, trace_four3(g)));
+    left |= dot(select(vec4u(0u), vec4u(1u, 2u, 4u, 8u), near < vec4f(1700.0)), vec4u(1u)) << u32(4*g);
+  }
+  for (var turn = 0; turn < 16; turn++) {
+    if (left == 0u) { break; }
+    let i = i32(firstLeadingBit(left));
+    left ^= 1u << u32(i);
+    let w0 = trace_pair0(i);
+    let w1 = trace_pair1(i);
+    let w2 = trace_pair2(i);
+    let w3 = trace_pair3(i);
+    let w4 = trace_pair0((i + 1) & 15);
+    var a = trace_pair3((i + 15) & 15).zw;
+    var b = w0.xy;
+    for (var j = 0; j < 8; j++) {
+      let pair = select(select(w0, w1, j > 0), select(select(w2, w3, j > 4), w4, j > 6), j > 2);
+      let n = select(pair.xy, pair.zw, (j & 1) == 0);
+      let v = (n - a)*0.5;
+      let k = n - 2.0*b + a;
+      let u = q - b - k*0.125;
+      if (dot(u, u) < 0.6*dot(v, v) + 2.0*min(c.x, 1700.0)) {
+        let o = trace_near(u, v, k);
+        let d = dot(o, o);
+        if (d < c.x) { c = vec3f(d, o); }
       }
+      a = b;
+      b = n;
     }
   }
   if (c.x > 9999.0) { return bg; }
@@ -813,7 +827,7 @@ fn phase_meet(y: f32, amp: f32, u: f32, v: f32, w: f32) -> f32 {
 fn phase_bundle(y: f32, amp: vec2f, u: vec2f, w: vec2f, count: f32, f: f32, e: f32) -> f32 {
   let sigma = 0.36*e + 0.17;
   let steep = amp.x*(abs(u.y) + abs(w.y)) + abs(amp.y);
-  let reach = 2.7*sigma*sqrt(1.0 + steep*steep);
+  let reach = 3.3*sigma*sqrt(1.0 + steep*steep);
   if (abs(y) > amp.x + reach) { return 0.0; }
   let stride = w.x/count;
   let lo = asin(clamp((y - reach)/amp.x, -1.0, 1.0));
@@ -840,7 +854,7 @@ fn phase_bundle(y: f32, amp: vec2f, u: vec2f, w: vec2f, count: f32, f: f32, e: f
         let d = y - amp.x*sv;
         let s = amp.x*cos(v)*(u.y + w.y*t) + amp.y*sv;
         let edge = (1.0 - abs(t))*7.0;
-        let line = exp(-0.5*d*d/((1.0 + s*s)*sigma*sigma));
+        let line = max(exp(-0.5*d*d/((1.0 + s*s)*sigma*sigma)) - 0.0043, 0.0);
         sum += line*(heard + 1.1*exp2(-edge*edge))*min(count - abs(j), 1.0);
       }
     }
@@ -1177,6 +1191,227 @@ fn beam(p: vec2f, e: f32, under: vec3f) -> vec3f {
   return mix(c, mix(vec3f(1.0), mix(ink, vec3f(1.0), 0.45), ramp(-0.2, 0.9, k.y*(1.0/5.0))), 1.0 - ramp(5.0, 5.0 + e, r));
 }
 
+fn slab(q: vec2f, center: vec2f, half_: vec2f) -> f32 {
+  let d = abs(q - center) - half_;
+  return length(max(d, vec2f(0.0))) + min(max(d.x, d.y), 0.0);
+}
+
+fn stroke(q: vec2f, a: vec2f, b: vec2f, h: f32) -> f32 {
+  let l = length(b - a);
+  let along = (b - a)/l;
+  let r = q - (a + b)*0.5;
+  let d = vec2f(abs(dot(r, along)) - l*0.5, abs(r.x*along.y - r.y*along.x)) - h;
+  return length(max(d, vec2f(0.0))) + min(max(d.x, d.y), 0.0);
+}
+
+fn pin(v: vec2f, u: f32, h: f32) -> vec2f { return round(v*u - h) + h; }
+
+fn wedge(q: vec2f, back: f32, tip: f32, tall: f32) -> f32 {
+  let slope = normalize(vec2f(tall, tip - back));
+  return max(back - q.x, dot(vec2f(q.x - tip, abs(q.y)), slope));
+}
+
+fn glyph_play(q: vec2f, u: f32) -> f32 { return wedge(q, round(-2.8*u), 5.0*u, 5.0*u); }
+
+fn glyph_pause(q: vec2f, u: f32) -> f32 {
+  let w = max(round(2.3*u), 1.0);
+  return slab(vec2f(abs(q.x), q.y), vec2f(max(round(1.2*u), 1.0) + w*0.5, 0.0), vec2f(w*0.5, round(4.5*u)));
+}
+
+fn glyph_skip(q: vec2f, u: f32) -> f32 {
+  let w = max(round(1.3*u), 1.0);
+  let tall = round(4.5*u);
+  let bar = round(3.2*u);
+  return min(wedge(q, round(-3.5*u), 3.0*u, 4.5*u), slab(q, vec2f(bar + w*0.5, 0.0), vec2f(w*0.5, tall)));
+}
+
+fn glyph_shuffle(q: vec2f, u: f32, h: f32) -> f32 {
+  let m = vec2f(q.x, -abs(q.y));
+  let left = pin(vec2f(-3.5, -3.5), u, h);
+  let right = pin(vec2f(2.5, -3.5), u, h);
+  let head = pin(vec2f(5.8, -3.5), u, h);
+  let wing = round(2.0*u);
+  var d = min(stroke(m, vec2f(round(-6.0*u - h) + h, left.y), left, h), stroke(m, right, head, h));
+  d = min(d, min(stroke(m, head, head + vec2f(-wing, -wing), h), stroke(m, head, head + vec2f(-wing, wing), h)));
+  let fall = vec2f(right.x, -right.y);
+  d = min(d, stroke(q, left, fall, h));
+  let back = vec2f(q.x, -q.y);
+  return min(d, max(stroke(back, left, fall, h), 1.7*u - length(back - (left + fall)*0.5)));
+}
+
+fn glyph_bend(q: vec2f, u: f32, h: f32) -> f32 {
+  let corner = pin(vec2f(-6.5, -3.5), u, h);
+  let head = pin(vec2f(5.8, -3.5), u, h);
+  let wing = round(2.0*u);
+  let r = 2.0*u;
+  let ring = abs(r - length(max(corner + r - q, vec2f(0.0)))) - h;
+  let bend = max(max(ring, q.x - head.x - h), q.y);
+  return min(bend, min(stroke(q, head, head + vec2f(-wing, -wing), h), stroke(q, head, head + vec2f(-wing, wing), h)));
+}
+
+fn glyph_repeat(q: vec2f, u: f32, h: f32) -> f32 { return min(glyph_bend(q, u, h), glyph_bend(-q, u, h)); }
+
+fn glyph_one(q: vec2f, u: f32, h: f32) -> f32 {
+  let top = pin(vec2f(0.2, -1.5), u, h);
+  let stem = stroke(q, top, vec2f(top.x, -top.y), h);
+  if (u < 1.2) { return stem; }
+  let flag = round(u);
+  return min(stem, stroke(q, top, top + vec2f(-flag, flag*0.7), h*0.9));
+}
+
+fn glyph_speaker(q: vec2f, u: f32) -> f32 {
+  let left = round(-6.0*u);
+  let right = round(0.0*u);
+  let neck = round(-3.5*u);
+  let throat = round(2.0*u);
+  let flare = (abs(q.y) - throat - (q.x - neck)*0.857)*0.759;
+  return max(max(left - q.x, q.x - right), select(flare, abs(q.y) - throat, q.x < neck));
+}
+
+fn glyph_wave(q: vec2f, u: f32, h: f32) -> f32 {
+  let r = vec2f(q.x - 0.075*u, abs(q.y));
+  return max(abs(length(r) - 3.2*u) - h, dot(r, vec2f(-0.72, 0.694)));
+}
+
+fn glyph_cross(q: vec2f, reach: f32, h: f32) -> f32 {
+  return stroke(abs(q), vec2f(-1.0, -1.0), vec2f(reach), h);
+}
+
+fn glyph_sliders(q: vec2f, u: f32, h: f32) -> f32 {
+  var at = vec2f(0.0, -2.0);
+  if (q.x < -2.25*u) { at = vec2f(-4.5, 1.0); } else if (q.x > 2.25*u) { at = vec2f(4.5, 3.0); }
+  let knob = pin(at, u, h);
+  let rail = max(slab(q, vec2f(knob.x, 0.0), vec2f(h, round(5.5*u))), max(round(1.0*u), 1.0) + h - abs(q.y - knob.y));
+  return min(rail, slab(q, knob, vec2f(h + round(1.0*u), h)));
+}
+
+fn glyph_lines(q: vec2f, u: f32, h: f32) -> f32 {
+  let gap = round(4.0*u);
+  let middle = round(-h) + h;
+  let side = round(6.0*u);
+  let short = round(1.0*u);
+  let r = vec2f(q.x, q.y - middle);
+  let long = min(slab(r, vec2f(0.0), vec2f(side, h)), slab(r, vec2f(0.0, -gap), vec2f(side, h)));
+  return min(long, slab(r, vec2f((short - side)*0.5, gap), vec2f((short + side)*0.5, h)));
+}
+
+fn glyph_columns(q: vec2f, u: f32, h: f32) -> f32 {
+  let r = abs(q);
+  let edge = round(vec2f(6.5, 5.5)*u);
+  let box = slab(r, vec2f(0.0), edge);
+  return min(max(box, -box - 2.0*h), slab(r, vec2f(round(1.5*u) + h, 0.0), vec2f(h, edge.y)));
+}
+
+fn glyph_expand(p: vec2f, u: f32, h: f32) -> f32 {
+  let q = select(p, -p, p.y > p.x);
+  let tip = vec2f(1.0, -1.0)*(round(6.0*u) - h);
+  let arm = round(3.6*u);
+  let d = min(stroke(q, tip, tip - vec2f(arm, 0.0), h), stroke(q, tip, tip + vec2f(0.0, arm), h));
+  return min(d, stroke(q, tip, vec2f(1.0, -1.0)*(1.3*u), h));
+}
+
+fn glyph_lens(q: vec2f, u: f32, h: f32) -> f32 {
+  let c = vec2f(-1.3*u);
+  return min(abs(length(q - c) - 3.9*u) - h, stroke(q, vec2f(1.9*u), vec2f(5.3*u), h));
+}
+
+fn glyph_dots(q: vec2f, u: f32) -> f32 {
+  let gap = round(4.5*u);
+  return length(vec2f(q.x - clamp(round(q.x/gap), -1.0, 1.0)*gap, q.y)) - max(1.15*u, 1.1);
+}
+
+fn glyph_star(p: vec2f, u: f32) -> f32 {
+  let q = vec2f(abs(p.x), -p.y + 0.55*u);
+  let turn = 1.25663706;
+  let a = atan2(q.x, q.y);
+  let b = abs(a - turn*round(a/turn));
+  let r = length(q)*vec2f(sin(b), cos(b));
+  let tip = vec2f(0.0, 6.6*u);
+  let notch = 2.95*u*vec2f(0.58778525, 0.80901699);
+  let side = normalize(notch - tip);
+  return dot(r - tip, vec2f(-side.y, side.x));
+}
+
+fn glyph_chevron(q: vec2f, u: f32, h: f32) -> f32 {
+  let tip = vec2f(round(2.2*u + h), 0.0);
+  let reach = round(3.8*u);
+  return stroke(vec2f(q.x, abs(q.y)), tip + vec2f(h*0.5, -h*0.5), tip + vec2f(-reach, reach), h);
+}
+
+fn glyph_gear(q: vec2f, u: f32) -> f32 {
+  let r = length(q);
+  let a = atan2(q.y, q.x);
+  let b = a - 0.78539816*round(a/0.78539816);
+  let tooth = max(r*cos(b) - 6.4*u, abs(r*sin(b)) - 1.15*u);
+  return max(min(r - 4.7*u, tooth), 2.3*u - r);
+}
+
+fn glyph(kind: i32, q: vec2f, u: f32) -> f32 {
+  let h = max(round(1.1*u), 1.0)*0.5;
+  if (kind < 8) {
+    if (kind < 4) {
+      if (kind == 0) { return glyph_play(q, u); }
+      if (kind == 1) { return glyph_pause(q, u); }
+      return glyph_skip(vec2f(select(q.x, -q.x, kind == 2), q.y), u);
+    }
+    if (kind == 4) { return slab(q, vec2f(0.0), vec2f(round(3.5*u))); }
+    if (kind == 5) { return glyph_shuffle(q, u, h); }
+    let d = glyph_repeat(q, u, h);
+    if (kind == 7) { return min(d, glyph_one(q, u, h)); }
+    return d;
+  }
+  if (kind < 15) {
+    if (kind < 10) {
+      let d = glyph_speaker(q, u);
+      if (kind == 8) { return min(d, glyph_wave(q, u, h)); }
+      return min(d, glyph_cross(q - vec2f(round(4.2*u), 0.0), 1.7*u, h));
+    }
+    if (kind == 10) { return glyph_sliders(q, u, h); }
+    if (kind == 11) { return glyph_lines(q, u, h); }
+    if (kind == 12) { return glyph_columns(q, u, h); }
+    if (kind == 13) { return glyph_expand(q, u, h); }
+    return glyph_lens(q, u, h);
+  }
+  if (kind < 18) {
+    if (kind == 15) { return min(slab(q, vec2f(round(-h) + h), vec2f(round(5.0*u) + h, h)), slab(q, vec2f(round(-h) + h), vec2f(h, round(5.0*u) + h))); }
+    if (kind == 16) { return glyph_cross(q, 3.8*u, h); }
+    return glyph_dots(q, u);
+  }
+  if (kind < 20) { return glyph_star(q, u); }
+  if (kind == 20) { return glyph_chevron(q, u, h); }
+  return glyph_gear(q, u);
+}
+
+fn box_holds(p: vec2f, box: vec4f) -> bool { return all(p > box.xy) && all(p < box.zw); }
+
+fn icon_gap(p: vec2f, at: vec4f) -> f32 {
+  let d = abs(p - at.xy);
+  return max(d.x, d.y) - at.z*0.5;
+}
+
+fn icon(p: vec2f, under: vec3f, at: vec4f, ink: vec4f) -> vec3f {
+  let dpr = frame.dpr;
+  let u = at.z*dpr*0.0625;
+  let q = (p*dpr) - round(at.xy*dpr);
+  let kind = i32(at.w);
+  let alpha = ink.a*params.theme.w;
+  var c = under;
+  if (kind < 2) {
+    let below = q - vec2f(0.0, dpr);
+    let d = select(glyph_pause(below, u), glyph_play(below, u), kind == 0);
+    c *= 1.0 - 0.55*alpha*ramp(1.1, -1.1, d/dpr);
+  }
+  let d = glyph(kind, q, u);
+  let color = max(ink.r, max(ink.g, ink.b)) - min(ink.r, min(ink.g, ink.b));
+  let switches = (kind > 4 && kind < 8) || (kind > 9 && kind < 13);
+  let halo = select(0.0, params.theme.x*ramp(0.12, 0.28, color), switches);
+  if (halo > 0.0) {
+    let far = p - at.xy;
+    c = mix(c, mix(ink.rgb, params.ink.rgb, 0.5), select(0.12, 0.19, kind == 12)*halo*alpha*exp(-dot(far, far)*0.0128));
+  }
+  return mix(c, ink.rgb, saturate(0.5 - d)*alpha*select(1.0, 0.22, kind == 19));
+}
+
 fn shade(uv: vec2f, px: vec2f) -> vec4f {
   let e = 1.0/frame.dpr;
   let p = px*e;
@@ -1222,7 +1457,7 @@ fn shade(uv: vec2f, px: vec2f) -> vec4f {
 
   let within = 1.0 - ramp(-e*0.5, e*0.5, d);
   var bend = vec2f(0.0);
-  if (within > 0.0 && d > -look.z) {
+  if (d < e*0.2 && d > -look.z) {
     let t = 1.0 + min(d, 0.0)/look.z;
     bend = panel_normal(p, at, look.x)*(-t*t*t*look.z*1.9*show);
   }
@@ -1253,6 +1488,58 @@ fn shade(uv: vec2f, px: vec2f) -> vec4f {
   if (g3 < gap) { gap = g3; knob = params.dialAt3; state = params.dialState3; }
   if (gap < 6.0) { c = mix(c, dial(p, e, c, knob, state), show); }
   if (abs(p.y - params.seek.y) < 28.0 && params.seek.z > 0.0) { c = mix(c, beam(p, e, c), show); }
+  var near = 8.0;
+  var mark = vec4f(0.0);
+  var mark_ink = vec4f(0.0);
+  if (box_holds(p, params.iconBox0)) {
+    let i0 = icon_gap(p, params.iconAt0);
+    if (i0 < near) { near = i0; mark = params.iconAt0; mark_ink = params.iconInk0; }
+    let i1 = icon_gap(p, params.iconAt1);
+    if (i1 < near) { near = i1; mark = params.iconAt1; mark_ink = params.iconInk1; }
+    let i2 = icon_gap(p, params.iconAt2);
+    if (i2 < near) { near = i2; mark = params.iconAt2; mark_ink = params.iconInk2; }
+    let i3 = icon_gap(p, params.iconAt3);
+    if (i3 < near) { near = i3; mark = params.iconAt3; mark_ink = params.iconInk3; }
+    let i4 = icon_gap(p, params.iconAt4);
+    if (i4 < near) { near = i4; mark = params.iconAt4; mark_ink = params.iconInk4; }
+  }
+  if (box_holds(p, params.iconBox1)) {
+    let i5 = icon_gap(p, params.iconAt5);
+    if (i5 < near) { near = i5; mark = params.iconAt5; mark_ink = params.iconInk5; }
+    let i6 = icon_gap(p, params.iconAt6);
+    if (i6 < near) { near = i6; mark = params.iconAt6; mark_ink = params.iconInk6; }
+    let i7 = icon_gap(p, params.iconAt7);
+    if (i7 < near) { near = i7; mark = params.iconAt7; mark_ink = params.iconInk7; }
+    let i8 = icon_gap(p, params.iconAt8);
+    if (i8 < near) { near = i8; mark = params.iconAt8; mark_ink = params.iconInk8; }
+    let i9 = icon_gap(p, params.iconAt9);
+    if (i9 < near) { near = i9; mark = params.iconAt9; mark_ink = params.iconInk9; }
+  }
+  if (box_holds(p, params.iconBox2)) {
+    let i10 = icon_gap(p, params.iconAt10);
+    if (i10 < near) { near = i10; mark = params.iconAt10; mark_ink = params.iconInk10; }
+    let i11 = icon_gap(p, params.iconAt11);
+    if (i11 < near) { near = i11; mark = params.iconAt11; mark_ink = params.iconInk11; }
+    let i12 = icon_gap(p, params.iconAt12);
+    if (i12 < near) { near = i12; mark = params.iconAt12; mark_ink = params.iconInk12; }
+    let i13 = icon_gap(p, params.iconAt13);
+    if (i13 < near) { near = i13; mark = params.iconAt13; mark_ink = params.iconInk13; }
+    let i14 = icon_gap(p, params.iconAt14);
+    if (i14 < near) { near = i14; mark = params.iconAt14; mark_ink = params.iconInk14; }
+  }
+  if (box_holds(p, params.iconBox3)) {
+    let i15 = icon_gap(p, params.iconAt15);
+    if (i15 < near) { near = i15; mark = params.iconAt15; mark_ink = params.iconInk15; }
+    let i16 = icon_gap(p, params.iconAt16);
+    if (i16 < near) { near = i16; mark = params.iconAt16; mark_ink = params.iconInk16; }
+    let i17 = icon_gap(p, params.iconAt17);
+    if (i17 < near) { near = i17; mark = params.iconAt17; mark_ink = params.iconInk17; }
+    let i18 = icon_gap(p, params.iconAt18);
+    if (i18 < near) { near = i18; mark = params.iconAt18; mark_ink = params.iconInk18; }
+    let i19 = icon_gap(p, params.iconAt19);
+    if (i19 < near) { near = i19; mark = params.iconAt19; mark_ink = params.iconInk19; }
+  }
+  if (near < 8.0) { c = icon(p, c, mark, mark_ink); }
   c += (fract(52.9829189*fract(dot(px, vec2f(0.06711056, 0.00583715)))) - 0.5)*(1.0/255.0);
   return vec4f(saturate(c), 1.0);
 }

@@ -33,7 +33,7 @@ const extract = `(() => {
   let text = ''
   for (let i = 0; i < turned.length; i += 32768) text += String.fromCharCode(...turned.subarray(i, i + 32768))
   const sound = { bands: Array.from(PAST), step: seen('STEP'), wave: Array(128).fill(0), level: seen('LEVEL'), bass: seen('BASS'), mid: seen('MID'), high: seen('HIGH'), clock: seen('TIME') }
-  return { shot: { scene, sound, scale: devicePixelRatio }, pixels: btoa(text) }
+  return { shot: { scene, sound, scale: devicePixelRatio }, pixels: btoa(text), clip: { x: at.x, y: at.y, width: win.w, height: win.h } }
 })()`
 
 export async function prototype(folder: string, cases: Case[]) {
@@ -42,10 +42,10 @@ export async function prototype(folder: string, cases: Case[]) {
       const view = await open(`file://${page}?t=4&${c.query}#${c.mode}`, 1300, 900, c.scale ?? 2)
       await view.run(`new Promise(done => { const wait = () => window.ready ? done() : setTimeout(wait, 20); wait() })`)
       if (c.setup) await view.run(`(() => { ${c.setup}; paint() })()`)
-      const { shot, pixels } = await view.run<{ shot: object, pixels: string }>(extract)
+      const { shot, pixels, clip } = await view.run<{ shot: object, pixels: string, clip: { x: number, y: number, width: number, height: number } }>(extract)
       await Bun.write(`${folder}/${c.name}.json`, JSON.stringify(shot))
       await Bun.write(`${folder}/${c.name}.prototype`, Buffer.from(pixels, 'base64'))
-      await view.shot(`${folder}/${c.name}.page.png`)
+      await view.shot(`${folder}/${c.name}.page.png`, clip)
       view.close()
     }
   })

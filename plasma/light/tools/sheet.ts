@@ -21,6 +21,6 @@ self.onmessage = async ({ data: { folder, name } }: MessageEvent<{ folder: strin
   const sheet = canvas(w*2 + 8, h)
   paste(sheet, before, 0, 0)
   paste(sheet, after, w + 8, 0)
-  await Promise.all([png(`${folder}/${name}.sheet.png`, sheet), png(`${folder}/${name}.gap.png`, gap)])
+  await Promise.all([png(`${folder}/${name}.sheet.png`, sheet), png(`${folder}/${name}.gap.png`, gap), png(`${folder}/${name}.metal.png`, after), png(`${folder}/${name}.prototype.png`, before)])
   self.postMessage({ name, mean: sum/(w*h*3), over: over/(w*h)*100 })
 }

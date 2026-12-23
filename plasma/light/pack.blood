@@ -38,6 +38,7 @@ pub fn params(s: Scene, scope: sound.Scope) -> Vec<u8> requires s.panels.len() <
             put(mut out, 0.0, 0.0, 0.0, 0.0)
         }
     }
+    icons(mut out, s.icons)
     veil(mut out, scope)
     let low = 0.25 * (heard(scope, 0.04, 0.0) + heard(scope, 0.07, 0.11) + heard(scope, 0.12, 0.23) + heard(scope, 0.09, 0.36))
     put(mut out, scope.step, low, heard(scope, 0.81, 0.0), 0.0)
@@ -47,6 +48,30 @@ pub fn params(s: Scene, scope: sound.Scope) -> Vec<u8> requires s.panels.len() <
     for v in scope.bands { out.push_byte((std.f32.clamp(v, 0.0, 1.0) * 255.0).round().to_u8()) }
     trace(mut out, s, scope)
     out
+}
+
+priv fn icons(mut out: Vec<u8>, icons: [Icon]) {
+    for g in 0..4u64 {
+        let low = Point { x: std.f32.MAX, y: std.f32.MAX }
+        let high = Point { x: std.f32.MIN, y: std.f32.MIN }
+        for i in g * 5..std.num.min(g * 5 + 5, icons.len()) {
+            let k = icons[i]
+            let reach = k.size * 0.5 + 8.0
+            low = Point { x: std.f32.min(low.x, k.x - reach), y: std.f32.min(low.y, k.y - reach) }
+            high = Point { x: std.f32.max(high.x, k.x + reach), y: std.f32.max(high.y, k.y + reach) }
+        }
+        put(mut out, low.x, low.y, high.x, high.y)
+    }
+    for i in 0..ICONS {
+        if i < icons.len() {
+            let k = icons[i]
+            put(mut out, k.x, k.y, k.size, glyph_code(k.glyph))
+            tint(mut out, k.ink, k.alpha)
+        } else {
+            put(mut out, AWAY, AWAY, 0.0, 0.0)
+            put(mut out, 0.0, 0.0, 0.0, 0.0)
+        }
+    }
 }
 
 priv fn veil(mut out: Vec<u8>, scope: sound.Scope) {
@@ -137,3 +162,11 @@ priv fn visual_code(v: Visual) -> f32 {
 priv fn glass_code(g: Glass) -> f32 { match g { .Clear => 0.0, .Deep => 1.0, .Sheet => 2.0 } }
 
 priv fn cap_code(c: Cap) -> f32 { match c { .Metal => 0.0, .Clear => 1.0, .Play => 2.0 } }
+
+priv fn glyph_code(g: Glyph) -> f32 {
+    match g {
+        .Play => 0.0, .Pause => 1.0, .Previous => 2.0, .Next => 3.0, .Stop => 4.0, .Shuffle => 5.0, .Repeat => 6.0, .RepeatOne => 7.0
+        .Volume => 8.0, .Muted => 9.0, .Equalizer => 10.0, .Queue => 11.0, .Browser => 12.0, .Fullscreen => 13.0, .Search => 14.0
+        .Plus => 15.0, .Close => 16.0, .More => 17.0, .Star => 18.0, .StarEmpty => 19.0, .Chevron => 20.0, .Gear => 21.0
+    }
+}

@@ -7,7 +7,7 @@ const bytes = async path => {
 async function open(count) {
   const adapter = await navigator.gpu.requestAdapter()
   const device = await adapter.requestDevice({ requiredFeatures: ['timestamp-query'] })
-  device.addEventListener('uncapturederror', e => console.log(e.error.message))
+  device.addEventListener('uncapturederror', e => { throw e.error })
   let code = new TextDecoder().decode(await bytes('module.wgsl'))
   if (count) code = code.replace('return clamp(shade(pos.xy / frame.resolution, pos.xy), vec4f(0.0), vec4f(1.0));', 'let seen = shade(pos.xy / frame.resolution, pos.xy); return vec4f(f32(shaderIterationBudget)/255.0, seen.y*0.0, 0.0, 1.0);')
   const module = device.createShaderModule({ code })
@@ -68,6 +68,7 @@ window.draw = async (name, samples, count) => {
   for (let y = 0; y < h; y++) out.set(source.subarray(y*stride, y*stride + w*4), y*w*4)
   await fetch(name + (count ? '.count' : '.webgpu'), { method: 'POST', body: out })
   for (const b of [pixels, resolve, read]) b.destroy()
+  querySet.destroy()
   texture.destroy()
   return { times, compile }
 }

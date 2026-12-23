@@ -4,7 +4,9 @@ import { homedir, tmpdir } from 'node:os'
 const shell = process.env.PLASMA_CHROME ?? homedir() + '/Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell'
 const flags = ['--remote-debugging-port=0', '--mute-audio', '--hide-scrollbars', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-unsafe-webgpu', '--enable-dawn-features=allow_unsafe_apis']
 
-export type Page = { run: <T>(code: string) => Promise<T>, shot: (file: string) => Promise<void>, close: () => void }
+type Clip = { x: number, y: number, width: number, height: number }
+
+export type Page = { run: <T>(code: string) => Promise<T>, shot: (file: string, clip: Clip) => Promise<void>, close: () => void }
 
 export async function withChrome<T>(work: (open: (url: string, w: number, h: number, scale: number) => Promise<Page>) => Promise<T>): Promise<T> {
   const profile = mkdtempSync(tmpdir() + '/plasma-light-')
@@ -49,7 +51,7 @@ export async function withChrome<T>(work: (open: (url: string, w: number, h: num
           if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
           return result.value
         },
-        shot: async file => { await Bun.write(file, Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64')) },
+        shot: async (file, clip) => { await Bun.write(file, Buffer.from((await call('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 1 } })).data, 'base64')) },
         close: () => socket.close(),
       }
     })
