@@ -11,11 +11,12 @@ const profile = await mkdtemp(join(tmpdir(), 'plasma-headless-'))
 const browser = Bun.spawn([shell, '--remote-debugging-port=0', '--mute-audio', '--use-angle=metal', '--enable-gpu',
   '--ignore-gpu-blocklist', '--window-size=1180,760', '--user-data-dir=' + profile, 'about:blank'], { stderr: 'pipe' })
 const isolated = serve(0), plain = serve(0, false)
+let another = true
 const mixed = Bun.serve({
   hostname: '127.0.0.1', port: 0,
   async fetch(request) {
     const response = await isolated.fetch(request)
-    return request.url.endsWith('/scan.js') ? new Response(await response.text() + '\n', { headers: response.headers }) : response
+    return another && request.url.endsWith('/scan.js') ? new Response(await response.text() + '\n', { headers: response.headers }) : response
   },
 })
 const origins = [isolated.url.origin, plain.url.origin, mixed.url.origin]
@@ -338,8 +339,19 @@ try {
     await run('IDBObjectStore.prototype.add = originalAdd; document.querySelector("#error button").click()')
     await until('events.some(e => e.type === "Saved")')
     await run('library((store, versions) => store.add("other", [versions.at(-1) + 1, 0]))')
+    await run(`IDBObjectStore.prototype.add = function (...args) {
+      const request = originalAdd.apply(this, args)
+      request.addEventListener('error', () => {
+        const { port1, port2 } = new MessageChannel()
+        port1.onmessage = () => dispatchEvent(new Event('pagehide'))
+        port2.postMessage(0)
+      })
+      return request
+    }`)
     await mode(1)
     await until('document.querySelector("#error").textContent.includes("another tab")')
+    await run('library((store, versions) => { store.get([versions.at(-1), 0]).onsuccess = e => { window.newest = e.target.result } })')
+    assert.equal(await run('newest'), 'other', 'a stale tab that closes keeps the newer library')
     await run('library((store, versions) => store.put("broken", [window.broken = versions.at(-1), 0]))')
     const broken = await run('broken')
     await visit(isolated.url.href + '?corrupt')
@@ -348,7 +360,7 @@ try {
     await run('library((store, versions) => versions.forEach(version => store.put("broken", [version, 0])))')
     await visit(isolated.url.href + '?empty')
     await until('document.querySelector("#error").textContent.includes("an empty library") && btn(/choose.*folder/i)')
-    console.info('Saved reload, reconnect, quota failure and retry, stale writer refused, damaged copy retained, older copy opened')
+    console.info('Saved reload, reconnect, quota failure and retry, stale writer refused while closing, damaged copy retained, older copy opened')
   }
   await call('Network.emulateNetworkConditions', {offline:false, latency:0, downloadThroughput:-1, uploadThroughput:-1})
   await visit(plain.url.href + '?still')
@@ -373,9 +385,17 @@ try {
     const kept = await Promise.all((await caches.keys()).map(async name => (await (await caches.open(name)).keys()).length))
     return [installing?.state ?? 'redundant', ...kept.filter(Boolean)]
   })()`), ['redundant'], 'a release with a file from another build')
+  another = false
+  await call('Page.navigate', { url: mixed.url.href + '?whole' })
+  await until('location.search === "?whole" && navigator.serviceWorker.controller')
+  another = true
+  assert.equal(await run(`(async () => {
+    for (const name of await caches.keys()) await (await caches.open(name)).delete(new URL('scan.js', location).href)
+    return fetch('./scan.js').then(() => 'mixed', () => 'refused')
+  })()`), 'refused', 'a cache miss while the host serves another build')
   assert.deepEqual([...external], [])
   assert.deepEqual(errors, [])
-  console.info('Offline reload, no isolation, no WebGPU, mixed release refused, 0 idle frames, 0 off-origin requests')
+  console.info('Offline reload, no isolation, no WebGPU, mixed release refused at install and on a cache miss, 0 idle frames, 0 off-origin requests')
 } finally {
   clearTimeout(timeout)
   browser.kill()
