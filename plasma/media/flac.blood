@@ -1,0 +1,43 @@
+namespace media
+
+priv fn flac(mut info: Info, b: [u8], id: u32, base: u64) fails { Unreadable } {
+    match id {
+        0 => {
+            if b.len() != 34 { fail bad("Invalid STREAMINFO") }
+            let word = std.bytes.load_u64_be(b, 10)
+            info.rate = (word >> 44).to_u32()
+            info.channels = (((word >> 41) & 7) + 1).to_u32()
+            info.frames = word & 0xf_ffff_ffff
+        },
+        4 if b.len() >= 8 => {
+            let pos = le(b, 0) + 4
+            if pos + 4 > b.len() { return }
+            let count = le(b, pos)
+            pos += 4
+            for _ in 0..count {
+                if pos + 4 > b.len() { return }
+                let n = le(b, pos)
+                pos += 4
+                if n > b.len() - pos { return }
+                let end = pos + n
+                let sep = std.bytes.find_byte(b, pos, end, 61)
+                if sep < end && sep - pos < 64 {
+                    let key = std.text.from_utf8_slice(b[pos..sep]) ?? ""
+                    tag(mut info.tags, key, text(b[sep + 1..end], 3))
+                }
+                pos = end
+            }
+        },
+        6 if b.len() >= 32 => {
+            let description = 8 + be(b, 4)
+            if description + 4 > b.len() { return }
+            let start = description + 24 + be(b, description)
+            if start > b.len() { return }
+            let n = be(b, start - 4)
+            if n <= b.len() - start {
+                picture(mut info, b[start..start + n], base + start, be(b, 0) == 3)
+            }
+        },
+        _ => (),
+    }
+}

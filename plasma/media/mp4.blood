@@ -1,0 +1,195 @@
+namespace media
+
+@derive(Copy)
+priv struct Atom {
+    key: u64 = 0
+    start: u64 = 0
+    end: u64 = 0
+}
+
+priv fn atom(b: [u8], at: u64, end: u64) -> Option<Atom> {
+    if at + 8 > end || at + 8 > b.len() { return .None }
+    let n = be(b, at)
+    let start = at + 8
+    if n == 1 {
+        if at + 16 > end || at + 16 > b.len() { return .None }
+        n = std.bytes.load_u64_be(b, at + 8)
+        start += 8
+    } else if n == 0 {
+        n = end - at
+    }
+    if n > end - at || n < start - at { return .None }
+    .Some(Atom { key: at + 4, start, end: at + n })
+}
+
+priv fn child(b: [u8], parent: Atom, key: str) -> Atom {
+    let pos = parent.start
+    while atom(b, pos, parent.end) is .Some(a) {
+        if has(b, a.key, key) { return a }
+        pos = a.end
+    }
+    Atom {}
+}
+
+priv fn body(b: [u8], a: Atom) -> [u8] from { b } { b[a.start..a.end] }
+
+priv fn top_box(mut p: Parser, b: [u8]) fails { Unreadable } {
+    let at = p.span.at
+    let .Some(a) = atom(b, 0, p.size - at) else { fail bad("Invalid movie box") }
+    if has(b, a.key, "moov") {
+        request(mut p, .Movie, at + a.start, a.end - a.start)
+    } else {
+        if has(b, a.key, "ftyp") && has(b, a.start, "qt  ") { p.info.kind = .Mov }
+        let next = at + a.end
+        request(mut p, .Box, next, std.num.min(16, p.size - next))
+    }
+}
+
+@derive(Copy)
+priv struct Clock { rate: u64 = 0, ticks: u64 = 0 }
+
+priv fn timing(b: [u8]) -> Clock {
+    if b.len() >= 32 && b[0] == 1 {
+        return Clock { rate: be(b, 20), ticks: std.bytes.load_u64_be(b, 24) }
+    }
+    if b.len() >= 20 && b[0] == 0 {
+        return Clock { rate: be(b, 12), ticks: be(b, 16) }
+    }
+    Clock {}
+}
+
+priv fn edit(mut p: Parser, b: [u8], movie_rate: u64, media_rate: u64) {
+    if b.len() < 8 { return }
+    let wide = b[0] == 1
+    let width = if wide { 20u64 } else { 12 }
+    for i in 0..std.num.min(be(b, 4), (b.len() - 8) / width) {
+        let at = 8 + width * i
+        let start = if wide { std.bytes.load_u64_be(b, at + 8) } else { be(b, at + 4) }
+        if start >= 0x8000_0000 { continue }
+        let duration = if wide { std.bytes.load_u64_be(b, at) } else { be(b, at) }
+        let length = scale(duration, p.info.rate.to_u64(), movie_rate)
+        let delay = scale(start, p.info.rate.to_u64(), media_rate)
+        if delay < p.info.frames {
+            p.delay = delay
+            p.info.frames -= delay
+        }
+        if length > 0 && (p.info.frames == 0 || length < p.info.frames) { p.info.frames = length }
+        return
+    }
+}
+
+priv fn movie(mut p: Parser, b: [u8]) fails { Unreadable } {
+    let root = Atom { end: b.len() }
+    let clock = timing(body(b, child(b, root, "mvhd")))
+    let container = p.info.kind
+    let pos = 0u64
+    while atom(b, pos, root.end) is .Some(track) {
+        pos = track.end
+        if !has(b, track.key, "trak") { continue }
+        let media = child(b, track, "mdia")
+        let handler = body(b, child(b, media, "hdlr"))
+        let table = child(b, child(b, media, "minf"), "stbl")
+        let description = child(b, table, "stsd")
+        let .Some(entry) = atom(b, description.start + 8, description.end) else { continue }
+        if has(handler, 8, "vide") {
+            let sizes = body(b, child(b, table, "stsz"))
+            let still = has(b, entry.key, "jpeg") || has(b, entry.key, "png ") || has(b, entry.key, "mjpg")
+            if !still || (sizes.len() >= 12 && be(sizes, 8) > 1) { p.info.video = true }
+            continue
+        }
+        if !has(handler, 8, "soun") || p.info.rate > 0 || entry.end - entry.start < 28 { continue }
+        let audio = timing(body(b, child(b, media, "mdhd")))
+        p.info.channels = short(b, entry.start + 16).to_u32()
+        p.info.rate = short(b, entry.start + 24).to_u32()
+        if audio.rate > 0 && (p.info.rate == 0 || audio.rate > 65535) { p.info.rate = audio.rate.to_u32() }
+        if has(b, entry.key, "alac") {
+            p.info.kind = .Alac
+            let alac = body(b, child(b, Atom { start: entry.start + 28, ..entry }, "alac"))
+            if alac.len() >= 28 {
+                p.info.channels = alac[13].to_u32()
+                p.info.rate = std.bytes.load_u32_be(alac, 24)
+            }
+        } else if has(b, entry.key, "mp4a") {
+            p.info.kind = .Aac
+            audio_config(mut p, b, entry)
+        }
+        let rate = p.info.rate.to_u64()
+        p.info.frames = scale(audio.ticks, rate, audio.rate)
+        edit(mut p, body(b, child(b, child(b, track, "edts"), "elst")), clock.rate, audio.rate)
+        if p.info.frames == 0 { p.info.frames = scale(clock.ticks, rate, clock.rate) }
+        if p.indexing && p.info.kind == .Aac {
+            samples(mut p, b, table, audio.rate)?
+        }
+    }
+    let udta = child(b, root, "udta")
+    quicktime_tags(mut p.info.tags, b, udta)
+    let meta = child(b, udta, "meta")
+    if meta.end == 0 { meta = child(b, root, "meta") }
+    if meta.end >= meta.start + 4 {
+        meta.start += 4
+        ilst(mut p, b, child(b, meta, "ilst"))
+    }
+    if p.info.video {
+        p.info.kind = container
+        p.info.duration_ms = scale(clock.ticks, 1000, clock.rate)
+    }
+    if p.indexing && !p.packets.is_empty() {
+        let last = p.packets[p.packets.len() - 1]
+        let decoded = last.at + last.frames.to_u64()
+        if p.delay >= decoded { fail bad("Invalid AAC priming") }
+        if p.info.frames == 0 || p.info.frames > decoded - p.delay { p.info.frames = decoded - p.delay }
+    }
+    p.phase = .Done
+}
+
+priv fn ilst(mut p: Parser, b: [u8], list: Atom) {
+    let pos = list.start
+    while atom(b, pos, list.end) is .Some(item) {
+        pos = item.end
+        let field = child(b, item, "data")
+        if field.end < field.start + 8 { continue }
+        let data = b[field.start + 8..field.end]
+        if has(b, item.key, "covr") {
+            picture(mut p.info, data, p.span.at + field.start + 8, false)
+        } else if has(b, item.key, "trkn") && data.len() >= 4 {
+            p.info.tags.track = short(data, 2).to_u32()
+        } else if has(b, item.key, "disk") && data.len() >= 4 {
+            p.info.tags.disc = short(data, 2).to_u32()
+        } else if has(b, item.key, "gnre") && data.len() >= 2 && short(data, 0) > 0 {
+            p.info.tags.genre = genre(short(data, 0) - 1)
+        } else if has(b, item.key, "----") {
+            let name = body(b, child(b, item, "name"))
+            if has(name, 4, "iTunSMPB") { gapless(mut p, text(data, 3)) }
+        } else {
+            let start = if b[item.key] == 169 { item.key + 1 } else { item.key }
+            let key = std.text.from_utf8_slice(b[start..item.key + 4]) ?? ""
+            let encoding = if be(b, field.start) == 2 { 2u8 } else { 3 }
+            tag(mut p.info.tags, key, text(data, encoding))
+        }
+    }
+}
+
+priv fn gapless(mut p: Parser, value: str) {
+    let parts = value.split(" ")
+    if parts.len() < 3 { return }
+    let delay = std.num.parse_u64_radix(parts[1], 16) ?? 0
+    let padding = std.num.parse_u64_radix(parts[2], 16) ?? 0
+    if delay > 65535 || padding > 65535 || delay + padding == 0 { return }
+    let total = p.info.frames + p.delay
+    if total <= delay + padding { return }
+    let count = if parts.len() > 3 { std.num.parse_u64_radix(parts[3], 16) ?? 0 } else { 0u64 }
+    p.delay = delay
+    p.info.frames = if count > 0 && count <= total - delay { count } else { total - delay - padding }
+}
+
+priv fn quicktime_tags(mut tags: player.Tags, b: [u8], udta: Atom) {
+    let pos = udta.start
+    while atom(b, pos, udta.end) is .Some(item) {
+        pos = item.end
+        if b[item.key] != 169 || item.start + 4 > item.end { continue }
+        let n = short(b, item.start)
+        if n > item.end - item.start - 4 { continue }
+        let key = std.text.from_utf8_slice(b[item.key + 1..item.key + 4]) ?? ""
+        tag(mut tags, key, text(b[item.start + 4..item.start + 4 + n], 3))
+    }
+}

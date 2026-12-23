@@ -1,0 +1,141 @@
+namespace media
+
+priv const MAX_METADATA: u64 = 16_777_216
+priv const MAX_PACKETS: u64 = 2_000_000
+priv const LIMIT: u64 = 1 << 48
+
+@derive(Copy)
+priv enum Phase {
+    Start
+    Header
+    Id3
+    Tail
+    Audio
+    Chunk
+    Payload { id: u32, next: u64 }
+    Box
+    Movie
+    Done
+}
+
+priv struct Parser {
+    size: u64
+    indexing: bool
+    phase: Phase = .Start
+    span: Span = Span { at: 0, len: 0 }
+    buffer: std.bytes.Bytes = std.bytes.Bytes.new()
+    reads: u64 = 0
+    info: Info
+    audio: Span
+    stride: u64 = 0
+    data_size: u64 = 0
+    codec: str = ""
+    config: Vec<u8> = []
+    packets: Vec<Packet> = []
+    delay: u64 = 0
+    padding: u64 = 0
+    sampled: u64 = 0
+    windows: u64 = 0
+}
+
+priv fn parser(name: str, size: u64, indexing: bool) -> Parser {
+    let mov = std.text.eq_ignore_ascii_case(std.path.extension(name) ?? "", "mov")
+    Parser {
+        size, indexing
+        info: Info { kind: if mov { .Mov } else { .Mp4 } }
+        audio: Span { at: 0, len: size }
+    }
+}
+
+priv fn bad(reason: str) -> Unreadable { Unreadable { reason: reason.clone() } }
+
+priv fn request(mut p: Parser, phase: Phase, at: u64, len: u64) {
+    p.phase = phase
+    p.span = Span { at, len }
+}
+
+priv fn advance(mut p: Parser, bytes: [u8]) -> Option<Span> fails { Unreadable } {
+    if p.size < 4 || p.size > LIMIT || p.reads >= 131_072 || p.phase is .Done {
+        fail bad("Invalid media size or parser state")
+    }
+    let filled = p.buffer.len()
+    if bytes.len() != std.num.min(WINDOW, p.span.len - filled) { fail bad("Short read") }
+    p.reads += 1
+    if filled > 0 || bytes.len() < p.span.len {
+        p.buffer.push_bytes(bytes)
+        if p.buffer.len() == p.span.len {
+            let block = std.mem.replace(mut p.buffer, std.bytes.Bytes.new())
+            consume(mut p, block.view_of())?
+        }
+    } else {
+        consume(mut p, bytes)?
+    }
+    if p.phase is .Done {
+        if p.info.duration_ms == 0 && p.info.rate > 0 && p.info.frames <= LIMIT {
+            p.info.duration_ms = scale(p.info.frames, 1000, p.info.rate.to_u64())
+        }
+        if p.info.rate == 0 && !p.info.video { fail bad("Missing audio format") }
+        return .None
+    }
+    let span = p.span
+    if span.at > p.size || span.len > p.size - span.at || span.len > MAX_METADATA || span.len <= p.buffer.len() {
+        fail bad("Invalid media range")
+    }
+    .Some(Span { at: span.at + p.buffer.len(), len: std.num.min(WINDOW, span.len - p.buffer.len()) })
+}
+
+priv fn scale(n: u64, to: u64, from: u64) -> u64 {
+    if from == 0 || n > LIMIT || to == 0 || to > 0xffff_ffff || from > 0xffff_ffff { return 0 }
+    let whole = n / from
+    if whole > LIMIT / to { return 0 }
+    whole * to + ((n % from) * to + from / 2) / from
+}
+
+priv fn consume(mut p: Parser, b: [u8]) fails { Unreadable } {
+    match p.phase {
+        .Start => request(mut p, .Header, 0, std.num.min(16, p.size)),
+        .Header => header(mut p, b)?,
+        .Id3 => {
+            read_id3(mut p.info, b, p.span.at)
+            let next = p.span.at + p.span.len
+            request(mut p, .Header, next, std.num.min(16, p.size - next))
+        },
+        .Tail => tail(mut p, b)?,
+        .Audio => scan_audio(mut p, b)?,
+        .Chunk => chunk(mut p, b)?,
+        .Payload { id, next } => payload(mut p, b, id, next)?,
+        .Box => top_box(mut p, b)?,
+        .Movie => movie(mut p, b)?,
+        .Done => fail bad("Already complete"),
+    }
+}
+
+priv fn header(mut p: Parser, b: [u8]) fails { Unreadable } {
+    let at = p.span.at
+    if std.bytes.starts_with(b, b"ID3") {
+        let n = id3_size(b)
+        if n == 0 || n > p.size - at { fail bad("Invalid ID3 header") }
+        if !p.indexing && n <= MAX_METADATA {
+            request(mut p, .Id3, at, n)
+        } else {
+            request(mut p, .Header, at + n, std.num.min(16, p.size - at - n))
+        }
+    } else if std.bytes.starts_with(b, b"fLaC") {
+        p.info.kind = .Flac
+        request(mut p, .Chunk, at + 4, 4)
+    } else if b.len() >= 12 && (has(b, 0, "RIFF") || has(b, 0, "RF64") || has(b, 0, "BW64")) && has(b, 8, "WAVE") {
+        p.info.kind = .Wav
+        p.audio = Span { at: 0, len: 0 }
+        request(mut p, .Chunk, at + 12, 8)
+    } else if b.len() >= 12 && has(b, 0, "FORM") && (has(b, 8, "AIFF") || has(b, 8, "AIFC")) {
+        p.info.kind = .Aiff
+        request(mut p, .Chunk, at + 12, 8)
+    } else if has(b, 4, "ftyp") || has(b, 4, "moov") || has(b, 4, "mdat") || has(b, 4, "wide") || has(b, 4, "free") || has(b, 4, "skip") {
+        top_box(mut p, b)?
+    } else {
+        p.audio = Span { at, len: p.size - at }
+        let count = std.num.min(4096, p.audio.len)
+        request(mut p, .Tail, p.size - count, count)
+    }
+}
+

@@ -1,0 +1,95 @@
+namespace media
+
+priv fn next_chunk(mut p: Parser, next: u64) {
+    let n = if p.info.kind == .Flac { 4u64 } else { 8 }
+    if next + n <= p.size {
+        request(mut p, .Chunk, next, n)
+    } else {
+        if p.info.kind == .Wav && p.stride > 0 {
+            p.info.frames = p.audio.len / p.stride
+        }
+        p.phase = .Done
+    }
+}
+
+priv fn chunk(mut p: Parser, b: [u8]) fails { Unreadable } {
+    let at = p.span.at + b.len()
+    if p.info.kind == .Flac {
+        let id = (b[0] & 127).to_u32()
+        let len = std.bytes.load_u24_be(b, 1).to_u64()
+        if len > p.size - at { fail bad("Truncated FLAC block") }
+        let next = if b[0] & 128 != 0 { p.size } else { at + len }
+        if len > 0 && (id == 0 || id == 4 || id == 6) {
+            request(mut p, .Payload { id, next }, at, len)
+        } else {
+            next_chunk(mut p, next)
+        }
+        return
+    }
+    let wav = p.info.kind == .Wav
+    let len = if wav { le(b, 4) } else { be(b, 4) }
+    if wav && has(b, 0, "data") {
+        if len == 0xffff_ffff && p.data_size > 0 { len = p.data_size }
+        len = std.num.min(len, p.size - at)
+        p.audio = Span { at, len }
+    }
+    if len > p.size - at { fail bad("Truncated audio chunk") }
+    let next = at + len + (len & 1)
+    let id = std.bytes.load_u32_be(b, 0)
+    let want = if has(b, 0, "fmt ") || has(b, 0, "COMM") || has(b, 0, "ds64") { std.num.min(len, 40) }
+        else if has(b, 0, "LIST") || has(b, 0, "ID3 ") || has(b, 0, "id3 ") || has(b, 0, "NAME") || has(b, 0, "AUTH") { len }
+        else { 0 }
+    if want > 0 && want <= MAX_METADATA {
+        request(mut p, .Payload { id, next }, at, want)
+    } else {
+        next_chunk(mut p, next)
+    }
+}
+
+priv fn payload(mut p: Parser, b: [u8], id: u32, next: u64) fails { Unreadable } {
+    if p.info.kind == .Flac {
+        flac(mut p.info, b, id, p.span.at)?
+    } else {
+        let key = std.bytes.Bytes.new()
+        key.push_u32_be(id)
+        match key.to_str() ?? "" {
+            "fmt " if b.len() >= 16 => {
+                let format = std.bytes.load_u16_le(b, 0)
+                if format == 0xfffe && b.len() >= 40 { format = std.bytes.load_u16_le(b, 24) }
+                if format != 1 && format != 3 { fail bad("Unsupported WAV format") }
+                p.info.channels = std.bytes.load_u16_le(b, 2).to_u32()
+                p.info.rate = std.bytes.load_u32_le(b, 4)
+                p.stride = std.bytes.load_u16_le(b, 12).to_u64()
+            },
+            "ds64" if b.len() >= 16 => p.data_size = std.bytes.load_u64_le(b, 8),
+            "LIST" if has(b, 0, "INFO") => list_info(mut p.info.tags, b),
+            "id3 " | "ID3 " => read_id3(mut p.info, b, p.span.at),
+            "COMM" if b.len() >= 18 => {
+                p.info.channels = std.bytes.load_u16_be(b, 0).to_u32()
+                p.info.frames = be(b, 2)
+                let exp = short(b, 8)
+                if exp >= 16383 && exp <= 16414 {
+                    p.info.rate = (std.bytes.load_u64_be(b, 10) >> (16446 - exp)).to_u32()
+                }
+            },
+            "NAME" => p.info.tags.title = text(b, 0),
+            "AUTH" => p.info.tags.artist = text(b, 0),
+            _ => (),
+        }
+    }
+    next_chunk(mut p, next)
+}
+
+priv fn list_info(mut tags: player.Tags, b: [u8]) {
+    let pos = 4u64
+    while pos + 8 <= b.len() {
+        let key = std.text.from_utf8_slice(b[pos..pos + 4]) ?? ""
+        let len = le(b, pos + 4)
+        pos += 8
+        if len > b.len() - pos { return }
+        let value = b[pos..pos + len]
+        let encoding = if std.bytes.is_valid_utf8(value) { 3u8 } else { 0 }
+        tag(mut tags, key, text(value, encoding))
+        pos += len + (len & 1)
+    }
+}
