@@ -61,7 +61,7 @@ fn push(mut v: ui.View<Msg>, key: str, name: str, w: ui.Sizing, h: ui.Sizing, st
     v.on_input(|move e| {
         match move e.kind {
             .Key { key: .Space | .Enter, .. } => if e.mods.cmd { .Pass } else { .Send(same.clone()) }
-            .Focus => .Send(.Reach { y: e.rect.y, h: e.rect.h, field: false })
+            .Focus => .Send(.Reach { y: e.rect.y, h: e.rect.h, right: e.rect.x + e.rect.w, field: false })
             .Wheel { dy, .. } => .Send(.Turn { x: e.rect.x + e.x, y: e.rect.y + e.y, dy })
             _ => .Pass
         }

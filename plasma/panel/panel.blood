@@ -2,7 +2,7 @@ namespace panel
 
 pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
     let sheet = a.sheet is .None
-    let had = a.menu.is_some()
+    let had = a.menu
     match move msg {
         .Player(m) => {
             if m is .Preset(_) | .DeletePreset(_) | .Unrepeat(_) | .Visual(_) { a.menu = .None }
@@ -84,11 +84,15 @@ pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds
             refresh(mut a)
         }
         .Typing(on) => a.typing = on
-        .Reach { y, h, field } => {
+        .Reach { y, h, right, field } => {
             a.typing = field
-            reach_sheet(mut a, y, h)
+            reach_sheet(mut a, y, h, right)
         }
         .Turn { x, y, dy } => turn(mut a, x, y, dy)
+        .Wrap(back) => {
+            a.sunk = 0.0
+            cmds.focus(edge(a, back))
+        }
         .Filled(on) => {
             a.full = on
             wake(mut a)
@@ -111,6 +115,7 @@ pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds
         .Rest => rest(mut a, mut cmds)
         .Fade => a.fading = false
         .Home => { if !occupied(a) { cmds.focus(home(a)) } }
+        .Return(id) => { if a.menu.is_none() { cmds.focus(id) } }
         .Catch => { if a.waiting { a.refreshed = -1000.0; catch_up(mut a, mut cmds) } }
         .Read => { if a.noted is .Some(at) && a.now - at > READING - 0.1 { send(mut a, .Dismiss, mut out, mut cmds) } }
         .Menu { x, y } => {
@@ -154,7 +159,8 @@ pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds
         cmds.after(std.time.millis(2500), .Rest)
     }
     if !sheet && a.sheet is .None { a.typing = false }
-    if a.menu.is_none() && a.sheet is .None && (had || !sheet) { cmds.after(std.time.millis(0), .Home) }
+    if a.menu.is_none() && a.sheet is .None && (had.is_some() || !sheet) { cmds.after(std.time.millis(0), .Home) }
+    if a.menu.is_none() && !(a.sheet is .None) && had is .Some(m) && !m.from.is_none() { cmds.after(std.time.millis(50), .Return(m.from)) }
     if !passing(a) { a.noted = .None } else if a.noted.is_none() {
         a.noted = .Some(a.now)
         cmds.after(std.time.millis((READING * 1000.0).to_i64()), .Read)

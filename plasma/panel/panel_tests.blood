@@ -185,6 +185,47 @@ test "a menu or a sheet too tall for the window stays inside it and scrolls to i
     assert b.at("Live updating").y + live.h <= save.y
 }
 
+test "a short sheet is walked both ways, and a choice hands focus back to its picker" {
+    let a = demo.app()
+    a.w = 480.0
+    a.h = 320.0
+    let b = bench(a)
+    demo.tell(mut b.rig.a, .Draft(.Smart(.None)))
+    for i in 0..7u64 { demo.tell(mut b.rig.a, .Draft(.Add(i))) }
+    demo.tell(mut b.rig.a, .Draft(.Limited(true)))
+    demo.tell(mut b.rig.a, .Draft(.Name("Low tide")))
+    for i in 0..8u64 { demo.tell(mut b.rig.a, .Draft(.Value(i, "a"))) }
+    b.scene.invalidate()
+    b.wait(0.1)
+    assert b.press("Artist")
+    b.key(DOWN)
+    b.key(ENTER)
+    b.wait(0.1)
+    assert b.rig.a.menu.is_none() && b.scene.focused() == ui.key("plasma").child("sheet").child("at").child("body").child("roll").child("part").child("page").index(0).child("field").child("pick")
+    let back = ui.Mods { shift: true }
+    for _ in 0..60u64 { if b.focused() != "Cancel" { b.key(9) } }
+    b.key(9, back)
+    assert b.focused() == "Live updating"
+    let by = b.at("random")
+    assert by.x + by.w <= 472.0
+    b.key(9)
+    b.key(9)
+    assert b.focused() == "Save"
+    b.key(9)
+    assert first_control(b.rig.a) is .Some(id) && b.scene.focused() == id && b.at("Name").y > 40.0
+    b.key(9, back)
+    assert b.focused() == "Save"
+    b.key(ESCAPE)
+    b.wait(0.1)
+    b.keys(",", ui.Mods { cmd: true })
+    b.wait(0.1)
+    assert b.focused() == "Done"
+    b.key(9)
+    assert b.focused() == "System"
+    b.key(9, back)
+    assert b.focused() == "Done"
+}
+
 test "a video in Stage hides its controls without being asked, and a sheet still shows over it" {
     let a = demo.show("stage-video")
     demo.tell(mut a, .Player(.Mode(.Library)))

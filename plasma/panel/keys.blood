@@ -21,6 +21,13 @@ fn first_control(a: App) -> Option<ui.Id> {
     }
 }
 
+fn edge(a: App, back: bool) -> ui.Id {
+    let body = ui.key("plasma").child("sheet").child("at").child("body")
+    let settings = a.sheet is .Settings
+    if back { return if settings { body.child("done").child("yes") } else { body.child("feet").child(if ready(a) { "yes" } else { "Cancel" }) } }
+    if settings { body.child("roll").child("part").child("page").child("themes").child("System") } else { first_control(a) ?? ui.Id.none() }
+}
+
 fn press(mut a: App, pane: Pane, key: ui.KeyIn, mods: ui.Mods, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
     match pane {
         .Table => table_key(mut a, key, mods, mut out, mut cmds)

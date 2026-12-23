@@ -115,6 +115,11 @@ fn Bench.find(b: Bench, name: str) -> Option<ui.Rect> {
     .None
 }
 
+fn Bench.focused(b: Bench) -> str {
+    for n in b.named() { if n.id == b.scene.focused() { return n.name.clone() } }
+    ""
+}
+
 fn Bench.has(b: Bench, name: str) -> bool { b.find(name).is_some() }
 
 fn Bench.at(b: Bench, name: str) -> ui.Rect { b.find(name) ?? ui.Rect.new(-100.0, -100.0, 0.0, 0.0) }

@@ -9,7 +9,7 @@ pub enum MenuKind {
 }
 
 @derive(Copy, Eq)
-pub struct Menu { pub kind: MenuKind, pub x: f32, pub y: f32, pick: Option<u64> = .None, roll: f32 = 0.0 }
+pub struct Menu { pub kind: MenuKind, pub x: f32, pub y: f32, pick: Option<u64> = .None, roll: f32 = 0.0, from: ui.Id = ui.Id.none() }
 
 fn menu_at(kind: MenuKind, x: f32, y: f32) -> Menu { Menu { kind, x, y } }
 

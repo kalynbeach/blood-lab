@@ -43,6 +43,7 @@ try {
     ["if (b.ariaLabel !== c.name) b.ariaLabel = c.name", "if (b.ariaLabel !== name) b.ariaLabel = name"],
     ["} else if (b.role) {", "} else if (pane) {\n          b.role = name ? pane : 'none'\n          b.tabIndex = name ? 0 : -1\n        } else if (b.role) {"],
     ["c.value !== c.name && !isMixedSwitch", "c.value !== name && !isMixedSwitch"],
+    ["!ch.dataset?.offscreen && typeof", "!ch.dataset?.offscreen && ch.tabIndex >= 0 && typeof"],
     ["observer = new ResizeObserver(resize)", "await opts.open(ui, send, resize)\n    listen(document, 'visibilitychange', () => document.hidden ? clearSchedule() : send())\n    observer = new ResizeObserver(resize)"],
     ["if (tornDown || ui.dead) return null\n    const mySeq", "if (document.hidden || tornDown || ui.dead) return null\n    const mySeq"],
     ["const isEditableTarget =", "const mods = e => ((/Mac/.test(navigator.platform) ? e.metaKey : e.ctrlKey) ? 1 : 0) | (e.shiftKey ? 2 : 0)\nconst isEditableTarget ="],

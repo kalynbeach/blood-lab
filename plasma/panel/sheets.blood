@@ -296,7 +296,7 @@ priv fn entry(mut v: ui.View<Msg>, a: App, k: Look, key: str, prompt: Prompt, va
         v.field("text", prompt.name, value, ui.FieldSpec { w: .Fixed(w), h: .Fixed(26.0), style: st }) { move text => .Draft(send(text)) }
         v.on_input(|move e| {
             match move e.kind {
-                .Focus => .Send(.Reach { y: e.rect.y, h: e.rect.h, field: true })
+                .Focus => .Send(.Reach { y: e.rect.y, h: e.rect.h, right: e.rect.x + e.rect.w, field: true })
                 .Wheel { dy, .. } => .Send(.Turn { x: e.rect.x + e.x, y: e.rect.y + e.y, dy })
                 .Blur => .Send(.Typing(false))
                 .Key { key: pressed, .. } => if a.menu.is_some() { .Pass } else if pressed is .Enter { .Send(.Confirm) } else if pressed is .Escape { .Send(.Cancel) } else { .Pass }
@@ -312,7 +312,7 @@ priv fn picker(mut v: ui.View<Msg>, a: App, k: Look, key: str, text: str, w: f32
     v.stack(key, ui.Box.fixed(w, 26.0)) { mut v =>
         write_in(mut v, a, text, ui.Rect.new(8.0, 0.0, w - 28.0, 26.0), face(13.0), k.ink)
         write(mut v, "⌄", ui.Rect.new(w - 21.0, 0.0, 14.0, 22.0), face(14.0), k.ink2)
-        push(mut v, "pick", text, .Fill, .Fill, st, .Open(menu_at(kind, x, y + 28.0)))
+        push(mut v, "pick", text, .Fill, .Fill, st, .Open(Menu { from: v.scope_id().child("pick"), ..menu_at(kind, x, y + 28.0) }))
     }
 }
 
@@ -370,11 +370,15 @@ fn sunken(a: App, to: f32) -> f32 {
     std.f32.clamp(to, 0.0, sheet_size(a).1 - h)
 }
 
-fn reach_sheet(mut a: App, y: f32, h: f32) {
+fn reach_sheet(mut a: App, y: f32, h: f32, right: f32) {
     if a.sheet is .None || a.menu.is_some() { return }
-    let (_, top, _, tall) = sheet_frame(a)
+    let (left, top, wide, tall) = sheet_frame(a)
     let low = top + tall - FEET
-    if y >= low { return }
+    if y >= low {
+        let last = right > left + wide - 24.0
+        a.sunk = if last { 0.0 } else { sunken(a, sheet_size(a).1) }
+        return
+    }
     let by = if y < top + PEEK { y - top - PEEK } else if y + h > low - PEEK { y + h - low + PEEK } else { 0.0 }
     a.sunk = sunken(a, a.sunk + by)
 }
@@ -403,8 +407,16 @@ fn sheet(mut v: ui.View<Msg>, a: App, k: Look) {
                 v.describe_dialog()
                 v.list("roll", ui.Box.fixed(w, h - FEET), rolling(off)) { mut v =>
                     v.stack("part", ui.Box.fixed(w, long)) { mut v =>
-                        v.rect("bed", ui.Box { h: .Fill })
-                        v.on_input(|move e| if e.kind is .Wheel { dy, .. } { .Send(.Turn { x: e.rect.x + e.x, y: e.rect.y + e.y, dy }) } else { .Pass })
+                        if long > h - FEET {
+                            v.rect("bed", ui.Box { h: .Fill })
+                            v.on_input(|move e| {
+                                match move e.kind {
+                                    .Focus => .Send(.Wrap(e.mods.shift))
+                                    .Wheel { dy, .. } => .Send(.Turn { x: e.rect.x + e.x, y: e.rect.y + e.y, dy })
+                                    _ => .Pass
+                                }
+                            })
+                        }
                         v.stack("page", ui.Box { h: .Fill }) { mut v =>
                             match a.sheet {
                                 .None => ()
@@ -548,7 +560,7 @@ priv fn smart(mut v: ui.View<Msg>, a: App, k: Look, d: SmartDraft, x: f32, y: f3
             entry(mut v, a, k, "count", Prompt { name: "Limit", hint: "25" }, d.count, 52.0) { move text => .Count(text) }
             picker(mut v, a, k, "unit", match d.unit { .Items => "items", .Minutes => "minutes", .Hours => "hours" }, 88.0, .Unit, x + 172.0, y + bottom)
             v.text_box("by-text", "selected by", .Fixed(80.0), .Fixed(26.0), v.style(ui.Style { color: .Some(k.ink), font: face(13.0) }))
-            picker(mut v, a, k, "by", limit_name(d.by), 176.0, .By, x + 356.0, y + bottom)
+            picker(mut v, a, k, "by", limit_name(d.by), std.f32.min(176.0, w - 372.0), .By, x + 356.0, y + bottom)
         }
     }
     v.col("live", pad(box(16.0, bottom + 30.0, 0.0, 0.0))) { mut v => tick(mut v, k, "Live updating", d.live, 130.0, .Draft(.Live(!d.live))) }

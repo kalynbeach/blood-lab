@@ -123,8 +123,9 @@ pub enum Msg {
     ShowLost
     ResetFilters
     Typing(bool)
-    Reach { y: f32, h: f32, field: bool }
+    Reach { y: f32, h: f32, right: f32, field: bool }
     Turn { x: f32, y: f32, dy: f32 }
+    Wrap(bool)
     Pick(Pane, u64)
     Escape
     Stir { x: f32, y: f32 }
@@ -132,6 +133,7 @@ pub enum Msg {
     Rest
     Fade
     Home
+    Return(ui.Id)
     Catch
     Read
     Menu { x: f32, y: f32 }
