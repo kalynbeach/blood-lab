@@ -67,6 +67,8 @@ Five spikes tested the risky parts first. Their branches stay local. These findi
 - An equalizer change is heard up to 170 ms late.
 - On the web, a file that needs `decodeAudioData` can be at most 64 MiB or 10 minutes.
 - On the web, files added on their own must be added again after a reload. Adding only some of them marks the rest as missing until they return.
+- On the web, if the browser cannot read the stored folder handles, every folder asks to be opened again. The library itself still opens.
+- On the web, if the browser cannot read a saved copy at all, the message says a copy was kept, but that copy is empty.
 - On the web, a change made in the few milliseconds while an earlier save finishes can be lost if the page closes at that moment.
 - Show Details and Clear Cached Artwork from the experience spec are not built.
 
