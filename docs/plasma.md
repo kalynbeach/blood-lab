@@ -60,6 +60,9 @@ Five spikes tested the risky parts first. Their branches stay local. These findi
 - With 50,000 tracks, rating one track or finishing one takes 90 to 150 ms while the lists are counted again. With 1,000 it takes under 1 ms.
 - Files opened from Finder by a second copy of the Mac app are not passed to the first.
 - A home folder on a disk without file locks cannot hold the Mac library. Plasma says so and closes.
+- On the Mac, stopping a scan or quitting during one leaves out loose files it had not reached. Add them again.
+- On the Mac, a song first found through a link can be listed twice if its size changes before its own folder or file is added.
+- On the Mac, a loose song opened from Finder while its first import is still running may not start playing. It is still listed once.
 - Artwork comes from tags. A `cover.jpg` beside the music is not read.
 - An equalizer change is heard up to 170 ms late.
 - On the web, a file that needs `decodeAudioData` can be at most 64 MiB or 10 minutes.
