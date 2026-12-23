@@ -6,7 +6,6 @@ struct Check { name: str, ok: bool, saw: str }
 @derive(std.Json)
 struct Report {
     ok: bool = true
-    output: str
     checks: Vec<Check> = []
 }
 
@@ -21,14 +20,14 @@ fn Desk.until(mut d: Desk, crew: Crew, limit_ms: u64, met: Desk -> bool) -> bool
         d.turn(crew)
         if met(d) { return true }
         if std.sys.Clock.now() >= end { return false }
-        std.sys.Clock.sleep(std.time.millis(4))
+        Shell.breathe(4)
     }
 }
 
 fn Desk.linger(mut d: Desk, crew: Crew, turns: u64) needs { Hosts } {
     for _i in 0..turns {
         d.turn(crew)
-        std.sys.Clock.sleep(std.time.millis(4))
+        Shell.breathe(4)
     }
 }
 
@@ -74,7 +73,23 @@ priv fn Desk.rest_check(mut d: Desk, crew: Crew, mut r: Report, name: str) needs
     r.note(name, calm && before == after, "${after.ui - before.ui} interface, ${after.light - before.light} light and ${after.presents - before.presents} presented frames in 100 turns")
 }
 
-priv fn window_check(dir: str, crew: Crew, mut r: Report) needs { Hosts, Live } fails { NoWindow, Dark } {
+priv fn Desk.film_check(mut d: Desk, crew: Crew, mut r: Report) needs { Hosts } {
+    let films: Vec<player.Item> = []
+    for t in d.face.app.player.library.tracks { if t.file.video && films.is_empty() { films.push(player.Item { track: t.id }) } }
+    if films.is_empty() { r.note("video", true, "none in this folder"); return }
+    d.say(.Mode(.Stage))
+    d.say(.Start { source: .Music, rows: films, at: 0 })
+    let shown = d.until(crew, 10000) { d => d.face.app.picture.is_some() && d.position.is_some() }
+    d.linger(crew, 200)
+    let lag = if d.film is .Some(f) { f.lag_ms(d.heard_ms()) } else { 9999i64 }
+    let size = d.face.app.picture ?? ui.Size { w: 0.0, h: 0.0 }
+    r.note("video", shown && lag.abs() <= DRIFT_MS, "${size.w.to_i64()}x${size.h.to_i64()}, picture $lag ms from the sound at ${d.heard_ms()} ms")
+    d.say(.Pause)
+    d.rest_check(crew, mut r, "idle when video is paused")
+    d.say(.Mode(.Library))
+}
+
+priv fn window_check(dir: str, temp: str, crew: Crew, mut r: Report) needs { Hosts, Live } fails { NoWindow, Dark, std.sys.IoError } {
     let (d, _) = reopen(.Screen, "$dir-window")?
     let host = d.window.host_handle()
     let _ = ui.WindowHost.set_dock_icon_visible(host, 0)
@@ -109,6 +124,12 @@ priv fn window_check(dir: str, crew: Crew, mut r: Report) needs { Hosts, Live } 
     }
     let d = Loop.close(move l)
     r.note("window loop", d.drawn.presents > 0 && slept_ms >= 1000, "${d.drawn.presents} frames in $turns turns, then slept $slept_ms ms")
+    std.sys.Fs.make_dir_all(temp)?
+    let path = "$temp/Opened.wav"
+    write_wav(path, player.Tags { title: "Opened" }, b"", 1000, 0, 220.0)?
+    let sent = Shell.open(std.bytes.of_str(path))
+    d.work(crew)
+    r.note("open from Finder", sent && d.opening.len() == 1, "${d.opening.len()} file waiting to play")
     d.close()
 }
 
@@ -138,7 +159,7 @@ fn smoke(dir: str, folder: str, temp: str, crew: Crew, move r: Report) -> Report
     if rows.len() == 1 { rows.push(rows[0]) }
     let first = rows[0].track
     d.say(.Start { source: .Music, rows: rows.clone(), at: 0 })
-    let playing = d.until(crew, 10000) { d => d.playing_now() && d.position.is_some() && !d.scope.still }
+    let playing = d.until(crew, 10000) { d => d.playing_now() && d.face.app.player.position_ms > 0 && !d.scope.still }
     r.note("load and play", playing && d.track() == Option<player.TrackId>.Some(first), "at ${d.face.app.player.position_ms} ms, sound reached the scope: ${!d.scope.still}")
 
     let length = d.face.app.player.duration_ms
@@ -182,7 +203,7 @@ fn smoke(dir: str, folder: str, temp: str, crew: Crew, move r: Report) -> Report
     r.note("quit", d.quit, "left ${d.face.app.player.position_ms} ms into the first track")
     d.finish(crew)
     d.close()
-    window_check(dir, crew, mut r)?
+    window_check(dir, "$temp/opened", crew, mut r)?
     r
 }
 
@@ -200,6 +221,7 @@ fn relaunch(dir: str, crew: Crew, move r: Report) -> Report needs { Hosts, Live 
     let _ = d.until(crew, 10000) { d => d.position.is_some() }
     let now = if d.position is .Some(h) { h.ms } else { 0u64 }
     r.note("resume", quiet && at > 0 && now >= at && d.drawn.loads == 1, "saved at $at ms, first heard at $now ms")
+    d.film_check(crew, mut r)
     d.say(.Stop)
     d.rest_check(crew, mut r, "idle when stopped")
     d.finish(crew)

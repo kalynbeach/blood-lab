@@ -1,7 +1,7 @@
 namespace mac
 
 fn capture(dir: str, out: str, temp: str, crew: Crew) -> Report needs { Hosts } fails { NoWindow, Dark, std.sys.IoError } {
-    let r = Report { output: "silent" }
+    let r = Report {}
     std.sys.Fs.make_dir_all(out)?
     let home = "$temp/Demo Music"
     write_demo(home)?

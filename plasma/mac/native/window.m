@@ -328,3 +328,19 @@ void plasma_mac_fit(uint64_t host, float *frame, size_t count, bool placed) {
 void plasma_mac_origin(uint64_t host, float x, float y) { [plasma_window(host) setFrameOrigin:NSMakePoint(x, y)]; }
 
 bool plasma_mac_full(uint64_t host) { return (plasma_window(host).styleMask & NSWindowStyleMaskFullScreen) != 0; }
+
+void plasma_mac_breathe(uint32_t ms) {
+    CFAbsoluteTime end = CFAbsoluteTimeGetCurrent() + ms / 1000.0;
+    for (CFAbsoluteTime left = ms / 1000.0; left > 0; left = end - CFAbsoluteTimeGetCurrent())
+        if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, left, false) == kCFRunLoopRunFinished) {
+            [NSThread sleepForTimeInterval:MAX(end - CFAbsoluteTimeGetCurrent(), 0)];
+            return;
+        }
+}
+
+bool plasma_mac_open(const uint8_t *path, size_t length) {
+    id<NSApplicationDelegate> delegate = NSApp.delegate;
+    if (![delegate respondsToSelector:@selector(application:openURLs:)]) return false;
+    [delegate application:NSApp openURLs:@[[NSURL fileURLWithPath:plasma_text(path, length)]]];
+    return true;
+}

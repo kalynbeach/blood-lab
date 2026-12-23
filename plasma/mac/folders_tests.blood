@@ -1,0 +1,85 @@
+namespace mac
+
+priv enum Step { Add(Vec<str>), Open(Vec<str>), Forget(str) }
+
+priv fn library_after(dir: str, steps: Vec<Step>) -> (player.Model, u64) needs { Hosts, std.tasks.Tasks } fails { NoWindow, Dark, std.sys.IoError } {
+    let playback = mac_audio.Engine.new(.Fast)
+    defer mac_audio.Engine.close(move playback)
+    let scanner = Scanner.new()
+    defer Scanner.close(move scanner)
+    let clerk = Clerk.new()
+    defer Clerk.close(move clerk)
+    scope {
+        let a = fork { mac_audio.Engine.run(playback) }
+        defer std.tasks.Task.join_ok(move a)
+        defer playback.shutdown()
+        let b = fork { scanner.run() }
+        defer std.tasks.Task.join_ok(move b)
+        defer scanner.shutdown()
+        let c = fork { clerk.run() }
+        defer std.tasks.Task.join_ok(move c)
+        defer clerk.shutdown()
+        let crew = Crew { playback, scanner, clerk }
+        let (d, _) = reopen(.Offscreen, dir)?
+        for step in steps {
+            match step {
+                .Add(paths) => d.add(paths, false)
+                .Open(paths) => d.add(paths, true)
+                .Forget(path) => std.sys.Fs.remove(path)?
+            }
+            let _ = d.until(crew, 10000) { d => d.sweeping.is_none() && d.sweeps.is_empty() && d.opening.is_empty() }
+        }
+        d.linger(crew, 5)
+        let m = d.face.app.player.clone()
+        let loads = d.drawn.loads
+        d.finish(crew)
+        d.close()
+        (m, loads)
+    }
+}
+
+priv fn song(path: str, title: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_wav(path, player.Tags { title: title.clone() }, b"", 1500, 0, 220.0)?
+}
+
+priv fn titles(m: player.Model) -> str {
+    let all: Vec<str> = []
+    for t in m.library.tracks { all.push(player.title(t)) }
+    all.sort()
+    std.text.join(all, ", ")
+}
+
+test "Adding files, their folder and a folder inside it never lists a song twice" {
+    provide { std.sys.Host, mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.path.resolve(t.path())?
+        std.sys.Fs.make_dir_all("$home/music/inner")?
+        song("$home/music/one.wav", "One")?
+        song("$home/music/two.wav", "Two")?
+        song("$home/music/inner/three.wav", "Three")?
+        let (m, loads) = library_after("$home/data", [.Add(["$home/music/one.wav"])])?
+        assert titles(m) == "One" && loads == 0
+        let (m, _) = library_after("$home/data", [.Add(["$home/music/inner"]), .Add(["$home/music"]), .Add(["$home/music/two.wav", "$home/music/inner"])])?
+        assert titles(m) == "One, Three, Two"
+    }
+}
+
+test "Opening files plays them in the order given, and a removed file stays listed as missing" {
+    provide { std.sys.Host, mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.path.resolve(t.path())?
+        std.sys.Fs.make_dir_all("$home/music")?
+        song("$home/music/a.wav", "Alpha")?
+        song("$home/music/b.wav", "Beta")?
+        let (m, loads) = library_after("$home/data", [.Open(["$home/music/b.wav", "$home/music/a.wav"])])?
+        assert loads == 1
+        assert m.queue.base.len() == 2
+        let .Some(first) = player.position(m, m.queue.base[0].track) else { assert false; return }
+        assert player.title(m.library.tracks[first]) == "Beta"
+        let (m, _) = library_after("$home/data", [.Forget("$home/music/a.wav"), .Add(["$home/music"])])?
+        assert titles(m) == "Alpha, Beta"
+        for t in m.library.tracks { assert (t.fault is .Missing) == (player.title(t) == "Alpha") }
+    }
+}

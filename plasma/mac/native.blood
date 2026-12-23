@@ -19,6 +19,8 @@ extern service Shell {
     fn limit(host: u64, width: f32) = "plasma_mac_limit"
     fn fit(host: u64, mut frame: [f32], placed: bool) = "plasma_mac_fit"
     fn origin(host: u64, x: f32, y: f32) = "plasma_mac_origin"
+    fn open(path: [u8]) -> bool = "plasma_mac_open"
+    fn breathe(ms: u32) = "plasma_mac_breathe"
     fn full(host: u64) -> bool = "plasma_mac_full"
     fn pick(host: u64, folder: bool, root: i64) = "plasma_mac_pick"
     fn tell(host: u64, title: [u8], body: [u8]) = "plasma_mac_tell"
@@ -113,7 +115,7 @@ fn Mail.read(kind: i32, number: i64, text: str) -> Option<Mail> {
         5 => .Some(.Look(Look.read(number)))
         6 => .Some(.Shown(number != 0))
         7 => if media_key(number) is .Some(m) { .Some(.Player(m.clone())) } else { .None }
-        8 => .Some(.Player(.Seek(number.to_u64())))
+        8 => .Some(.Player(.Seek(std.num.max(number, 0).to_u64())))
         9 => .Some(.Volumes)
         10 => .Some(.Full(number != 0))
         _ => .None

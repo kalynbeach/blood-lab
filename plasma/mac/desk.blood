@@ -352,7 +352,7 @@ priv fn Desk.drop_film(mut d: Desk) needs { Hosts } {
     }
 }
 
-priv fn Desk.heard_ms(d: Desk) -> u64 {
+fn Desk.heard_ms(d: Desk) -> u64 {
     let .Some(h) = d.position else { return d.face.app.player.position_ms }
     if d.playing_now() { h.ms + (d.now_ns - h.at_ns) / 1000000 } else { h.ms }
 }

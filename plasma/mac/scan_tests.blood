@@ -1,0 +1,128 @@
+namespace mac
+
+priv fn sweep_of(home: str, extent: Extent) -> Sweep {
+    Sweep { root: player.Root { id: player.RootId { raw: 7 }, name: "Tapes", key: "folder:" }, home: home.clone(), extent: extent.clone() }
+}
+
+priv fn hear_all(sweep: Sweep) -> Vec<player.Event> needs { std.sys.Fs, std.sys.Clock, Bell, std.tasks.Tasks } {
+    let s = Scanner.new()
+    defer Scanner.close(move s)
+    let all: Vec<player.Event> = []
+    scope {
+        let work = fork { s.run() }
+        defer std.tasks.Task.join_ok(move work)
+        defer s.shutdown()
+        s.sweep(sweep.clone())
+        let end = std.sys.Clock.now() + 10000000000
+        let over = false
+        while !over && std.sys.Clock.now() < end {
+            if s.poll() is .Some(e) {
+                over = e is .ScanDone { .. } | .RootAccess { .. }
+                all.push(e.clone())
+            } else { std.sys.Clock.sleep(std.time.millis(1)) }
+        }
+    }
+    all
+}
+
+priv fn files_in(all: Vec<player.Event>) -> Vec<player.Found> {
+    let files: Vec<player.Found> = []
+    for e in all { if e is .Scanned { files: some, .. } { for f in some { files.push(f.clone()) } } }
+    files.sort_by { a, b => a.place.path.cmp(b.place.path) }
+    files
+}
+
+priv fn paths_in(all: Vec<player.Event>) -> str {
+    let names: Vec<str> = []
+    for f in files_in(all) { names.push(f.place.path.clone()) }
+    std.text.join(names, ", ")
+}
+
+priv fn tape(path: str, title: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_wav(path, player.Tags { title: title.clone(), artist: "Osei Lund", album: "Night Botany", track: 3 }, b"", 1200, 0, 200.0)?
+}
+
+test "a folder scan reads tags in every folder and leaves hidden files and links alone" {
+    provide { std.sys.Host, Bell, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = t.join("tapes")?
+        std.sys.Fs.make_dir_all("$home/a/b")?
+        std.sys.Fs.make_dir_all("$home/.secret")?
+        tape("$home/one.wav", "Moonflower")?
+        tape("$home/a/b/two.wav", "Fern Hill Blues")?
+        tape("$home/.secret/three.wav", "Hidden")?
+        std.sys.Fs.write_atomic("$home/broken.mp3", b"nothing playable")?
+        std.sys.Fs.write_atomic("$home/notes.txt", b"words")?
+        std.sys.Fs.symlink(home, "$home/a/loop")?
+        let all = hear_all(sweep_of(home, .Folder))
+        assert paths_in(all) == "a/b/two.wav, one.wav"
+        let one = files_in(all)[1].clone()
+        assert one.tags.title == "Moonflower" && one.tags.artist == "Osei Lund" && one.tags.track == 3
+        assert one.duration_ms == 1200 && one.kind is .Wav && !one.video
+        assert all[0] is .RootOpened(_)
+        assert all[all.len() - 1] is .ScanDone { unread: 1, .. }
+    }
+}
+
+test "a second scan trusts what it knows until the file changes" {
+    provide { std.sys.Host, Bell, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = t.path().clone()
+        tape("$home/one.wav", "Moonflower")?
+        let known = files_in(hear_all(sweep_of(home, .Folder)))
+        known[0].tags.title = "Known before"
+        let again = sweep_of(home, .Folder)
+        again.known = known.clone()
+        assert files_in(hear_all(again))[0].tags.title == "Known before"
+        std.sys.Fs.remove("$home/one.wav")?
+        tape("$home/one.wav", "Moonflower, second take")?
+        assert files_in(hear_all(again))[0].tags.title == "Moonflower, second take"
+    }
+}
+
+test "loose files are read alone and folders already in the library are skipped" {
+    provide { std.sys.Host, Bell, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = t.path().clone()
+        std.sys.Fs.make_dir_all("$home/kept")?
+        tape("$home/one.wav", "One")?
+        tape("$home/two.wav", "Two")?
+        tape("$home/kept/three.wav", "Three")?
+        assert paths_in(hear_all(sweep_of(home, .Files(["two.wav"])))) == "two.wav"
+        let sweep = sweep_of(home, .Folder)
+        sweep.taken = ["$home/kept"]
+        assert paths_in(hear_all(sweep)) == "one.wav, two.wav"
+    }
+}
+
+test "a folder that is gone asks to be opened again" {
+    provide { std.sys.Host, Bell, std.tasks.PoolTasks } {
+        let all = hear_all(sweep_of("/private/tmp/plasma-no-such-folder", .Folder))
+        assert all.len() == 1 && all[0] is .RootAccess { access: .Reopen, .. }
+    }
+}
+
+test "artwork comes out of the file, scaled, in the right colors" {
+    provide { std.sys.Host, Disk } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let pixels = Vec.zeroed_u8(1280 * 640 * 4)
+        for i in 0u64..1280 * 640 {
+            pixels[i * 4] = 20
+            pixels[i * 4 + 1] = 90
+            pixels[i * 4 + 2] = 200
+            pixels[i * 4 + 3] = 255
+        }
+        let png = t.join("cover.png")?
+        assert Disk.png(pixels, 1280, 640, std.bytes.of_str(png))
+        write_wav(t.join("one.wav")?, player.Tags { title: "One" }, std.sys.Fs.read(png)?, 1000, 0, 200.0)?
+        let .Some(p) = cover_of(t.join("one.wav")?) else { assert false; return }
+        assert p.w == 640 && p.h == 320 && p.rgba.len() == 640 * 320 * 4
+        let at = 4 * (640 * 160 + 320)
+        assert p.rgba[at] == 200 && p.rgba[at + 1] == 90 && p.rgba[at + 2] == 20 && p.rgba[at + 3] == 255
+        assert cover_of(png).is_none()
+    }
+}

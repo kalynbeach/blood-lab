@@ -1,0 +1,38 @@
+namespace mac
+
+priv fn key_event(code: i32, mods: u32) -> ui.engine.HostEvent { ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods, a: code, b: 0, t_ns: 0 } }
+
+test "letters from the Mac become what the app can act on" {
+    assert Mail.read(1, 7, "") is .Some(.Menu(.Play))
+    assert Mail.read(1, 27, "") is .Some(.Menu(.FullScreen))
+    assert Mail.read(1, 28, "").is_none() && Mail.read(1, 0, "").is_none() && Mail.read(99, 0, "").is_none()
+    assert Mail.read(2, 0, "/a\0/b") is .Some(.Picked { root: .None, paths }) && paths.len() == 2 && paths[1] == "/b"
+    assert Mail.read(2, 5, "/a") is .Some(.Picked { root: .Some(id), .. }) && id.raw == 5
+    assert Mail.read(5, 1, "") is .Some(.Look(look)) && look.dark && !look.reduced
+    assert Mail.read(7, 1, "") is .Some(.Player(.Toggle))
+    assert Mail.read(7, 2, "") is .Some(.Player(.Play))
+    assert Mail.read(7, 3, "") is .Some(.Player(.Pause))
+    assert Mail.read(8, -40, "") is .Some(.Player(.Seek(ms))) && ms == 0
+}
+
+test "command option arrows move five seconds and nothing else does" {
+    assert nudge(key_event(63234, 5)) == Option<i64>.Some(-5000)
+    assert nudge(key_event(63235, 5)) == Option<i64>.Some(5000)
+    assert nudge(key_event(63235, 1)).is_none()
+    assert nudge(key_event(63233, 5)).is_none()
+}
+
+test "Now Playing is told about jumps and not about ordinary progress" {
+    let track = player.TrackId { raw: 1 }
+    let then = NowPlaying { track, state: .Playing, duration_ms: 9000, at_ms: 1000, at_ns: 0 }
+    let later = then
+    later.at_ms = 3100
+    later.at_ns = 2000000000
+    assert !changed(.Some(then), .Some(later))
+    later.at_ms = 6000
+    assert changed(.Some(then), .Some(later))
+    let paused = then
+    paused.state = .Paused
+    assert changed(.Some(then), .Some(paused))
+    assert changed(.Some(then), .None) && changed(.None, .Some(then)) && !changed(.None, .None)
+}

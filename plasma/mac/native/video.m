@@ -92,25 +92,11 @@ int32_t plasma_mac_video_state(uint64_t video) {
     return v.seeking ? PLASMA_VIDEO_SEEKING : PLASMA_VIDEO_READY;
 }
 
-size_t plasma_mac_video_error(uint64_t video, uint8_t *out, size_t out_len) {
-    if (!video) return 0;
-    PlasmaVideo *v = video_of(video);
-    NSError *e = v.item.error ?: v.player.error;
-    if (!e && plasma_mac_video_state(video) != PLASMA_VIDEO_FAILED) return 0;
-    NSString *text = e ? [NSString stringWithFormat:@"%@ %ld", e.domain, (long)e.code] : @"no decodable video track";
-    NSData *d = [text dataUsingEncoding:NSUTF8StringEncoding];
-    size_t n = MIN(out_len, d.length);
-    memcpy(out, d.bytes, n);
-    return n;
-}
-
 uint64_t plasma_mac_video_size(uint64_t video) {
     if (!video) return 0;
     CGSize s = video_of(video).item.presentationSize;
     return ((uint64_t)llround(s.width) << 32) | (uint64_t)llround(s.height);
 }
-
-int64_t plasma_mac_video_duration_ns(uint64_t video) { return video ? time_ns(video_of(video).item.duration) : -1; }
 
 int32_t plasma_mac_video_play(uint64_t video, int64_t item_ns, uint64_t host_ns) {
     if (!video) return 0;

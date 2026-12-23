@@ -1,6 +1,6 @@
 namespace mac
 
-priv const DRIFT_NS: i64 = 80000000
+const DRIFT_MS: i64 = 80
 
 @derive(Copy, Eq)
 priv enum Reel { Loading, Ready, Seeking, Failed }
@@ -45,9 +45,11 @@ fn Film.follow(mut f: Film, heard_ms: u64) needs { FilmHost } {
         }
     }
     if !f.playing { return }
-    let want = heard_ms.to_i64() * 1000000
-    let drift = FilmHost.position_ns(f.handle, FilmHost.now_ns()) - want
-    if drift.abs() > DRIFT_NS { let _ = FilmHost.play(f.handle, want, FilmHost.now_ns()) }
+    if f.lag_ms(heard_ms).abs() > DRIFT_MS { let _ = FilmHost.play(f.handle, heard_ms.to_i64() * 1000000, FilmHost.now_ns()) }
+}
+
+fn Film.lag_ms(f: Film, heard_ms: u64) -> i64 needs { FilmHost } {
+    FilmHost.position_ns(f.handle, FilmHost.now_ns()) / 1000000 - heard_ms.to_i64()
 }
 
 fn Film.show(f: Film, mut window: ui.Window) -> Option<ui.Size> needs { FilmHost, ui.WindowHost, ui.MacUnsafeHost } {
