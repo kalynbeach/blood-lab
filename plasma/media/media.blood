@@ -5,7 +5,11 @@ pub struct Unreadable { pub reason: str }
 @derive(Copy, Eq)
 pub struct Span { pub at: u64, pub len: u64 }
 
-pub struct Cover { pub span: Span, pub mime: str }
+pub struct Cover { pub span: Span, pub mime: str, pub stuffed: bool }
+
+pub fn Cover.image(c: Cover, move read: Vec<u8>) -> Vec<u8> {
+    if c.stuffed { unsync(read).bytes } else { read }
+}
 
 pub struct Info {
     pub kind: player.Kind

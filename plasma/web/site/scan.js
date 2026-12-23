@@ -25,7 +25,8 @@ async function inspect(file) {
 async function artwork(file) {
   const cover = (await inspect(file))?.cover
   if (!cover || cover.at + cover.len > file.size || !cover.mime.startsWith('image/')) return postMessage(null)
-  const blob = file.slice(cover.at, cover.at + cover.len, cover.mime)
+  const read = new Uint8Array(await file.slice(cover.at, cover.at + cover.len).arrayBuffer())
+  const blob = new Blob([cover.stuffed ? read.filter((byte, i) => byte || read[i - 1] !== 255) : read], { type: cover.mime })
   const bitmap = await createImageBitmap(blob)
   const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height))
   const canvas = new OffscreenCanvas(Math.max(1, Math.round(bitmap.width * scale)), Math.max(1, Math.round(bitmap.height * scale)))

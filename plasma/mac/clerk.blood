@@ -58,7 +58,7 @@ fn cover_of(path: str) -> Option<Picture> needs { std.sys.Fs, Disk } {
         defer std.sys.Fs.close_quiet(move fd)
         let info = probe(fd, path, std.sys.Fs.size(fd)?)?
         let .Some(cover) = info.cover else { return .None }
-        scaled(std.sys.Fs.read_exact_at(fd, cover.span.at, cover.span.len)?)
+        scaled(cover.image(std.sys.Fs.read_exact_at(fd, cover.span.at, cover.span.len)?))
     } catch { std.sys.IoError { .. } | media.Unreadable { .. } => .None }
 }
 

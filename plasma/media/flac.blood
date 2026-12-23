@@ -35,7 +35,7 @@ priv fn flac(mut info: Info, b: [u8], id: u8, base: u64, len: u64) fails { Unrea
             if start > b.len() { return }
             let n = be(b, start - 4)
             if n > 0 && n <= len - start {
-                picture(mut info, b[start..std.num.min(start + n, b.len())], Span { at: base + start, len: n }, be(b, 0) == 3)
+                picture(mut info, b[start..std.num.min(start + n, b.len())], Span { at: base + start, len: n }, be(b, 0) == 3, false)
             }
         },
         _ => (),

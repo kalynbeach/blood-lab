@@ -92,12 +92,12 @@ priv fn genre(id: u64) -> str {
     if id < GENRES.len() { GENRES[id].clone() } else { "" }
 }
 
-priv fn picture(mut info: Info, b: [u8], span: Span, front: bool) {
+priv fn picture(mut info: Info, b: [u8], span: Span, front: bool, stuffed: bool) {
     if b.is_empty() || (!front && info.cover.is_some()) { return }
     let mime = if b.len() >= 2 && short(b, 0) == 0xffd8 { "image/jpeg" }
         else if has(b, 1, "PNG") { "image/png" }
         else if has(b, 0, "GIF8") { "image/gif" }
         else if has(b, 8, "WEBP") { "image/webp" }
         else { return }
-    info.cover = .Some(Cover { span, mime })
+    info.cover = .Some(Cover { span, mime, stuffed })
 }

@@ -15,12 +15,24 @@ priv fn id3_size(b: [u8]) -> u64 {
     10 + sync_size(b, 6) + footer
 }
 
-priv fn unsync(b: [u8]) -> Vec<u8> {
-    let bytes: Vec<u8> = []
+priv struct Unsynced { bytes: Vec<u8> = [], gaps: Vec<u64> = [] }
+
+priv fn unsync(b: [u8]) -> Unsynced {
+    let out = Unsynced {}
     for i in 0..b.len() {
-        if b[i] != 0 || i == 0 || b[i - 1] != 255 { bytes.push(b[i]) }
+        if b[i] != 0 || i == 0 || b[i - 1] != 255 { out.bytes.push(b[i]) } else { out.gaps.push(out.bytes.len()) }
     }
-    bytes
+    out
+}
+
+priv fn on_disk(gaps: [u64], at: u64) -> u64 {
+    let lo = 0u64
+    let hi = gaps.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if gaps[mid] <= at { lo = mid + 1 } else { hi = mid }
+    }
+    at + lo
 }
 
 priv fn read_id3(mut info: Info, b: [u8], at: u64) {
@@ -29,13 +41,13 @@ priv fn read_id3(mut info: Info, b: [u8], at: u64) {
     let data = b[10..10 + sync_size(b, 6)]
     if b[3] < 4 && b[5] & 128 != 0 {
         let decoded = unsync(data)
-        id3_frames(mut info, decoded, at + 10, b[3], b[5], data)
+        id3_frames(mut info, decoded.bytes, at + 10, b[3], b[5], decoded.gaps)
     } else {
-        id3_frames(mut info, data, at + 10, b[3], b[5], b"")
+        id3_frames(mut info, data, at + 10, b[3], b[5], [])
     }
 }
 
-priv fn id3_frames(mut info: Info, b: [u8], base: u64, version: u8, flags: u8, original: [u8]) {
+priv fn id3_frames(mut info: Info, b: [u8], base: u64, version: u8, flags: u8, gaps: [u64]) {
     let pos = 0u64
     if flags & 64 != 0 {
         if version == 2 || b.len() < 4 { return }
@@ -69,13 +81,13 @@ priv fn id3_frames(mut info: Info, b: [u8], base: u64, version: u8, flags: u8, o
         if id == "APIC" || id == "PIC" {
             if stuffed {
                 let decoded = unsync(data)
-                id3_picture(mut info, decoded, base + start, version, data, 0)
+                id3_picture(mut info, decoded.bytes, base + start, version, decoded.gaps, 0)
             } else {
-                id3_picture(mut info, data, base, version, original, start)
+                id3_picture(mut info, data, base, version, gaps, start)
             }
         } else if id.starts_with("T") && id != "TXXX" && id != "TXX" && n <= WINDOW {
             if stuffed {
-                let decoded = unsync(data)
+                let decoded = unsync(data).bytes
                 tag(mut info.tags, id, text(decoded[1..], decoded[0]))
             } else {
                 tag(mut info.tags, id, text(data[1..], data[0]))
@@ -84,7 +96,7 @@ priv fn id3_frames(mut info: Info, b: [u8], base: u64, version: u8, flags: u8, o
     }
 }
 
-priv fn id3_picture(mut info: Info, b: [u8], base: u64, version: u8, raw: [u8], offset: u64) {
+priv fn id3_picture(mut info: Info, b: [u8], base: u64, version: u8, gaps: [u64], offset: u64) {
     let pos = if version == 2 { 4u64 } else { std.bytes.find_byte(b, 1, b.len(), 0) + 1 }
     if pos >= b.len() { return }
     let front = b[pos] == 3
@@ -96,18 +108,9 @@ priv fn id3_picture(mut info: Info, b: [u8], base: u64, version: u8, raw: [u8], 
         pos = std.bytes.find_byte(b, pos, b.len(), 0) + 1
     }
     if pos >= b.len() { return }
-    let start = offset + pos
-    if !raw.is_empty() {
-        let physical = 0u64
-        for _ in 0..start {
-            if physical >= raw.len() { return }
-            physical += 1
-            if physical < raw.len() && raw[physical - 1] == 255 && raw[physical] == 0 { physical += 1 }
-        }
-        start = physical
-        if b.len() - pos > raw.len() - start || !std.bytes.eq(b[pos..], raw[start..start + b.len() - pos]) { return }
-    }
-    picture(mut info, b[pos..], Span { at: base + start, len: b.len() - pos }, front)
+    let start = on_disk(gaps, offset + pos)
+    let len = on_disk(gaps, offset + b.len() - 1) + 1 - start
+    picture(mut info, b[pos..], Span { at: base + start, len }, front, len > b.len() - pos)
 }
 
 priv fn id3_v1(mut t: player.Tags, b: [u8]) {

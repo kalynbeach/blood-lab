@@ -152,7 +152,7 @@ priv fn ilst(mut p: Parser, b: [u8], list: Atom, unedited: u64) {
         if field.end < field.start + 8 { continue }
         let data = b[field.start + 8..field.end]
         if has(b, item.key, "covr") {
-            picture(mut p.info, data, Span { at: p.span.at + field.start + 8, len: data.len() }, false)
+            picture(mut p.info, data, Span { at: p.span.at + field.start + 8, len: data.len() }, false, false)
         } else if has(b, item.key, "trkn") && data.len() >= 4 {
             p.info.tags.track = short(data, 2).to_u32()
         } else if has(b, item.key, "disk") && data.len() >= 4 {

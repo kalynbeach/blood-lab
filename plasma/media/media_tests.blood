@@ -172,3 +172,53 @@ test "A FLAC picture reports its full on-disk span without reading the whole ima
     let .Some(cover) = info.cover else { fail bad("Missing cover") }
     assert cover.span == Span { at: 78, len: 1_000_000 }
 }
+
+priv fn stuff(b: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..b.len() {
+        out.push(b[i])
+        if b[i] == 255 && (i + 1 == b.len() || b[i + 1] >= 224 || b[i + 1] == 0) { out.push(0) }
+    }
+    out
+}
+
+priv fn push_size(mut b: std.bytes.Bytes, n: u64) {
+    for i in 0u64..4 { b.push_byte(((n >> (7 * (3 - i))) & 127).to_u8()) }
+}
+
+priv fn push_picture(mut b: std.bytes.Bytes, version: u8, kind: u8, image: [u8]) {
+    let body = std.bytes.Bytes.new()
+    body.push_bytes([0, 0, kind, 0])
+    body.push_bytes(image)
+    b.push_str("APIC")
+    if version == 3 {
+        b.push_u32_be(body.len().to_u32())
+        b.push_u16_be(0)
+        b.push_bytes(body.view_of())
+    } else {
+        let data = stuff(body.view_of())
+        push_size(mut b, data.len())
+        b.push_u16_be(2)
+        b.push_bytes(data)
+    }
+}
+
+test "an unsynchronised cover is found on disk and decodes to the original image" {
+    let image: Vec<u8> = [255, 216, 255, 224, 0, 0, 7, 255, 0, 9, 255, 217]
+    for version in [3u8, 4] {
+        let frames = std.bytes.Bytes.new()
+        push_picture(mut frames, version, 4, [255, 216, 255, 0, 255, 0, 1])
+        push_picture(mut frames, version, 3, image)
+        let body = if version == 3 { stuff(frames.view_of()) } else { frames.view_of().to_vec() }
+        let b = std.bytes.Bytes.new()
+        b.push_str("ID3")
+        b.push_bytes([version, 0, 128])
+        push_size(mut b, body.len())
+        b.push_bytes(body)
+        b.push_u32_be(0xfffb1400)
+        b.resize(b.len() + 92, 0)
+        let .Some(cover) = probe_bytes(b.view_of())?.cover else { fail bad("Missing cover") }
+        assert cover.stuffed
+        assert cover.image(b.view_of()[cover.span.at..cover.span.at + cover.span.len].to_vec()) == image
+    }
+}

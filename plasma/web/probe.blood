@@ -19,7 +19,7 @@ priv struct Facts {
 }
 
 @derive(std.Json)
-priv struct Picture { at: u64, len: u64, mime: str }
+priv struct Picture { at: u64, len: u64, mime: str, stuffed: bool }
 
 @derive(std.Json)
 priv struct File { path: str, bytes: u64, modified: u64, facts: Facts }
@@ -63,7 +63,7 @@ pub fn step(handle: u64, data: [u8]) -> u64 {
         .Done(info) => {
             let cover: Option<Picture> = match move info.cover {
                 .None => .None
-                .Some(c) => .Some(Picture { at: c.span.at, len: c.span.len, mime: move c.mime })
+                .Some(c) => .Some(Picture { at: c.span.at, len: c.span.len, mime: move c.mime, stuffed: c.stuffed })
             }
             let t = move info.tags
             response(std.json.encode(Facts {
