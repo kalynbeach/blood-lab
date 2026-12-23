@@ -45,12 +45,6 @@ export function library({ roots, handles, notify, warning }) {
     if (worker || !queue.length) return
     const { folder, entries, handle } = queue.shift()
     const { root, key } = folder
-    folders.set(root, folder)
-    permission.set(root, 'granted')
-    if (handle) handles.set(key, handle)
-    else handles.delete(key)
-    if (entries) session.set(root, entries)
-    else session.delete(root)
     worker = new Worker('./scan.js', { type: 'module' })
     worker.onmessage = ({ data }) => {
       if (data.type === 'Interrupted') return worker.onerror()
@@ -67,18 +61,33 @@ export function library({ roots, handles, notify, warning }) {
       warning('The folder scan stopped. Reopen the folder to try again.')
     }
     notify({ type: 'Opened', ...folder })
-    worker.postMessage({ handle, entries })
+    worker.postMessage({ handle, entries, loose: key.startsWith('files:') })
   }
 
-  async function add(name, entries, handle, known, loose = false) {
+  async function add(name, entries, handle, known) {
     if (handle && !known) {
       for (const folder of folders.values()) {
         const other = handles.get(folder.key)
         if (other && await other.isSameEntry(handle).catch(() => false)) { known = folder; break }
       }
     }
-    const key = (loose ? 'files:' : 'folder:') + crypto.randomUUID()
-    const folder = known ? { ...known, name } : { name, root: next++, key }
+    scan(known ? { ...known, name } : { name, root: next++, key: 'folder:' + crypto.randomUUID() }, entries, handle)
+  }
+  function addFiles(files) {
+    const folder = [...folders.values()].find(folder => folder.key.startsWith('files:'))
+      ?? { name: 'Files', root: next++, key: 'files:' + crypto.randomUUID() }
+    const entries = new Map(session.get(folder.root))
+    for (const file of files) entries.set(file.size + '-' + file.lastModified + '/' + file.name, file)
+    scan(folder, entries, null)
+  }
+  function scan(folder, entries, handle) {
+    const { root, key } = folder
+    folders.set(root, folder)
+    permission.set(root, 'granted')
+    if (handle) handles.set(key, handle)
+    else handles.delete(key)
+    if (entries) session.set(root, entries)
+    else session.delete(root)
     queue.push({ folder, entries, handle })
     start()
   }
@@ -90,8 +99,9 @@ export function library({ roots, handles, notify, warning }) {
     picker.onchange = () => {
       const files = [...picker.files]
       if (!files.length) return
-      const name = directory ? files[0].webkitRelativePath.split('/')[0] : 'Files'
-      add(name, new Map(files.map(file => [directory ? file.webkitRelativePath.slice(name.length + 1) : file.name, file])), null, known, !directory)
+      if (!directory) return addFiles(files)
+      const name = files[0].webkitRelativePath.split('/')[0]
+      add(name, new Map(files.map(file => [file.webkitRelativePath.slice(name.length + 1), file])), null, known)
     }
     picker.click()
   }
@@ -108,7 +118,7 @@ export function library({ roots, handles, notify, warning }) {
     const folder = folders.get(root)
     if (!folder) return
     const handle = handles.get(folder.key)
-    if (!handle) return folder.key.startsWith('files:') ? input(false, folder) : choose(folder)
+    if (!handle) return folder.key.startsWith('files:') ? input(false) : choose(folder)
     try {
       if (await handle.requestPermission(read) === 'granted') return add(folder.name, null, handle, folder)
     } catch {}
@@ -144,7 +154,7 @@ export function library({ roots, handles, notify, warning }) {
       entry: item.webkitGetAsEntry?.(),
       file: item.getAsFile(),
     }))
-    const loose = new Map()
+    const loose = []
     for (const item of items) {
       const handle = await item.handle
       if (handle?.kind === 'directory') await add(handle.name, null, handle)
@@ -156,9 +166,9 @@ export function library({ roots, handles, notify, warning }) {
         } catch {
           warning('This folder could not be read. Try choosing it again.')
         }
-      } else if (item.file) loose.set(item.file.name, item.file)
+      } else if (item.file) loose.push(item.file)
     }
-    if (loose.size) add('Files', loose, null, null, true)
+    if (loose.length) addFiles(loose)
   })
   return { check, resolve, cancel, reconnect, choose, files: () => input(false) }
 }

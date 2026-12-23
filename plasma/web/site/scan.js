@@ -37,7 +37,7 @@ async function artwork(file) {
   postMessage({ image, preview }, [image])
 }
 
-async function scan({ handle, entries }) {
+async function scan({ handle, entries, loose }) {
   let unread = 0, seen = 0, folder = '', files = [], last = 0
   function report() {
     postMessage({ type: 'Batch', seen, folder, files })
@@ -54,7 +54,7 @@ async function scan({ handle, entries }) {
       unread++
     }
     seen++
-    folder = path.slice(0, Math.max(0, path.lastIndexOf('/')))
+    folder = loose ? '' : path.slice(0, Math.max(0, path.lastIndexOf('/')))
     if (seen === 1 || files.length >= 32 || performance.now() - last > 100) report()
   }
   async function walk(directory, prefix) {
