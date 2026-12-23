@@ -1,11 +1,14 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 @interface PlasmaSource : NSObject
 @property(nonatomic) ExtAudioFileRef file;
 @property(nonatomic) double rate;
 @property(nonatomic) int64_t length;
+@property(nonatomic) int64_t remaining;
 @property(nonatomic) AVAssetReader *reader;
 @property(nonatomic) AVAssetReaderTrackOutput *output;
 @property(nonatomic) CMSampleBufferRef pending;
@@ -22,6 +25,41 @@
     [_reader cancelReading];
 }
 @end
+
+static void trim_mp3(PlasmaSource *s, NSURL *url, SInt64 frames, UInt32 packet) {
+    AudioFileID file;
+    UInt32 size = sizeof(file);
+    if (!packet || ExtAudioFileGetProperty(s.file, kExtAudioFileProperty_AudioFile, &size, &file)) return;
+    AudioFilePacketTableInfo table;
+    size = sizeof(table);
+    if (!AudioFileGetProperty(file, kAudioFilePropertyPacketTableInfo, &size, &table)) return;
+    SInt64 offset;
+    size = sizeof(offset);
+    if (AudioFileGetProperty(file, kAudioFilePropertyDataOffset, &size, &offset) || offset <= 0) return;
+    uint8_t header[2048];
+    size_t length = MIN((uint64_t)offset, sizeof(header));
+    int fd = open(url.fileSystemRepresentation, O_RDONLY);
+    if (fd < 0) return;
+    ssize_t n = pread(fd, header, length, offset - length);
+    close(fd);
+    if (n != (ssize_t)length) return;
+    for (size_t i = 0; i + 12 <= length; ++i) {
+        const uint8_t *tag = header + i;
+        if (memcmp(tag, "Info", 4) && memcmp(tag, "Xing", 4)) continue;
+        uint32_t flags = OSReadBigInt32(tag, 4);
+        if (!(flags & 1) || (flags & ~15u) || (int64_t)OSReadBigInt32(tag, 8) * packet != frames) continue;
+        size_t base = i + 12 + ((flags & 2) ? 4 : 0) + ((flags & 4) ? 100 : 0) + ((flags & 8) ? 4 : 0);
+        if (base + 24 > length || (memcmp(header + base, "LAME", 4) && memcmp(header + base, "Lavc", 4))) continue;
+        const uint8_t *p = header + base + 21;
+        int delay = (p[0] << 4) | (p[1] >> 4);
+        int padding = ((p[1] & 15) << 8) | p[2];
+        if (delay + padding >= frames) return;
+        s.skip = llround(delay * 48000.0 / s.rate);
+        s.length = llround((frames - delay - padding) * 48000.0 / s.rate);
+        s.remaining = MAX(0, s.length - s.start);
+        return;
+    }
+}
 
 static BOOL open_audio(PlasmaSource *s, NSURL *url) {
     ExtAudioFileRef file;
@@ -52,6 +90,8 @@ static BOOL open_audio(PlasmaSource *s, NSURL *url) {
     }
     s.rate = src.mSampleRate;
     s.length = llround(frames * 48000.0 / s.rate);
+    s.remaining = -1;
+    if (src.mFormatID == kAudioFormatMPEGLayer3) trim_mp3(s, url, frames, src.mFramesPerPacket);
     return s.length >= 0;
 }
 
@@ -123,10 +163,21 @@ int64_t plasma_audio_read(uint64_t handle, float *out, size_t out_len) {
     @autoreleasepool {
         PlasmaSource *a = (__bridge PlasmaSource *)(void *)handle;
         if (a.file) {
-            UInt32 frames = (UInt32)(out_len / 2);
-            AudioBufferList list = {1, {{2, frames * 8, out}}};
-            if (ExtAudioFileRead(a.file, &frames, &list)) return -1;
-            return frames;
+            if (!out_len || !a.remaining) return 0;
+            for (;;) {
+                UInt32 frames = (UInt32)(out_len / 2);
+                if (a.skip) frames = MIN(frames, a.skip);
+                else if (a.remaining > 0) frames = MIN(frames, a.remaining);
+                AudioBufferList list = {1, {{2, frames * 8, out}}};
+                if (ExtAudioFileRead(a.file, &frames, &list)) return -1;
+                if (!frames) return 0;
+                if (a.skip) {
+                    a.skip -= frames;
+                    continue;
+                }
+                if (a.remaining > 0) a.remaining -= frames;
+                return frames;
+            }
         }
         size_t want = out_len / 2, got = 0;
         while (got < want) {
