@@ -65,7 +65,7 @@ priv fn Desk.walk_modes(mut d: Desk, crew: Crew, mut r: Report) needs { Hosts } 
 }
 
 priv fn Desk.rest_check(mut d: Desk, crew: Crew, mut r: Report, name: str) needs { Hosts } {
-    let calm = d.until(crew, 20000) { d => !d.lively() && !d.saving && d.unsaved_ns.is_none() }
+    let calm = d.until(crew, 20000) { d => !d.lively() && !d.unsaved() }
     d.linger(crew, 10)
     let before = d.drawn
     d.linger(crew, 100)
@@ -246,7 +246,7 @@ fn smoke(dir: str, folder: str, temp: str, crew: Crew, move r: Report) -> Report
     d.linger(crew, 20)
     d.meet(ui.engine.HostEvent { kind: ui.engine.EV_QUIT, mods: 1, a: 0, b: 0, t_ns: 0 })
     r.note("quit", d.quit, "left ${d.face.app.player.position_ms} ms into the first track")
-    d.finish(crew)
+    r.note("save before quitting", d.finish(crew), "${d.kept} of ${d.edits} changes on disk")
     d.close()
     window_check(dir, "$temp/opened", crew, mut r)?
     r
@@ -270,7 +270,7 @@ fn relaunch(dir: str, crew: Crew, move r: Report) -> Report needs { Hosts, Live 
     d.film_check(crew, mut r)
     d.say(.Stop)
     d.rest_check(crew, mut r, "idle when stopped")
-    d.finish(crew)
+    let _ = d.finish(crew)
     d.close()
     r
 }

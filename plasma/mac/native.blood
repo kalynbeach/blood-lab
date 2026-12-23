@@ -25,6 +25,8 @@ extern service Shell {
     fn breathe(ms: u32) = "plasma_mac_breathe"
     fn full(host: u64) -> bool = "plasma_mac_full"
     fn pick(host: u64, folder: bool, root: i64) = "plasma_mac_pick"
+    fn ask(title: [u8], body: [u8], yes: [u8], no: [u8]) -> bool = "plasma_mac_ask"
+    fn forward() = "plasma_mac_forward"
     fn tell(host: u64, title: [u8], body: [u8]) = "plasma_mac_tell"
     fn reveal(path: [u8]) = "plasma_mac_reveal"
     fn media() = "plasma_mac_media"

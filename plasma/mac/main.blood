@@ -20,10 +20,25 @@ priv fn arguments() -> Vec<str> needs { std.sys.Env } {
     all
 }
 
-priv fn go(errand: Errand) -> Option<Report> needs { Hosts, Live, std.sys.Env, std.tasks.Tasks } fails { NoWindow, Dark, std.sys.IoError } {
+priv fn go(errand: Errand) -> Option<Report> needs { Hosts, Live, std.sys.Env, std.tasks.Tasks } fails { Taken, NoWindow, Dark, std.sys.IoError } {
     if errand is .Serve(paths) {
         let .Some(home) = std.sys.Env.var_non_empty("HOME") else { fail NoWindow { reason: "HOME is not set" } }
-        return run("$home/Library/Application Support/Plasma", .Serve(paths.clone()))?
+        let dir = "$home/Library/Application Support/Plasma"
+        return try { run(dir, .Serve(paths.clone()))? } catch {
+            Taken {} => {
+                let taken = Question { title: "Plasma is already open", body: "Only one copy of Plasma can use your library at a time, so this one will close.", yes: "OK" }
+                let _ = taken.ask()
+                Shell.forward()
+                fail Taken {}
+            }
+            std.sys.IoError { kind, path } => {
+                let blocked = Question { title: "Plasma can’t open its library", body: "“${std.path.file_name(path) ?? path}” could not be used: ${kind.message()}. No library file was overwritten. Plasma keeps its library in $dir.", yes: "Quit" }
+                let _ = blocked.ask()
+                fail std.sys.io(kind, path)
+            }
+            NoWindow { reason } => fail NoWindow { reason }
+            Dark { reason } => fail Dark { reason }
+        }
     }
     let temp = "/private/tmp/plasma-${std.os.current_pid()}-${wall_ms()}"
     std.sys.Fs.make_dir_all(temp)?
@@ -51,6 +66,7 @@ pub fn main() -> u8 {
             std.sys.Stdio.write_out(std.bytes.of_str("${std.json.encode(report)}\n"))?
             if report.ok { 0 } else { 1 }
         } catch {
+            Taken {} => { std.sys.Stdio.eprintln("plasma: another copy of Plasma is already open"); 1 }
             NoWindow { reason } => { std.sys.Stdio.eprintln("plasma: $reason"); 1 }
             Dark { reason } => { std.sys.Stdio.eprintln("plasma: $reason"); 1 }
             std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("plasma: could not use $path"); 1 }

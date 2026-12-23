@@ -40,8 +40,12 @@ fn Desk.wake(mut d: Desk) needs { Hosts } {
     d.face.out.push(.Equalize(s.eq))
 }
 
-fn Desk.finish(mut d: Desk, crew: Crew) needs { Hosts } {
-    if d.unsaved_ns.is_some() || d.face.app.player.queue.current.is_some() { d.save_now(crew.clerk) }
+fn Desk.finish(mut d: Desk, crew: Crew) -> bool needs { Hosts } {
+    d.await_save(crew.clerk)
+    d.edit()
+    d.save_now(crew.clerk)
+    d.await_save(crew.clerk)
+    !d.unsaved()
 }
 
 struct Loop { slot: u64, events: buf<ui.engine.HostEvent> }

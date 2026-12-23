@@ -31,6 +31,8 @@ fn Clerk.ask(c: Clerk, move chore: Chore) { let _ = c.chores.try_send(move chore
 
 fn Clerk.poll(c: Clerk) -> Option<Done> { c.done.try_recv().ok() }
 
+fn Clerk.wait(c: Clerk) -> Option<Done> { (try c.done.recv()).ok() }
+
 fn Clerk.shutdown(c: Clerk) { c.chores.close() }
 
 fn Clerk.run(c: view Clerk) needs { std.sys.Fs, Disk, Bell } {

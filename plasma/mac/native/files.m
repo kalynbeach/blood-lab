@@ -84,6 +84,31 @@ void plasma_mac_tell(uint64_t host, const uint8_t *title, size_t titleLength, co
     [alert beginSheetModalForWindow:plasma_window(host) completionHandler:nil];
 }
 
+bool plasma_mac_ask(const uint8_t *title, size_t titleLength, const uint8_t *body, size_t bodyLength, const uint8_t *yes, size_t yesLength, const uint8_t *no, size_t noLength) {
+    @autoreleasepool {
+        NSApplication.sharedApplication.activationPolicy = NSApplicationActivationPolicyRegular;
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = plasma_text(title, titleLength);
+        alert.informativeText = plasma_text(body, bodyLength);
+        [alert addButtonWithTitle:plasma_text(yes, yesLength)];
+        if (noLength) [alert addButtonWithTitle:plasma_text(no, noLength)];
+        [NSApp activate];
+        return [alert runModal] == NSAlertFirstButtonReturn;
+    }
+}
+
+void plasma_mac_forward(void) {
+    NSString *name = NSBundle.mainBundle.bundleIdentifier;
+    if (!name) return;
+    NSRunningApplication *self = NSRunningApplication.currentApplication;
+    for (NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:name]) {
+        if ([app isEqual:self]) continue;
+        [NSApp yieldActivationToApplication:app];
+        [app activateFromApplication:self options:0];
+        return;
+    }
+}
+
 bool plasma_mac_png(const uint8_t *bgra, size_t length, uint32_t w, uint32_t h, const uint8_t *path, size_t pathLength) {
     @autoreleasepool {
         if (!w || !h || length < (size_t)w * h * 4) return false;

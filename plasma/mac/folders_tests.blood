@@ -1,8 +1,20 @@
 namespace mac
 
-priv enum Step { Add(Vec<str>), Open(Vec<str>), Forget(str) }
+priv enum Step {
+    Add(Vec<str>)
+    Open(Vec<str>)
+    Forget(str)
+    Volume(f32)
+    Block
+    Unblock
+    Interrupt
+    Film
+    Stall
+}
 
-priv fn library_after(dir: str, steps: Vec<Step>) -> (player.Model, u64) needs { Hosts, std.tasks.Tasks } fails { NoWindow, Dark, std.sys.IoError } {
+priv struct Seen { model: player.Model, loads: u64, sweeps: u64 = 0, heard_ms: u64 = 0, saved: bool = false }
+
+priv fn library_after(dir: str, steps: Vec<Step>) -> Seen needs { Hosts, std.tasks.Tasks } fails { NoWindow, Dark, std.sys.IoError } {
     let playback = mac_audio.Engine.new(.Fast)
     defer mac_audio.Engine.close(move playback)
     let scanner = Scanner.new()
@@ -21,20 +33,50 @@ priv fn library_after(dir: str, steps: Vec<Step>) -> (player.Model, u64) needs {
         defer clerk.shutdown()
         let crew = Crew { playback, scanner, clerk }
         let (d, _) = reopen(.Offscreen, dir)?
+        let seen = Seen { model: player.Model {}, loads: 0 }
         for step in steps {
             match step {
                 .Add(paths) => d.add(paths, false)
                 .Open(paths) => d.add(paths, true)
                 .Forget(path) => std.sys.Fs.remove(path)?
+                .Volume(v) => d.say(.Volume(v))
+                .Block => {
+                    std.sys.Fs.make_dir_all("$dir/library-draft/full")?
+                    let _ = d.until(crew, 5000) { d => d.face.app.player.notice is .Some(.Full) }
+                }
+                .Unblock => std.sys.Fs.remove_tree("$dir/library-draft")?
+                .Interrupt => {
+                    d.face.app.player.scan = .Some(player.Scan { root: d.face.app.player.library.roots[0].id, seen: 1 })
+                    d.face.out.push(.Save)
+                }
+                .Film => {
+                    let t = d.face.app.player.library.tracks[0].clone()
+                    d.say(.Start { source: .Music, rows: [player.Item { track: t.id }], at: 0 })
+                    d.face.out.clear()
+                    d.face.out.push(.Load(player.Load { item: player.Item { track: t.id }, place: t.file.place.clone(), video: true, at_ms: 0, play: true }))
+                    let _ = d.until(crew, 5000) { d => !d.playing_now() }
+                }
+                .Stall => {
+                    let id = d.face.app.player.library.tracks[0].id
+                    d.face.app.player.transport = .Playing
+                    d.tick()
+                    d.position = .Some(Heard { track: id, ms: 0, heard_ms: 0, at_ns: d.now_ns })
+                    std.sys.Clock.sleep(std.time.millis(400))
+                    d.turn(crew)
+                    seen.heard_ms = d.heard_ms()
+                    d.face.app.player.transport = .Stopped
+                }
             }
+            if step is .Volume(_) { continue }
+            seen.sweeps = std.num.max(seen.sweeps, d.sweeps.len())
             let _ = d.until(crew, 10000) { d => d.sweeping.is_none() && d.sweeps.is_empty() && d.opening.is_empty() }
         }
-        d.linger(crew, 5)
-        let m = d.face.app.player.clone()
-        let loads = d.drawn.loads
-        d.finish(crew)
+        if steps.is_empty() || !(steps[steps.len() - 1] is .Volume(_)) { d.linger(crew, 5) }
+        seen.model = d.face.app.player.clone()
+        seen.loads = d.drawn.loads
+        seen.saved = d.finish(crew)
         d.close()
-        (m, loads)
+        seen
     }
 }
 
@@ -58,10 +100,10 @@ test "Adding files, their folder and a folder inside it never lists a song twice
         song("$home/music/one.wav", "One")?
         song("$home/music/two.wav", "Two")?
         song("$home/music/inner/three.wav", "Three")?
-        let (m, loads) = library_after("$home/data", [.Add(["$home/music/one.wav"])])?
-        assert titles(m) == "One" && loads == 0
-        let (m, _) = library_after("$home/data", [.Add(["$home/music/inner"]), .Add(["$home/music"]), .Add(["$home/music/two.wav", "$home/music/inner"])])?
-        assert titles(m) == "One, Three, Two"
+        let first = library_after("$home/data", [.Add(["$home/music/one.wav"])])?
+        assert titles(first.model) == "One" && first.loads == 0
+        let all = library_after("$home/data", [.Add(["$home/music/inner"]), .Add(["$home/music"]), .Add(["$home/music/two.wav", "$home/music/inner"])])?
+        assert titles(all.model) == "One, Three, Two"
     }
 }
 
@@ -73,13 +115,111 @@ test "Opening files plays them in the order given, and a removed file stays list
         std.sys.Fs.make_dir_all("$home/music")?
         song("$home/music/a.wav", "Alpha")?
         song("$home/music/b.wav", "Beta")?
-        let (m, loads) = library_after("$home/data", [.Open(["$home/music/b.wav", "$home/music/a.wav"])])?
-        assert loads == 1
+        let opened = library_after("$home/data", [.Open(["$home/music/b.wav", "$home/music/a.wav"])])?
+        let m = opened.model
+        assert opened.loads == 1
         assert m.queue.base.len() == 2
         let .Some(first) = player.position(m, m.queue.base[0].track) else { assert false; return }
         assert player.title(m.library.tracks[first]) == "Beta"
-        let (m, _) = library_after("$home/data", [.Forget("$home/music/a.wav"), .Add(["$home/music"])])?
+        let m = library_after("$home/data", [.Forget("$home/music/a.wav"), .Add(["$home/music"])])?.model
         assert titles(m) == "Alpha, Beta"
         for t in m.library.tracks { assert (t.fault is .Missing) == (player.title(t) == "Alpha") }
+    }
+}
+
+test "A folder inside another, chosen first in the same import, lists its songs once" {
+    provide { std.sys.Host, mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.path.resolve(t.path())?
+        std.sys.Fs.make_dir_all("$home/music/inner")?
+        song("$home/music/one.wav", "One")?
+        song("$home/music/inner/two.wav", "Two")?
+        assert titles(library_after("$home/a", [.Add(["$home/music/inner", "$home/music"])])?.model) == "One, Two"
+        assert titles(library_after("$home/b", [.Add(["$home/music/inner/two.wav", "$home/music"])])?.model) == "One, Two"
+    }
+}
+
+test "A song and the links to it are one row" {
+    provide { std.sys.Host, mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.path.resolve(t.path())?
+        std.sys.Fs.make_dir_all("$home/music/inner")?
+        song("$home/music/one.wav", "One")?
+        song("$home/two.wav", "Two")?
+        std.sys.Fs.symlink("$home/music/one.wav", "$home/music/a.wav")?
+        std.sys.Fs.symlink("$home/two.wav", "$home/music/b.wav")?
+        std.sys.Fs.symlink("$home/two.wav", "$home/music/inner/c.wav")?
+        assert titles(library_after("$home/a", [.Add(["$home/music"])])?.model) == "One, Two"
+        assert titles(library_after("$home/b", [.Add(["$home/two.wav"]), .Add(["$home/music"])])?.model) == "One, Two"
+    }
+}
+
+test "Opening many files from a known folder reads it once and plays them all" {
+    provide { std.sys.Host, mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.path.resolve(t.path())?
+        std.sys.Fs.make_dir_all("$home/music/inner")?
+        let names: Vec<str> = []
+        for i in 0..8 {
+            names.push("$home/music/$i.wav")
+            song(names[i], "Song $i")?
+        }
+        let _ = library_after("$home/data", [.Add(["$home/music"])])?
+        let opened = library_after("$home/data", [.Open(names)])?
+        assert opened.sweeps == 1 && opened.model.queue.base.len() == 8 && opened.loads == 1
+    }
+}
+
+test "A scan cut short by quitting finishes at the next launch" {
+    provide { std.sys.Host, mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.path.resolve(t.path())?
+        std.sys.Fs.make_dir_all("$home/music/inner")?
+        song("$home/music/one.wav", "One")?
+        let _ = library_after("$home/data", [.Add(["$home/music"]), .Interrupt])?
+        song("$home/music/two.wav", "Two")?
+        let m = library_after("$home/data", [.Add([])])?.model
+        assert m.scan.is_none() && titles(m) == "One, Two"
+    }
+}
+
+test "The last change before quitting is saved, even after a failed save" {
+    provide { std.sys.Host, mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.path.resolve(t.path())?
+        std.sys.Fs.make_dir_all("$home/music/inner")?
+        assert library_after("$home/data", [.Volume(0.25)])?.saved
+        assert library_after("$home/data", [])?.model.settings.volume == 0.25
+        assert !library_after("$home/data", [.Volume(0.4), .Block])?.saved
+        assert library_after("$home/data", [.Volume(0.5), .Block, .Unblock])?.saved
+        assert library_after("$home/data", [])?.model.settings.volume == 0.5
+    }
+}
+
+test "A film without a picture is reported and stops" {
+    provide { std.sys.Host, mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.path.resolve(t.path())?
+        std.sys.Fs.make_dir_all("$home/music/inner")?
+        song("$home/music/one.wav", "One")?
+        let m = library_after("$home/data", [.Add(["$home/music"]), .Film])?.model
+        assert m.library.tracks[0].fault is .Unsupported && !(m.transport is .Playing)
+    }
+}
+
+test "The picture waits when the sound stalls" {
+    provide { std.sys.Host, mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.path.resolve(t.path())?
+        std.sys.Fs.make_dir_all("$home/music/inner")?
+        song("$home/music/one.wav", "One")?
+        assert library_after("$home/data", [.Add(["$home/music"]), .Stall])?.heard_ms <= 100
     }
 }

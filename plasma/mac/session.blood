@@ -15,8 +15,8 @@ priv fn apology(r: Restored) -> Option<str> {
     }
 }
 
-fn reopen(presence: Presence, dir: str) -> (Desk, Option<str>) needs { Hosts } fails { NoWindow, Dark } {
-    let restored = restore(dir)
+fn reopen(presence: Presence, dir: str) -> (Desk, Option<str>) needs { Hosts } fails { NoWindow, Dark, std.sys.IoError } {
+    let restored = restore(dir)?
     let sorry = apology(restored)
     let model = match move restored {
         .Whole(m) => m
@@ -30,7 +30,7 @@ fn reopen(presence: Presence, dir: str) -> (Desk, Option<str>) needs { Hosts } f
     (d, sorry)
 }
 
-fn serve_app(dir: str, paths: Vec<str>, crew: Crew) needs { Hosts, Live } fails { NoWindow, Dark } {
+fn serve_app(dir: str, paths: Vec<str>, crew: Crew) needs { Hosts, Live } fails { NoWindow, Dark, std.sys.IoError } {
     let (d, sorry) = reopen(.Screen, dir)?
     if !paths.is_empty() { d.add(paths, true) }
     d.show()
@@ -39,11 +39,24 @@ fn serve_app(dir: str, paths: Vec<str>, crew: Crew) needs { Hosts, Live } fails 
     let rounds = Loop.open(move d)
     while rounds.turn(crew) {}
     let d = Loop.close(move rounds)
-    d.finish(crew)
+    let unsaved = Question {
+        title: "Plasma couldn’t save your latest changes"
+        body: "Make sure your disk has free space, then try again. If you quit now, those changes are lost."
+        yes: "Try Again", no: "Quit Anyway"
+    }
+    while !d.finish(crew) && unsaved.ask() {}
     d.close()
 }
 
-fn run(dir: str, move job: Job) -> Option<Report> needs { Hosts, Live, std.tasks.Tasks } fails { NoWindow, Dark, std.sys.IoError } {
+struct Question { title: str, body: str, yes: str, no: str = "" }
+
+fn Question.ask(q: Question) -> bool needs { Shell } {
+    Shell.ask(std.bytes.of_str(q.title), std.bytes.of_str(q.body), std.bytes.of_str(q.yes), std.bytes.of_str(q.no))
+}
+
+fn run(dir: str, move job: Job) -> Option<Report> needs { Hosts, Live, std.tasks.Tasks } fails { Taken, NoWindow, Dark, std.sys.IoError } {
+    let hold = claim(dir)?
+    defer std.sys.Fs.close_quiet(move hold)
     let playback = mac_audio.Engine.new(match job { .Serve(_) => .Device, _ => .Silent })
     defer mac_audio.Engine.close(move playback)
     let scanner = Scanner.new()

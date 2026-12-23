@@ -15,6 +15,8 @@ Both check modes keep their library in a new folder under `/private/tmp` and rem
 
 ## Saved data
 
-`~/Library/Application Support/Plasma/` holds `library`, `library-backup` and `frames`. A save goes to `library-draft`, is synced, and takes the place of `library` after the old one becomes the backup. A damaged file is renamed to `library-damaged-<time>` and never written again. Plasma then opens the backup, or an empty library when the backup is damaged too, and says so.
+`~/Library/Application Support/Plasma/` holds `library`, `library-backup` and `frames`. A save goes to `library-draft`, is synced, and takes the place of `library` after the old one becomes the backup. A damaged file is renamed to `library-damaged-<time>` and never written again. Plasma then opens the backup, or an empty library when the backup is damaged too, and says so. A file that cannot be read or renamed is not treated as damaged: Plasma says what went wrong and closes without saving over anything.
 
-Folders are remembered by bookmark, so they can be moved or renamed. Media files are only ever opened for reading.
+One copy of Plasma holds the folder at a time, through a lock macOS releases when that copy closes or crashes. A second copy says so, brings the first one forward and closes. A change counts as unsaved until its write succeeds. A failed save is tried again after 30 seconds, at the next change and before quitting, where Plasma asks before it gives up.
+
+Folders are remembered by bookmark, so they can be moved or renamed. Media files are only ever opened for reading. A link to a file that is already in the library adds no second row.
