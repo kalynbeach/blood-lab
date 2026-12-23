@@ -1,0 +1,173 @@
+#import <AVFoundation/AVFoundation.h>
+#import <AudioToolbox/AudioToolbox.h>
+#include <sys/stat.h>
+
+@interface PlasmaSource : NSObject
+@property(nonatomic) ExtAudioFileRef file;
+@property(nonatomic) double rate;
+@property(nonatomic) int64_t length;
+@property(nonatomic) AVAssetReader *reader;
+@property(nonatomic) AVAssetReaderTrackOutput *output;
+@property(nonatomic) CMSampleBufferRef pending;
+@property(nonatomic) size_t offset;
+@property(nonatomic) int64_t skip;
+@property(nonatomic) int64_t start;
+@property(nonatomic) BOOL placed;
+@end
+
+@implementation PlasmaSource
+- (void)dealloc {
+    if (_file) ExtAudioFileDispose(_file);
+    if (_pending) CFRelease(_pending);
+    [_reader cancelReading];
+}
+@end
+
+static BOOL open_audio(PlasmaSource *s, NSURL *url) {
+    ExtAudioFileRef file;
+    if (ExtAudioFileOpenURL((__bridge CFURLRef)url, &file)) return NO;
+    s.file = file;
+    AudioStreamBasicDescription src;
+    SInt64 frames;
+    UInt32 size = sizeof(src);
+    if (ExtAudioFileGetProperty(file, kExtAudioFileProperty_FileDataFormat, &size, &src) ||
+        !isfinite(src.mSampleRate) || src.mSampleRate <= 0 || !src.mChannelsPerFrame) return NO;
+    size = sizeof(frames);
+    const AudioStreamBasicDescription format = {
+        .mSampleRate = 48000, .mFormatID = kAudioFormatLinearPCM,
+        .mFormatFlags = kAudioFormatFlagsNativeFloatPacked,
+        .mBytesPerPacket = 8, .mFramesPerPacket = 1, .mBytesPerFrame = 8,
+        .mChannelsPerFrame = 2, .mBitsPerChannel = 32,
+    };
+    if (ExtAudioFileGetProperty(file, kExtAudioFileProperty_FileLengthFrames, &size, &frames) ||
+        ExtAudioFileSetProperty(file, kExtAudioFileProperty_ClientDataFormat, sizeof(format), &format)) return NO;
+    if (src.mChannelsPerFrame > 2) {
+        AudioConverterRef converter;
+        size = sizeof(converter);
+        UInt32 mix = 1;
+        CFArrayRef config = NULL;
+        if (ExtAudioFileGetProperty(file, kExtAudioFileProperty_AudioConverter, &size, &converter) ||
+            !converter || AudioConverterSetProperty(converter, kAudioConverterPropertyPerformDownmix, sizeof(mix), &mix) ||
+            ExtAudioFileSetProperty(file, kExtAudioFileProperty_ConverterConfig, sizeof(config), &config)) return NO;
+    }
+    s.rate = src.mSampleRate;
+    s.length = llround(frames * 48000.0 / s.rate);
+    return s.length >= 0;
+}
+
+static BOOL open_video(PlasmaSource *s, NSURL *url) {
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
+    __block AVAssetTrack *track = nil;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [asset loadTracksWithMediaType:AVMediaTypeAudio completionHandler:^(NSArray<AVAssetTrack *> *tracks, NSError *error) {
+        (void)error;
+        track = tracks.firstObject;
+        dispatch_semaphore_signal(done);
+    }];
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) || !track) return NO;
+    CMTime duration = asset.duration;
+    if (!CMTIME_IS_NUMERIC(duration)) return NO;
+    s.length = CMTimeConvertScale(duration, 48000, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
+    s.reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
+    if (!s.reader || s.length <= 0) return NO;
+    s.output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:@{
+        AVFormatIDKey : @(kAudioFormatLinearPCM),
+        AVSampleRateKey : @48000,
+        AVNumberOfChannelsKey : @2,
+        AVLinearPCMBitDepthKey : @32,
+        AVLinearPCMIsFloatKey : @YES,
+        AVLinearPCMIsBigEndianKey : @NO,
+        AVLinearPCMIsNonInterleaved : @NO,
+    }];
+    s.output.alwaysCopiesSampleData = NO;
+    if (![s.reader canAddOutput:s.output]) return NO;
+    [s.reader addOutput:s.output];
+    s.reader.timeRange = CMTimeRangeMake(CMTimeMake(s.start, 48000), kCMTimePositiveInfinity);
+    return [s.reader startReading];
+}
+
+uint64_t plasma_audio_open(const uint8_t *path, size_t bytes, uint64_t start, bool video) {
+    @autoreleasepool {
+        if (!bytes || memchr(path, 0, bytes)) return 0;
+        NSString *p = [[NSString alloc] initWithBytes:path length:bytes encoding:NSUTF8StringEncoding];
+        if (!p.length || start > INT64_MAX) return 1;
+        NSURL *url = [NSURL fileURLWithPath:p isDirectory:NO];
+        struct stat info;
+        if (stat(url.fileSystemRepresentation, &info)) return errno == ENOENT || errno == ENOTDIR ? 0 : 1;
+        if (!S_ISREG(info.st_mode)) return 1;
+        PlasmaSource *s = [PlasmaSource new];
+        s.start = start;
+        NSString *ext = url.pathExtension.lowercaseString;
+        if (video || [ext isEqual:@"mp4"] || [ext isEqual:@"mov"] || [ext isEqual:@"m4v"]) {
+            if (!open_video(s, url)) return 1;
+        } else {
+            if (!open_audio(s, url)) return 1;
+            if (start && ExtAudioFileSeek(s.file, llround(start * s.rate / 48000.0))) return 1;
+        }
+        return (uint64_t)CFBridgingRetain(s);
+    }
+}
+
+void plasma_audio_close(uint64_t handle) {
+    if (handle > 1) @autoreleasepool {
+        (void)CFBridgingRelease((void *)handle);
+    }
+}
+
+uint64_t plasma_audio_length(uint64_t handle) {
+    return ((__bridge PlasmaSource *)(void *)handle).length;
+}
+
+int64_t plasma_audio_read(uint64_t handle, float *out, size_t out_len) {
+    if (handle <= 1 || out_len % 2 || out_len > UINT32_MAX / sizeof(float)) return -1;
+    @autoreleasepool {
+        PlasmaSource *a = (__bridge PlasmaSource *)(void *)handle;
+        if (a.file) {
+            UInt32 frames = (UInt32)(out_len / 2);
+            AudioBufferList list = {1, {{2, frames * 8, out}}};
+            if (ExtAudioFileRead(a.file, &frames, &list)) return -1;
+            return frames;
+        }
+        size_t want = out_len / 2, got = 0;
+        while (got < want) {
+            if (!a.pending) {
+                a.pending = [a.output copyNextSampleBuffer];
+                a.offset = 0;
+                if (!a.pending) {
+                    if (a.reader.status == AVAssetReaderStatusFailed) return -1;
+                    break;
+                }
+                if (!a.placed && CMSampleBufferGetNumSamples(a.pending) > 0) {
+                    CMTime pts = CMTimeConvertScale(CMSampleBufferGetPresentationTimeStamp(a.pending), 48000, kCMTimeRoundingMethod_RoundHalfAwayFromZero);
+                    a.skip = a.start - pts.value;
+                    a.placed = YES;
+                }
+            }
+            if (a.skip < 0) {
+                size_t n = MIN(want - got, (size_t)-a.skip);
+                memset(out + got * 2, 0, n * 2 * sizeof(float));
+                a.skip += (int64_t)n;
+                got += n;
+                continue;
+            }
+            size_t frames = (size_t)CMSampleBufferGetNumSamples(a.pending);
+            if (a.skip > 0) {
+                size_t n = MIN(frames - a.offset, (size_t)a.skip);
+                a.offset += n;
+                a.skip -= (int64_t)n;
+            }
+            size_t n = MIN(frames - a.offset, want - got);
+            if (n) {
+                CMBlockBufferRef block = CMSampleBufferGetDataBuffer(a.pending);
+                if (!block || CMBlockBufferCopyDataBytes(block, a.offset * 8, n * 8, out + got * 2) != noErr) return -1;
+                a.offset += n;
+                got += n;
+            }
+            if (a.offset >= frames) {
+                CFRelease(a.pending);
+                a.pending = NULL;
+            }
+        }
+        return (int64_t)got;
+    }
+}
