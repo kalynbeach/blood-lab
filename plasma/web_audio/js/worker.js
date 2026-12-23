@@ -57,9 +57,9 @@ class Mixer {
   }
 
   render(frames) {
-    this.e.output_render(this.handle, this.lr, frames * 2, this.out, 3)
-    const [count, advanced, ended] = this.blood.words(this.out, 3)
-    return { frames: count, pcm: this.blood.floats(this.lr, count * 2), advanced: advanced ? advanced - 1 : null, ended: ended === 1 }
+    this.e.output_render(this.handle, this.lr, frames * 2, this.out, 4)
+    const [count, advanced, ended, limited] = this.blood.words(this.out, 4)
+    return { frames: count, pcm: this.blood.floats(this.lr, count * 2), advanced: advanced ? advanced - 1 : null, ended: ended === 1, limited: limited === 1 }
   }
 }
 
@@ -211,7 +211,7 @@ function render() {
   while (!ending) {
     const room = Math.min(BLOCK, ring.room())
     if (room <= 0) return
-    const { frames, pcm, advanced, ended } = mixer.render(room)
+    const { frames, pcm, advanced, ended, limited } = mixer.render(room)
     const at = ring.get(WRITTEN)
     if (advanced !== null) {
       joins.push({ at: (at + advanced) | 0, deck: next, frame: 0, counted: 0 })
@@ -219,6 +219,7 @@ function render() {
       next = null
     }
     ring.push(pcm, frames)
+    if (limited) ring.limit()
     if (ended && now.closing && !next) {
       ending = { at: (at + frames) | 0 }
       ring.set(ENDED, 1)

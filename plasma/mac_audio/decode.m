@@ -115,23 +115,29 @@ static BOOL open_audio(PlasmaSource *s, NSURL *url) {
     return s.length >= 0;
 }
 
-static BOOL open_video(PlasmaSource *s, NSURL *url) {
-    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
+static AVAssetTrack *first_track(AVURLAsset *asset, AVMediaType type) {
     __block AVAssetTrack *track = nil;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    [asset loadTracksWithMediaType:AVMediaTypeAudio completionHandler:^(NSArray<AVAssetTrack *> *tracks, NSError *error) {
+    [asset loadTracksWithMediaType:type completionHandler:^(NSArray<AVAssetTrack *> *tracks, NSError *error) {
         (void)error;
         track = tracks.firstObject;
         dispatch_semaphore_signal(done);
     }];
-    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) || !track) return NO;
+    return dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) ? nil : track;
+}
+
+static BOOL open_video(PlasmaSource *s, NSURL *url) {
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
+    AVAssetTrack *track = first_track(asset, AVMediaTypeAudio);
+    if (!track && !first_track(asset, AVMediaTypeVideo)) return NO;
     CMTime duration = asset.duration;
     if (!CMTIME_IS_NUMERIC(duration)) return NO;
     s.length = CMTimeConvertScale(duration, 48000, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
-    s.reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
-    if (!s.reader || s.length <= 0) return NO;
+    if (s.length <= 0) return NO;
     s.remaining = MAX(0, s.length - s.start);
-    if (!s.remaining) return YES;
+    if (!track || !s.remaining) return YES;
+    s.reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
+    if (!s.reader) return NO;
     s.output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:@{
         AVFormatIDKey : @(kAudioFormatLinearPCM),
         AVSampleRateKey : @48000,
@@ -216,12 +222,16 @@ int64_t plasma_audio_read(uint64_t handle, float *out, size_t out_len) {
             }
         }
         size_t want = MIN(out_len / 2, (size_t)a.remaining), got = 0;
+        if (!a.reader) {
+            memset(out, 0, want * 8);
+            got = want;
+        }
         while (got < want) {
             if (!a.pending) {
                 a.pending = [a.output copyNextSampleBuffer];
                 a.offset = 0;
                 if (!a.pending) {
-                    if (a.reader.status != AVAssetReaderStatusCompleted || !a.placed) return -1;
+                    if (a.reader.status != AVAssetReaderStatusCompleted) return -1;
                     memset(out + got * 2, 0, (want - got) * 8);
                     got = want;
                     break;

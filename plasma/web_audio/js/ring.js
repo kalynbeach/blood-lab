@@ -14,16 +14,21 @@ export const GIVEN = 6
 export const PLAY = 7
 export const OWNER = 8
 const VOLUME = 9
+const LIMITED = 10
+const HOLD = 4800
 const WORDS = 16
 
 export const since = (later, earlier) => (later - earlier) | 0
 
 export class Ring {
-  constructor(buffer = new SharedArrayBuffer(WORDS * 4 + CAPACITY * 8)) {
+  constructor(buffer) {
+    const fresh = !buffer
+    buffer ??= new SharedArrayBuffer(WORDS * 4 + CAPACITY * 8)
     this.buffer = buffer
     this.state = new Int32Array(buffer, 0, WORDS)
     this.levels = new Float32Array(buffer, 0, WORDS)
     this.samples = new Float32Array(buffer, WORDS * 4)
+    if (fresh) this.set(LIMITED, -CAPACITY)
   }
 
   get(word) { return Atomics.load(this.state, word) }
@@ -41,6 +46,13 @@ export class Ring {
     const written = this.get(WRITTEN)
     return Math.min(UNREAD - since(written, this.first()), CAPACITY - since(written, this.get(READ)))
   }
+
+  get limiting() {
+    const left = since(this.get(LIMITED), this.get(READ))
+    return left > -HOLD && left <= CAPACITY
+  }
+
+  limit() { this.set(LIMITED, this.get(WRITTEN)) }
 
   push(pcm, frames) {
     const written = this.get(WRITTEN)

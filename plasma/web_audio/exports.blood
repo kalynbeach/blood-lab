@@ -182,6 +182,7 @@ pub fn output_render(handle: u64, mut lr: [f32], mut out: [u32]) {
     out[0] = done.frames.to_u32()
     out[1] = if done.advanced is .Some(at) { at.to_u32() + 1 } else { 0 }
     out[2] = if done.ended { 1 } else { 0 }
+    out[3] = if done.limited { 1 } else { 0 }
 }
 
 @export("output_length")
@@ -198,7 +199,7 @@ pub fn strip_equalize(handle: u64, settings: [f32]) {
 }
 
 @export("strip_run")
-pub fn strip_run(handle: u64, mut lr: [f32]) {
+pub fn strip_run(handle: u64, mut lr: [f32]) -> bool {
     let s = std.hot.box_take<Strip>(handle)
     defer { std.hot.box_put<Strip>(handle, move s) }
     s.run(mut lr)

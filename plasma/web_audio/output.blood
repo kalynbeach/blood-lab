@@ -117,12 +117,13 @@ pub fn Output.render(mut o: Output, mut lr: [f32]) -> sound.Rendered {
 
 pub struct Strip { mixer: sound.Mixer, primed: bool = false }
 
-pub fn Strip.run(mut s: Strip, mut lr: [f32]) {
+pub fn Strip.run(mut s: Strip, mut lr: [f32]) -> bool {
     let _ = s.mixer.feed(.Now, lr)
     if s.primed {
-        let _ = s.mixer.render(mut lr)
+        s.mixer.render(mut lr).limited
     } else {
         for x in mut lr { x = 0.0 }
         s.primed = true
+        false
     }
 }

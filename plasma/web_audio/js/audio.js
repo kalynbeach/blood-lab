@@ -102,6 +102,8 @@ class Audio {
     this.#pausing = setTimeout(() => this.#video.pause(), FADE_MS)
   }
 
+  get limiting() { return (this.#watching ? this.#picture : this.#ring).limiting }
+
   copyHeard(out) {
     const [ring, speaker] = this.#watching ? [this.#picture, this.#screen] : [this.#ring, this.#music]
     return ring.copyHeard(out, Math.round(speaker.latency * RATE))

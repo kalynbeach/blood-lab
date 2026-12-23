@@ -118,8 +118,9 @@ class Strip extends AudioWorkletProcessor {
       lr[i * 2] = left[i]
       lr[i * 2 + 1] = right[i]
     }
-    this.blood.e.strip_run(this.strip, this.pcm, frames * 2)
+    const limited = this.blood.e.strip_run(this.strip, this.pcm, frames * 2)
     this.ring.push(lr, frames)
+    if (limited) this.ring.limit()
     this.ring.set(READ, this.ring.get(WRITTEN))
     const target = this.ring.get(PLAY)
     const volume = this.ring.volume

@@ -33,6 +33,8 @@ pub shareable extern service Native {
     fn cut(output: u64) -> u64 = "plasma_audio_cut"
     fn retract(output: u64, join: u64) -> bool = "plasma_audio_retract"
     fn copy_heard(output: u64, mut lr: [f32]) -> bool = "plasma_audio_copy_heard"
+    fn limited(output: u64) = "plasma_audio_limited"
+    fn limiting(output: u64) -> bool = "plasma_audio_limiting"
     fn unplugged(output: u64) -> bool = "plasma_audio_unplugged"
 }
 
@@ -50,6 +52,10 @@ pub fn Engine.poll(e: Engine) -> Option<player.Event> {
 
 pub fn Engine.copy_heard(e: Engine, mut lr: [f32]) -> bool needs { Native } {
     Native.copy_heard(e.output, mut lr)
+}
+
+pub fn Engine.limiting(e: Engine) -> bool needs { Native } {
+    Native.limiting(e.output)
 }
 
 pub fn Engine.unplugged(e: Engine) -> bool needs { Native } {

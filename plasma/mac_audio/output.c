@@ -7,7 +7,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { CAPACITY = 16384, UNREAD = 8192, HISTORY = 2048, CUT = 1440, RAMP = 240 };
+enum { CAPACITY = 16384, UNREAD = 8192, HISTORY = 2048, CUT = 1440, RAMP = 240, HOLD = 4800 };
 enum { SILENT, FAST, DEVICE };
 static const uint64_t IDLE = 2000000000;
 _Static_assert(ATOMIC_LLONG_LOCK_FREE == 2 && ATOMIC_INT_LOCK_FREE == 2 && ATOMIC_BOOL_LOCK_FREE == 2,
@@ -23,7 +23,7 @@ typedef struct {
     int mode;
     _Atomic bool claimed, playing, editing, reading, unplugged;
     _Atomic uint32_t volume;
-    _Atomic uint64_t head, tail, callbacks;
+    _Atomic uint64_t head, tail, limited, callbacks;
     _Atomic uint64_t samples[CAPACITY];
     float overlap[CUT * 2];
     unsigned old, fade, level, remaining;
@@ -73,6 +73,17 @@ void plasma_audio_push(uint64_t h, const float *lr, size_t samples) {
 static void sample(Output *o, uint64_t at, float *lr) {
     uint64_t frame = atomic_load_explicit(&o->samples[at % CAPACITY], memory_order_acquire);
     memcpy(lr, &frame, 8);
+}
+
+void plasma_audio_limited(uint64_t h) {
+    Output *o = (Output *)h;
+    atomic_store(&o->limited, atomic_load(&o->head));
+}
+
+bool plasma_audio_limiting(uint64_t h) {
+    Output *o = (Output *)h;
+    uint64_t limited = atomic_load(&o->limited);
+    return limited && atomic_load(&o->tail) < limited + HOLD;
 }
 
 bool plasma_audio_copy_heard(uint64_t h, float *lr, size_t samples) {

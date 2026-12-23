@@ -257,6 +257,7 @@ fn Producer.fill(mut p: Producer, e: Engine) -> bool needs { Native } {
     if report.frames > 0 {
         Native.push(e.output, p.pcm.view_of()[..report.frames * 2])
         p.produced += report.frames
+        if report.limited { Native.limited(e.output) }
     }
     if report.ended { p.end = .Some(p.produced) }
     progress || report.frames > 0
