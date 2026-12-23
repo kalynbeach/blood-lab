@@ -1,0 +1,109 @@
+namespace panel
+
+const PIXEL: u8 = ui.FACE_USER
+
+fn face(size: f32, weight: u8 = ui.FACE_REGULAR, align: ui.TextAlign = .Left) -> ui.Font {
+    ui.Font.aligned(size, weight, align)
+}
+
+fn pixel(align: ui.TextAlign = .Left) -> ui.Font { ui.Font.aligned(11.0, PIXEL, align) }
+
+fn at(r: light.Rect) -> ui.Rect { ui.Rect.new(r.x, r.y, r.w, r.h) }
+
+fn box(x: f32, y: f32, w: f32, h: f32) -> light.Rect { light.Rect { x, y, w, h } }
+
+fn write(mut v: ui.View<Msg>, text: str, r: ui.Rect, font: ui.Font, color: ui.Color) {
+    let _ = v.paint_text(text, ui.PaintText { at: r, color, font })
+}
+
+fn write_in(mut v: ui.View<Msg>, a: App, text: str, r: ui.Rect, font: ui.Font, color: ui.Color) {
+    if a.platform is .Mac || text.len().to_f32() * font.size_pt * 0.4 < r.w {
+        write(mut v, text, r, font, color)
+        return
+    }
+    let w = v.measure_text(text, font)
+    if w <= r.w {
+        write(mut v, text, r, font, color)
+        return
+    }
+    let keep = (text.len().to_f32() * (r.w - font.size_pt) / w).to_u64()
+    let cut = text.floor_char_boundary(std.num.min(keep, text.len()))
+    write(mut v, "${text[0..cut]}…", r, font, color)
+}
+
+fn fill(mut v: ui.View<Msg>, r: ui.Rect, color: ui.Color, radius: f32 = 0.0) {
+    let _ = v.paint_rect(ui.PaintRect { at: r, fill: color, radius })
+}
+
+fn clock(seconds: u64) -> str {
+    let h = seconds / 3600
+    let m = seconds / 60 % 60
+    let s = seconds % 60
+    let ss = if s < 10 { "0$s" } else { "$s" }
+    if h == 0 { return "$m:$ss" }
+    if m < 10 { "$h:0$m:$ss" } else { "$h:$m:$ss" }
+}
+
+fn span(seconds: u64) -> str {
+    let m = (seconds + 30) / 60
+    if m < 60 { "$m min" } else { "${m / 60} hr ${m % 60} min" }
+}
+
+fn grouped(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    let rest = n % 1000
+    let pad = if rest < 10 { "00" } else if rest < 100 { "0" } else { "" }
+    "${grouped(n / 1000)},$pad$rest"
+}
+
+fn tracks(n: u64) -> str { if n == 1 { "1 track" } else { "${grouped(n)} tracks" } }
+
+priv fn segments(ch: u8) -> str {
+    match ch {
+        '0' => "abcdef"
+        '1' => "bc"
+        '2' => "abged"
+        '3' => "abgcd"
+        '4' => "fgbc"
+        '5' => "afgcd"
+        '6' => "afgedc"
+        '7' => "abc"
+        '8' => "abcdefg"
+        '9' => "abcdfg"
+        _ => ""
+    }
+}
+
+fn seven_width(text: str, h: f32) -> f32 {
+    let w: f32 = 0.0
+    for i in 0..text.len() { w += if text.byte(i) == ':' { 9.0 } else { h * 0.54 + 7.0 } }
+    w
+}
+
+fn seven(mut v: ui.View<Msg>, text: str, x: f32, y: f32, h: f32, color: ui.Color, off: ui.Color) {
+    let w = h * 0.54
+    let half = h / 2.0
+    let t: f32 = 1.8
+    let left = x + 1.5
+    for i in 0..text.len() {
+        let ch = text.byte(i)
+        if ch == ':' {
+            fill(mut v, ui.Rect.new(left, y + half - h * 0.2, 2.0, 2.0), color)
+            fill(mut v, ui.Rect.new(left, y + half + h * 0.2 - 1.0, 2.0, 2.0), color)
+            left += 9.0
+            continue
+        }
+        let on = segments(ch)
+        let bars: [(str, f32, f32, f32, f32); 7] = [
+            ("a", 0.9, -t / 2.0, w - t, t), ("g", 0.9, half - t / 2.0, w - t, t), ("d", 0.9, h - t / 2.0, w - t, t),
+            ("f", -t / 2.0, 0.9, t, half - t), ("b", w - t / 2.0, 0.9, t, half - t),
+            ("e", -t / 2.0, half + 0.9, t, half - t), ("c", w - t / 2.0, half + 0.9, t, half - t)
+        ]
+        for (name, bx, by, bw, bh) in bars {
+            fill(mut v, ui.Rect.new(left + bx, y + by, bw, bh), if on.contains(name) { color } else { off })
+        }
+        left += w + 7.0
+    }
+}
+
+fn ghost(radius: f32) -> ui.Style { ui.Style { color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()), radius, text_trim: .Cap } }

@@ -1,0 +1,281 @@
+namespace panel
+
+fn glyph(a: App, act: Act) -> light.Glyph {
+    match act {
+        .Previous => .Previous
+        .Play => if a.player.transport is .Playing { .Pause } else { .Play }
+        .Next => .Next
+        .Stop => .Stop
+        .Shuffle => .Shuffle
+        .Repeat => if a.player.queue.repeat is .One { .RepeatOne } else { .Repeat }
+        .Mute => if a.player.settings.muted || a.player.settings.volume == 0.0 { .Muted } else { .Volume }
+        .Browser => .Browser
+        .Equalizer => .Equalizer
+        .Queue => .Queue
+        .Settings => .Gear
+        .NewList => .Plus
+        .Full => .Fullscreen
+        .Back => .Close
+    }
+}
+
+fn name(a: App, act: Act) -> str {
+    match act {
+        .Previous => "Previous"
+        .Play => if a.player.transport is .Playing { "Pause" } else { "Play" }
+        .Next => "Next"
+        .Stop => "Stop"
+        .Shuffle => if a.player.queue.shuffle { "Shuffle: On" } else { "Shuffle: Off" }
+        .Repeat => match a.player.queue.repeat { .Off => "Repeat: Off", .All => "Repeat: All", .One => "Repeat: One" }
+        .Mute => if a.player.settings.muted { "Unmute" } else { "Mute" }
+        .Browser => if a.player.settings.browser && !a.player.settings.library_eq { "Hide Column Browser" } else { "Show Column Browser" }
+        .Equalizer => if equalizer_open(a) { "Hide Equalizer" } else { "Show Equalizer" }
+        .Queue => match (mode(a), queue_open(a)) {
+            (.Compact, true) => "Hide Playlist"
+            (.Compact, false) => "Show Playlist"
+            (_, true) => "Hide Queue"
+            (_, false) => "Show Queue"
+        }
+        .Settings => "Settings"
+        .NewList => "New Playlist"
+        .Full => if a.full { "Exit Full Screen" } else { "Enter Full Screen" }
+        .Back => "Back"
+    }
+}
+
+fn lit(a: App, act: Act) -> bool {
+    match act {
+        .Shuffle => a.player.queue.shuffle
+        .Repeat => a.player.queue.repeat != player.Repeat.Off
+        .Browser => a.player.settings.browser && !a.player.settings.library_eq && a.w >= 860.0
+        .Equalizer => equalizer_open(a)
+        .Queue => queue_open(a)
+        .Settings => a.sheet is .Settings
+        _ => false
+    }
+}
+
+fn push(mut v: ui.View<Msg>, key: str, name: str, w: ui.Sizing, h: ui.Sizing, style: ui.StyleId, move msg: Msg) {
+    let same = msg.clone()
+    v.button_box(key, name, w, h, style, move msg)
+    v.on_input(|move e| if e.kind is .Key { key: .Space | .Enter, .. } && !e.mods.cmd { .Send(same.clone()) } else { .Pass })
+}
+
+fn round(mut v: ui.View<Msg>, a: App, c: Control) {
+    let act = c.act
+    let r = c.r
+    let st = v.style(ghost(r))
+    v.col_ix(slot(act), pad(box(c.x - r, c.y - r, 0.0, 0.0))) { mut v =>
+        v.button_box("press", name(a, act), .Fixed(r * 2.0), .Fixed(r * 2.0), st, .Do(act))
+        v.describe(if enabled(a, act) { if lit(a, act) { ui.CHECKED } else { 0u8 } } else { ui.DISABLED }, "")
+        v.on_input(|move e| {
+            let (x, y) = (e.rect.x + e.x, e.rect.y + e.y)
+            let within = e.x >= 0.0 && e.y >= 0.0 && e.x <= e.rect.w && e.y <= e.rect.h
+            match move e.kind {
+                .Move => .Send(.Over { act, x, y })
+                .Leave => .Send(.Out(act))
+                .Down { button: .Left, .. } => .Send(.Down(act))
+                .Up { .. } => .Send(.Up { act, inside: within })
+                .Cancel => .Send(.Up { act, inside: false })
+                .Key { key: .Space, .. } => .Send(.Do(act))
+                _ => .Pass
+            }
+        })
+    }
+}
+
+fn controls(mut v: ui.View<Msg>, a: App, l: Layout) {
+    v.stack("controls", ui.Box { h: .Fill }) { mut v =>
+        for c in l.controls { round(mut v, a, c) }
+    }
+}
+
+fn bead(mut v: ui.View<Msg>, x: f32, y: f32) {
+    let ring = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0f1e, 0.86)), radius: 6.0, shadow_blur: 5.0, shadow_dy: 1.0, shadow_alpha: 0.4 })
+    v.col("bead", pad(box(x - 6.0, y - 6.0, 0.0, 0.0))) { mut v =>
+        v.stack("cap", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0), style: ring }) { mut v =>
+            let shade = ui.Gradient { from: ui.Color.from_rgb(0xffffff, 1.0), to: ui.Color.from_rgb(0xa3adc0, 1.0), vertical: true }
+            v.col("under", pad(box(1.0, 1.0, 0.0, 0.0))) { mut v =>
+                v.rect("cap", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: v.style(ui.Style { gradient: .Some(shade), radius: 5.0 }) })
+            }
+        }
+    }
+}
+
+fn slider(mut v: ui.View<Msg>, a: App, which: Slide, label: str, value: str, w: f32, h: f32) {
+    let tall = which is .Preamp | .Band(_)
+    let held = a.held is .Some(s) && s == which
+    let st = v.style(ghost(5.0))
+    v.button_box("slide", label, .Fixed(w), .Fixed(h), st, .Player(.Toggle))
+    v.describe(0u8, value)
+    v.on_input(|move e| {
+        let k = if tall { 1.0 - (e.y - 6.0) / (h - 12.0) } else { e.x / w }
+        let mods = e.mods
+        match move e.kind {
+            .Down { button: .Left, clicks } => if tall && clicks == 2 { .Send(.Slide { slide: which, to: 0.5 }) } else { .Send(.Slide { slide: which, to: k }) }
+            .Move => if held { .Send(.Slide { slide: which, to: k }) } else { .Pass }
+            .Up { .. } => .Send(.SlideEnd)
+            .Cancel => .Send(.SlideEnd)
+            .Wheel { dy, .. } => if which is .Volume { .Send(.SlideBy { slide: which, steps: -dy / 40.0 }) } else { .Pass }
+            .Key { key, .. } => {
+                if mods.cmd || mods.ctrl || mods.opt { return .Pass }
+                let big: f32 = if mods.shift && tall { 4.0 } else { 1.0 }
+                if mods.shift && !tall { return .Pass }
+                match key {
+                    .Right | .Up => .Send(.SlideBy { slide: which, steps: big })
+                    .Left | .Down => .Send(.SlideBy { slide: which, steps: -big })
+                    _ => .Pass
+                }
+            }
+            _ => .Pass
+        }
+    })
+}
+
+fn percent(k: f32) -> str { "${std.f32.round(k * 100.0).to_u64()}%" }
+
+fn volume(mut v: ui.View<Msg>, a: App, k: Look, at: light.Rect) {
+    let level = if a.player.settings.muted { 0.0 } else { a.player.settings.volume }
+    v.col("volume", pad(box(at.x, at.y - 9.0, 0.0, 0.0))) { mut v =>
+        v.stack("line", ui.Box.fixed(at.w, 18.0)) { mut v =>
+            fill(mut v, ui.Rect.new(0.0, 8.5, at.w, 1.0), k.rail)
+            fill(mut v, ui.Rect.new(0.0, 8.0, at.w * level, 2.0), k.accent)
+            bead(mut v, at.w * level, 9.0)
+            slider(mut v, a, .Volume, "Volume", percent(level), at.w, 18.0)
+        }
+    }
+}
+
+fn seek(mut v: ui.View<Msg>, a: App, at: light.Rect) {
+    v.col("seek", pad(box(at.x, at.y - 9.0, 0.0, 0.0))) { mut v =>
+        slider(mut v, a, .Seek, "Seek", "${clock(position_ms(a) / 1000)} of ${clock(length_ms(a) / 1000)}", at.w, 18.0)
+    }
+}
+
+priv fn tab(mut v: ui.View<Msg>, k: Look, text: str, w: f32, on: bool, ink: ui.Color, move msg: Msg) {
+    let st = v.style(ui.Style {
+        color: .Some(if on { ink } else { k.ink2 }), hover_color: .Some(if on { ink } else { k.ink }), pressed_color: .Some(if on { ink } else { k.ink })
+        bg: .Some(ui.Color.clear()), radius: 5.0, pad: ui.Insets.xy(2.0, 0.0), font: face(12.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Center)
+    })
+    push(mut v, text, text, .Fixed(w), .Fixed(24.0), st, move msg)
+    v.describe(if on { ui.SELECTED } else { 0u8 }, "")
+}
+
+fn modes(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
+    let now = mode(a)
+    v.row("modes", ui.Box { w: .Hug, h: .Hug, gap: 2.0, pad: pad(l.modes).pad }) { mut v =>
+        tab(mut v, k, "Library", 60.0, now == .Library, k.ink, .Player(.Mode(.Library)))
+        tab(mut v, k, "Compact", 69.0, now == .Compact, k.ink, .Player(.Mode(.Compact)))
+        tab(mut v, k, "Stage", 51.0, now == .Stage, k.ink, .Player(.Mode(.Stage)))
+    }
+}
+
+fn visuals() -> Vec<(player.Visual, str, f32)> {
+    [(.Veil, "Veil", 42.0), (.Ripple, "Ripple", 54.0), (.Phase, "Phase", 53.0), (.Lattice, "Lattice", 58.0),
+        (.Trace, "Trace", 51.0), (.Filament, "Filament", 66.0), (.Orb, "Orb", 41.0), (.Artwork, "Artwork", 62.0)]
+}
+
+fn views(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
+    let .Some(r) = l.views else { return }
+    if filming(a) { return }
+    let total: f32 = 441.0
+    let now = a.player.settings.visual
+    if r.w < total + 8.0 {
+        for (visual, text, w) in visuals() {
+            if visual == now {
+                v.col("views", pad(box(r.x + (r.w - w - 12.0) / 2.0, r.y, 0.0, 0.0))) { mut v =>
+                    tab(mut v, k, "$text ⌄", w + 12.0, true, k.accent, .Open(menu_at(.Visuals, r.x + (r.w - 160.0) / 2.0, r.y + 26.0)))
+                }
+            }
+        }
+        return
+    }
+    let x = std.f32.clamp((a.w - total) / 2.0, r.x, r.x + r.w - total)
+    v.row("views", ui.Box { w: .Hug, h: .Hug, gap: 2.0, pad: pad(box(x, r.y, 0.0, 0.0)).pad }) { mut v =>
+        for (visual, text, w) in visuals() { tab(mut v, k, text, w, visual == now, k.accent, .Player(.Visual(visual))) }
+    }
+}
+
+priv fn timer(a: App) -> str {
+    let t = position_ms(a) / 1000
+    if t >= 3600 { return clock(t) }
+    let m = t / 60
+    if m < 10 { "0${clock(t)}" } else { clock(t) }
+}
+
+fn times(a: App) -> str {
+    let all = length_ms(a)
+    if a.player.queue.current.is_none() || all == 0 { return "" }
+    if !a.player.settings.remaining { return clock(all / 1000) }
+    "-${clock((std.num.max(all, position_ms(a)) - position_ms(a)) / 1000)}"
+}
+
+fn status(a: App) -> str {
+    if a.player.scan is .Some(s) && a.player.queue.current.is_none() { return "Scanning… ${tracks(s.seen)}" }
+    let t = times(a)
+    if t.is_empty() { word(a) } else { "$t ${word(a)}" }
+}
+
+fn deck(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
+    let .Some(d) = l.deck else { return }
+    let text = timer(a)
+    let w = seven_width(text, d.clock.h)
+    let off = k.over(k.lens1, k.bedink, 0.09)
+    let shift = std.f32.max(0.0, w - 90.0 - d.clock.h * 0.2)
+    v.col("deck", pad(box(d.clock.x, d.clock.y - 4.0, 0.0, 0.0))) { mut v =>
+        let room = d.title.x + d.title.w - d.clock.x
+        v.stack("face", ui.Box.fixed(room, d.status.y - d.clock.y + 24.0)) { mut v =>
+            seven(mut v, text, 0.0, 6.0, d.clock.h, k.bedink, off)
+            write(mut v, status(a), ui.Rect.new(d.status.x - d.clock.x, d.status.y - d.clock.y - 2.0, 220.0, 20.0), pixel(), k.beddim)
+            let x = d.title.x - d.clock.x + shift
+            write_in(mut v, a, headline(a), ui.Rect.new(x, d.title.y - d.clock.y + 4.0, room - x, d.title.h), face(d.size, ui.FACE_SEMIBOLD), k.bedink)
+            write_in(mut v, a, byline(a), ui.Rect.new(x, d.line.y - d.clock.y + 4.0, room - x, d.line.h), face(13.0), k.beddim)
+            let clear = v.style(ghost(6.0))
+            let kind = if a.player.settings.remaining { "Show length" } else { "Show time left" }
+            push(mut v, "time", "${clock(position_ms(a) / 1000)}, ${word(a)}. $kind", .Fixed(118.0), .Fixed(d.status.y - d.clock.y + 18.0), clear, .FlipTime)
+            v.col("playing", pad(box(x, 2.0, 0.0, 0.0))) { mut v =>
+                push(mut v, "show", "${headline(a)}, ${byline(a)}. Show Playing Track", .Fixed(std.f32.max(20.0, room - x)), .Fixed(48.0), clear, .ShowPlaying)
+            }
+        }
+    }
+}
+
+fn stage_text(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
+    let .Some(t) = l.title else { return }
+    let head = if playing(a).is_some() { headline(a) } else if empty(a) { "Nothing in your library yet." } else { "Pick a track in Library or Compact to start listening." }
+    v.col("title", pad(t)) { mut v =>
+        v.stack("text", ui.Box.fixed(t.w, 52.0)) { mut v =>
+            let quiet = playing(a).is_none()
+            write_in(mut v, a, head, ui.Rect.new(0.0, 0.0, t.w, 28.0), face(if quiet { 15.0 } else { 22.0 }, ui.FACE_SEMIBOLD), k.ink)
+            let line = if a.player.transport is .Playing { byline(a) } else if quiet { "" } else { "${byline(a)} · ${word(a)}" }
+            write_in(mut v, a, line, ui.Rect.new(0.0, 30.0, t.w, 18.0), face(13.0), k.ink2)
+            hidden(mut v, "$head $line", 28.0)
+        }
+    }
+    let s = l.seek
+    v.col("clock", pad(box(s.x - 60.0, s.y - 10.0, 0.0, 0.0))) { mut v =>
+        v.stack("times", ui.Box.fixed(s.w + 122.0, 20.0)) { mut v =>
+            write(mut v, clock(position_ms(a) / 1000), ui.Rect.new(0.0, 0.0, 48.0, 20.0), pixel(.Right), k.ink)
+            write(mut v, times(a), ui.Rect.new(s.w + 68.0, 0.0, 54.0, 20.0), pixel(), k.ink2)
+            v.col("flip", pad(box(s.w + 64.0, 0.0, 0.0, 0.0))) { mut v =>
+                let clear = v.style(ghost(5.0))
+                push(mut v, "time", if a.player.settings.remaining { "Show length" } else { "Show time left" }, .Fixed(54.0), .Fixed(20.0), clear, .FlipTime)
+            }
+        }
+    }
+}
+
+fn picture(mut v: ui.View<Msg>, a: App, l: Layout) {
+    if mode(a) != .Stage { return }
+    if filming(a) { v.rect("black", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)) }) }) }
+    let .Some(r) = l.picture else { return }
+    let film = filming(a)
+    let st = v.style(ui.Style { radius: if film { 0.0 } else { 10.0 }, clip_children: !film })
+    v.col("picture", pad(r)) { mut v =>
+        v.stack("frame", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h), style: st }) { mut v =>
+            let (key, raw) = if film { ("video", VIDEO) } else { ("cover", ART) }
+            if a.platform is .Mac { v.image(key, ui.Size { w: r.w, h: r.h }, ui.ImageId.external(ui.ExternalSlot { raw })) }
+            else { v.surface(key, raw, .Fixed(r.w), .Fixed(r.h)) }
+        }
+    }
+}

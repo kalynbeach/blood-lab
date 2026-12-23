@@ -1,49 +1,358 @@
 namespace panel
 
-@derive(Copy, Eq)
-pub enum Platform { Mac, Web }
-
-pub struct App {
-    pub art: Option<ui.Size> = .None
-    pub picture: Option<ui.Size> = .None
-    pub now: f64 = 0.0
-    pub player: player.Model = player.Model {}
-    pub platform: Platform = .Mac
-    pub w: f32 = 1180.0
-    pub h: f32 = 760.0
-    pub dark: bool = true
-    pub reduced: bool = false
-    pub rows: Vec<player.Item> = []
-}
-
-pub enum Msg {
-    Player(player.Msg)
-}
-
-pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut _ui: ui.Cmds<Msg>) {
+pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    let sheet = a.sheet is .None
+    let had = a.menu.is_some()
     match move msg {
-        .Player(m) => player.on(mut a.player, move m, mut out)
+        .Player(m) => {
+            if m is .Preset(_) | .DeletePreset(_) | .Unrepeat(_) | .Visual(_) { a.menu = .None }
+            send(mut a, move m, mut out, mut cmds)
+        }
+        .Do(act) => perform(mut a, act, mut out, mut cmds)
+        .Over { act, x, y } => {
+            a.pointer_x = x
+            a.pointer_y = y
+            a.touch[slot(act)].hot.toward(a.now, 1.0, 16.0, a.reduced)
+            wake(mut a, mut cmds)
+        }
+        .Out(act) => {
+            a.touch[slot(act)].hot.toward(a.now, 0.0, 16.0, a.reduced)
+            a.touch[slot(act)].press.toward(a.now, 0.0, 18.0, a.reduced)
+        }
+        .Down(act) => a.touch[slot(act)].press.toward(a.now, 1.0, 45.0, a.reduced)
+        .Up { act, inside } => {
+            a.touch[slot(act)].press.toward(a.now, 0.0, 18.0, a.reduced)
+            if inside {
+                perform(mut a, act, mut out, mut cmds)
+                cmds.focus(home(a))
+            }
+        }
+        .Grab { pane, x, y, clicks, mods } => grab(mut a, pane, x, y, clicks, mods, mut out, mut cmds)
+        .Hover { pane, x, y } => hover(mut a, pane, x, y)
+        .Drop { x, y } => release(mut a, x, y, mut out, mut cmds)
+        .Release => a.drag = .None
+        .Leave => { a.over = .None; a.spot = .None }
+        .Press { pane, key, mods } => press(mut a, pane, key, mods, mut out, mut cmds)
+        .Scroll { pane, by } => {
+            a.scroll[lane(pane)] += by
+            a.scroll[lane(pane)] = offset(a, layout(a), pane)
+        }
+        .Slide { slide: which, to } => {
+            a.held = .Some(which)
+            slide(mut a, which, to, mut out, mut cmds)
+        }
+        .SlideBy { slide: which, steps } => slide_by(mut a, which, steps, mut out, mut cmds)
+        .SlideEnd => {
+            a.held = .None
+            if a.scrub is .Some(k) {
+                a.scrub = .None
+                send(mut a, .Seek((length_ms(a).to_f64() * k.to_f64()).to_u64()), mut out, mut cmds)
+            }
+        }
+        .FlipTime => {
+            let s = a.player.settings.clone()
+            s.remaining = !s.remaining
+            player.on(mut a.player, .Settings(s), mut out)
+        }
+        .Search(text) => {
+            a.filter.search = text
+            a.scroll[lane(.Table)] = 0.0
+            refresh(mut a)
+        }
+        .Find => {
+            if mode(a) != .Library { send(mut a, .Mode(.Library), mut out, mut cmds) }
+            cmds.focus(find_id())
+        }
+        .FindKey(key) => {
+            if key is .Escape {
+                if !a.filter.search.is_empty() {
+                    a.filter.search = ""
+                    refresh(mut a)
+                } else {
+                    cmds.focus(home(a))
+                }
+            } else {
+                a.pane = .Table
+                if !a.rows.is_empty() {
+                    pick_only(mut a, 0)
+                    a.scroll[lane(.Table)] = 0.0
+                }
+                cmds.focus(home(a))
+            }
+        }
+        .ShowPlaying => show_playing(mut a, mut out, mut cmds)
+        .ShowLost => show_lost(mut a, mut out, mut cmds)
+        .ResetFilters => {
+            a.filter = player.Filter {}
+            refresh(mut a)
+        }
+        .Typing(on) => a.typing = on
+        .Pick(pane, i) => match pane {
+            .Table => {
+                let cells = columns(a, (layout(a).table ?? box(0.0, 0.0, 0.0, 0.0)).w)
+                if i < cells.len() { sort_by(mut a, cells[i].column, mut out, mut cmds) }
+            }
+            .Side => choose_source(mut a, side_source(a, i))
+            .Queue => ()
+            .Genre | .Artist | .Album => choose(mut a, pane, i, false)
+        }
+        .Escape => escape(mut a, mut out, mut cmds)
+        .Stir { x, y } => {
+            if (a.pointer_x - x).abs() + (a.pointer_y - y).abs() > 8.0 || a.hud.to > 0.5 { wake(mut a, mut cmds) }
+            a.pointer_x = x
+            a.pointer_y = y
+        }
+        .Rest => rest(mut a, mut cmds)
+        .Fade => a.fading = false
+        .Home => { if !occupied(a) { cmds.focus(home(a)) } }
+        .Catch => { if a.waiting { a.refreshed = -1000.0; catch_up(mut a, mut cmds) } }
+        .Menu { x, y } => {
+            a.menu = .None
+            if sheet { open_menu(mut a, x, y) }
+        }
+        .Open(m) => a.menu = .Some(m)
+        .Highlight(i) => { if a.menu is .Some(m) { a.menu = .Some(Menu { pick: .Some(i), ..m }) } }
+        .MenuKey(key) => { if menu_key(mut a, key) is .Some(i) { pick_choice(mut a, i, mut out, mut cmds) } }
+        .Choose(i) => pick_choice(mut a, i, mut out, mut cmds)
+        .CloseMenu => a.menu = .None
+        .Track(act) => track_act(mut a, act, mut out, mut cmds)
+        .PlayList(id) => {
+            choose_source(mut a, .List(id))
+            start_row(mut a, 0, mut out, mut cmds)
+        }
+        .Prune(id) => prune(mut a, id, mut out, mut cmds)
+        .ClearQueue => {
+            let n = a.player.queue.up_next.len()
+            if n > 10 { a.sheet = .Ask(.Clear(n)) } else { send(mut a, .ClearQueue, mut out, mut cmds) }
+        }
+        .Ask(q) => a.sheet = .Ask(q)
+        .Draft(d) => edit_draft(mut a, move d)
+        .Confirm => confirm(mut a, mut out, mut cmds)
+        .Decline => {
+            let old = std.mem.replace(mut a.sheet, Sheet.None)
+            if move old is .Ask(.Repeats { list, tracks: ids, .. }) { send(mut a, .AddTo { list, tracks: ids, repeats: false }, mut out, mut cmds) }
+        }
+        .Cancel => a.sheet = .None
+    }
+    if sheet && first_control(a) is .Some(id) { cmds.focus(id) }
+    if !sheet && a.sheet is .None { a.typing = false }
+    if a.menu.is_none() && a.sheet is .None && (had || !sheet) { cmds.after(std.time.millis(0), .Home) }
+    if a.hud.moving(a.now) && !a.fading {
+        a.fading = true
+        cmds.after(std.time.millis(16), .Fade)
     }
 }
 
+priv fn pick_choice(mut a: App, i: u64, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    let .Some(m) = a.menu else { return }
+    let rows = choices(a, m)
+    if i >= rows.len() || rows[i].off { return }
+    a.menu = .None
+    if rows.try_remove(i) is .Some(c) { on(mut a, c.msg.clone(), mut out, mut cmds) }
+}
+
+fn track_act(mut a: App, act: TrackAct, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    let ids = picked_tracks(a)
+    match act {
+        .Play => {
+            if a.pane is .Queue { if a.queued is .Some(i) { start_line(mut a, queue_line(a, i), mut out, mut cmds) } }
+            else { start_row(mut a, a.picked.cursor, mut out, mut cmds) }
+        }
+        .PlayNext => send(mut a, .PlayNext(ids), mut out, mut cmds)
+        .Enqueue => send(mut a, .Enqueue(ids), mut out, mut cmds)
+        .Rate(stars) => send(mut a, .Rate { tracks: ids, stars }, mut out, mut cmds)
+        .Info => open_info(mut a)
+        .Reveal => { if !ids.is_empty() { send(mut a, .Reveal(ids[0]), mut out, mut cmds) } }
+        .Unlist => unlist(mut a, mut out, mut cmds)
+        .Remove => { if !ids.is_empty() { a.sheet = .Ask(.Remove(ids)) } }
+        .AddTo(list) => add_to(mut a, list, ids, mut out, mut cmds)
+        .NewList => a.sheet = .Name(Naming { purpose: .Create(ids), text: "" })
+    }
+}
+
+priv fn unlist(mut a: App, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    if a.pane is .Queue {
+        if a.queued is .Some(i) && queue_line(a, i) is .Next(n) { send(mut a, .Unqueue(n), mut out, mut cmds) }
+        return
+    }
+    let .List(list) = a.source else { return }
+    let entries: Vec<player.EntryId> = []
+    for i in picks(a) { if a.rows[i].entry is .Some(e) { entries.push(e) } }
+    if !entries.is_empty() { send(mut a, .RemoveFrom { list, entries }, mut out, mut cmds) }
+}
+
+priv fn prune(mut a: App, id: player.ListId, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    let entries: Vec<player.EntryId> = []
+    if list_of(a, id) is .Some(l) && l.body is .Manual(all) {
+        for e in all { if track(a, e.track) is .Some(t) && t.fault != player.Fault.None { entries.push(e.id) } }
+    }
+    if !entries.is_empty() { send(mut a, .RemoveFrom { list: id, entries }, mut out, mut cmds) }
+}
+
+priv fn show_lost(mut a: App, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    if mode(a) != .Library { send(mut a, .Mode(.Library), mut out, mut cmds) }
+    a.source = .Music
+    a.filter = player.Filter {}
+    refresh(mut a)
+    pick_only(mut a, std.u64.MAX)
+    let first: Option<u64> = .None
+    for i in 0..a.rows.len() {
+        if track(a, a.rows[i].track) is .Some(t) && t.fault != player.Fault.None {
+            a.picked.marks[i] = true
+            a.picked.count += 1
+            if first.is_none() { first = .Some(i) }
+        }
+    }
+    if first is .Some(i) {
+        a.picked.cursor = i
+        a.picked.anchor = i
+        reveal(mut a, .Table, i.to_f32() * ROW, ROW)
+    }
+}
+
+priv fn escape(mut a: App, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    if a.menu.is_some() { a.menu = .None; return }
+    if !(a.sheet is .None) { a.sheet = .None; return }
+    if !(a.drag is .None) { a.drag = .None; return }
+    if mode(a) == .Stage && a.full {
+        perform(mut a, .Full, mut out, mut cmds)
+        return
+    }
+    if a.player.back is .Some(m) { send(mut a, .Mode(m), mut out, mut cmds); return }
+    if a.player.settings.library_eq && mode(a) == .Library { perform(mut a, .Equalizer, mut out, mut cmds); return }
+    wake(mut a, mut cmds)
+}
+
+fn curtain(a: App) -> f32 {
+    if mode(a) != .Stage { return 1.0 }
+    a.hud.value(a.now)
+}
+
+pub fn moving(a: App) -> bool {
+    for t in a.touch { if t.hot.moving(a.now) || t.press.moving(a.now) { return true } }
+    a.lit.moving(a.now) || a.show.moving(a.now) || a.hud.moving(a.now)
+}
+
+pub fn listening(a: App) -> bool { equalizer_open(a) && a.player.transport is .Playing }
+
 pub fn draw(a: App, mut v: ui.View<Msg>) {
-    v.col("plasma", ui.Box { h: .Fill }) { mut v =>
+    let k = look(a)
+    let l = layout(a)
+    let hud = curtain(a)
+    shortcuts(mut v, a)
+    v.stack("plasma", ui.Box { h: .Fill }) { mut v =>
         if a.platform is .Mac { v.image("light", ui.Size { w: a.w, h: a.h }, ui.ImageId.external(ui.ExternalSlot { raw: LIGHT })) }
+        picture(mut v, a, l)
+        if mode(a) == .Stage {
+            v.rect("field", ui.Box { h: .Fill })
+            v.on_input(|move e| {
+                match move e.kind {
+                    .Move => .Send(.Stir { x: e.rect.x + e.x, y: e.rect.y + e.y })
+                    .Down { button: .Left, clicks } => if clicks == 2 { .Send(.Do(.Full)) } else { .Send(.Stir { x: -999.0, y: -999.0 }) }
+                    _ => .Pass
+                }
+            })
+        }
+        if hud < 0.02 { return }
+        v.stack("face", ui.Box { h: .Fill, style: v.style(ui.Style { opacity: hud, transition: .Snap }) }) { mut v =>
+            modes(mut v, a, l, k)
+            if a.w > 700.0 && mode(a) != .Stage {
+                v.col("name", pad(box(a.w / 2.0 - 60.0, 8.0, 0.0, 0.0))) { mut v =>
+                    v.text_box("plasma", "Plasma", .Fixed(120.0), .Fixed(24.0), v.style(ui.Style { color: .Some(k.ink2), font: face(12.0, ui.FACE_SEMIBOLD, .Center) }))
+                }
+            }
+            match mode(a) {
+                .Library => {
+                    deck(mut v, a, l, k)
+                    controls(mut v, a, l)
+                    volume(mut v, a, k, l.volume)
+                    seek(mut v, a, l.seek)
+                    sidebar(mut v, a, l, k)
+                    equalizer(mut v, a, l, k)
+                    browser(mut v, a, l, k)
+                    table(mut v, a, l, k)
+                    queue(mut v, a, l, k)
+                }
+                .Compact => {
+                    deck(mut v, a, l, k)
+                    seek(mut v, a, l.seek)
+                    controls(mut v, a, l)
+                    volume(mut v, a, k, l.volume)
+                    equalizer(mut v, a, l, k)
+                    queue(mut v, a, l, k)
+                }
+                .Stage => {
+                    if filming(a) { film(mut v, a, l, k) }
+                    views(mut v, a, l, k)
+                    stage_text(mut v, a, l, k)
+                    controls(mut v, a, l)
+                    seek(mut v, a, l.seek)
+                    volume(mut v, a, k, l.volume)
+                    equalizer(mut v, a, l, k)
+                    queue(mut v, a, l, k)
+                }
+            }
+            welcome(mut v, a, l, k)
+            banner(mut v, a, l, k)
+            dragged(mut v, a, l, k)
+        }
+        sheet(mut v, a, k)
+        menu(mut v, a, k)
     }
 }
 
 pub fn scene(a: App) -> light.Scene {
+    let k = look(a)
+    let l = layout(a)
+    let (ink, ink2) = inks(a.player.settings.hue)
+    if a.player.notice is .Some(.Missing { .. }) | .Some(.Damaged { .. }) { ink = light.Rgb { r: 1.0, g: 0.30, b: 0.14 } }
+    else if empty(a) && a.player.scan.is_none() { ink = light.Rgb { r: 0.22 + ink.r * 0.25, g: 0.22 + ink.g * 0.25, b: 0.22 + ink.b * 0.25 } }
+    let hud = curtain(a)
+    let seen = hud > 0.02
+    let dials: Vec<light.Dial> = []
+    let icons: Vec<light.Icon> = []
+    if seen {
+        let glow = a.lit.value(a.now)
+        for c in l.controls {
+            let t = a.touch[slot(c.act)]
+            let (hot, press) = (t.hot.value(a.now), t.press.value(a.now))
+            let off: f32 = if enabled(a, c.act) { 0.0 } else { 1.0 }
+            if c.cap is .Some(cap) {
+                dials.push(light.Dial { x: c.x, y: c.y, radius: c.r, cap, hot, press, lit: if cap is .Play { glow } else { 0.0 }, off })
+                let ink = if cap is .Play { light.Rgb { r: 1.0, g: 1.0, b: 1.0 } } else { to_light(k.ink) }
+                icons.push(light.Icon { glyph: glyph(a, c.act), x: c.x, y: c.y + press * 0.75, size: c.size, ink, alpha: (1.0 - off * 0.6) * hud })
+            } else {
+                let on = lit(a, c.act)
+                let quiet: f32 = if c.act is .Mute { 1.0 } else { 0.55 }
+                let ink = if on { to_light(k.accent) } else { to_light(k.ink) }
+                icons.push(light.Icon { glyph: glyph(a, c.act), x: c.x, y: c.y, size: c.size * (1.0 - press * 0.06), ink, alpha: (if on { 1.0 } else { quiet + (std.f32.max(quiet, 0.9) - quiet) * hot }) * hud })
+            }
+        }
+        if adder(a, l) is .Some(c) {
+            let hot = a.touch[slot(.NewList)].hot.value(a.now)
+            icons.push(light.Icon { glyph: .Plus, x: c.x, y: c.y, size: c.size, ink: to_light(k.ink), alpha: 0.55 + 0.35 * hot })
+        }
+    }
+    let stage = mode(a) == .Stage
+    let bare = stage && (filming(a) || (a.player.settings.visual is .Artwork && a.art.is_some()))
     light.Scene {
-        w: a.w, h: a.h, dark: a.dark
-        ink: light.Rgb { r: 0.36, g: 0.56, b: 1.0 }
-        ink2: light.Rgb { r: 1.0, g: 0.60, b: 0.22 }
-        lens0: light.Rgb { r: 0.08, g: 0.10, b: 0.17 }
-        lens1: light.Rgb { r: 0.03, g: 0.04, b: 0.08 }
+        w: a.w, h: a.h, dark: k.dark, ink, ink2, lens0: to_light(k.lens0), lens1: to_light(k.lens1)
+        visual: if !stage || bare { .None } else { visual(a.player.settings.visual) }
+        show: a.show.value(a.now)
+        pointer_x: a.pointer_x, pointer_y: a.pointer_y, orb_x: l.orb.x, orb_y: l.orb.y, orb_r: l.orb.w
+        seek: if seen { .Some(light.Seek { x: l.seek.x, y: l.seek.y, w: l.seek.w, done: done(a) }) } else { .None }
+        panels: if seen { l.panels } else { [] }, dials, icons
     }
 }
 
-pub const LIGHT: u32 = 1
-pub const ART: u32 = 2
-pub const VIDEO: u32 = 3
-
-pub fn moving(_a: App) -> bool { false }
+priv fn visual(v: player.Visual) -> light.Visual {
+    match v {
+        .Veil => .Veil
+        .Ripple => .Ripple
+        .Phase => .Phase
+        .Lattice => .Lattice
+        .Trace => .Trace
+        .Filament => .Filament
+        .Orb | .Artwork => .Orb
+    }
+}

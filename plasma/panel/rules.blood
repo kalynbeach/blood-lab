@@ -1,0 +1,186 @@
+namespace panel
+
+@derive(Copy, Eq)
+pub enum RuleField { Title, Artist, Album, Genre, Kind, Rating, Plays, Skips, Year, Seconds, Added, Played, Skipped, List }
+
+struct RuleLine {
+    field: RuleField = .Artist
+    op: u64 = 0
+    value: str = ""
+    high: str = ""
+    list: Option<player.ListId> = .None
+}
+
+fn fields() -> [RuleField; 14] {
+    [.Title, .Artist, .Album, .Genre, .Kind, .Rating, .Plays, .Skips, .Year, .Seconds, .Added, .Played, .Skipped, .List]
+}
+
+fn field_name(f: RuleField) -> str {
+    match f {
+        .Title => "Title"
+        .Artist => "Artist"
+        .Album => "Album"
+        .Genre => "Genre"
+        .Kind => "Kind"
+        .Rating => "Rating"
+        .Plays => "Play Count"
+        .Skips => "Skip Count"
+        .Year => "Year"
+        .Seconds => "Duration"
+        .Added => "Date Added"
+        .Played => "Last Played"
+        .Skipped => "Last Skipped"
+        .List => "Playlist"
+    }
+}
+
+fn ops(f: RuleField) -> Vec<str> {
+    match f {
+        .Title | .Artist | .Album | .Genre | .Kind => ["contains", "does not contain", "is", "is not", "starts with", "ends with", "is empty"]
+        .Rating | .Plays | .Skips | .Year | .Seconds => ["is", "is not", "greater than", "less than", "in the range"]
+        .Added | .Played | .Skipped => ["in the last", "not in the last", "before", "after", "never"]
+        .List => ["is", "is not"]
+    }
+}
+
+fn limits() -> [player.LimitBy; 8] {
+    [.Random, .RecentlyAdded, .MostPlayed, .LeastPlayed, .HighestRated, .RecentlyPlayed, .Artist, .Album]
+}
+
+fn limit_name(b: player.LimitBy) -> str {
+    match b {
+        .Random => "random"
+        .RecentlyAdded => "most recently added"
+        .MostPlayed => "most often played"
+        .LeastPlayed => "least often played"
+        .HighestRated => "highest rated"
+        .RecentlyPlayed => "most recently played"
+        .Artist => "artist"
+        .Album => "album"
+    }
+}
+
+fn number(text: str) -> Option<u64> {
+    let t = text.trim()
+    if t.is_empty() || t.len() > 9 { return .None }
+    let n: u64 = 0
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c < '0' || c > '9' { return .None }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    .Some(n)
+}
+
+fn duration(text: str) -> Option<u64> {
+    let total: u64 = 0
+    for part in text.split(":") {
+        let .Some(n) = number(part) else { return .None }
+        total = total * 60 + n
+    }
+    .Some(total)
+}
+
+priv const DAY: u64 = 86400000
+
+fn day_ms(text: str) -> Option<u64> {
+    let parts = text.trim().split("-")
+    if parts.len() != 3 { return .None }
+    let (y, m, d) = (number(parts[0]) ?? 0, number(parts[1]) ?? 0, number(parts[2]) ?? 0)
+    if y < 1970 || y > 9999 || m == 0 || m > 12 || d == 0 || d > 31 { return .None }
+    let y = if m <= 2 { y - 1 } else { y }
+    let month = if m > 2 { m - 3 } else { m + 9 }
+    let era = y / 400
+    let of_era = y - era * 400
+    let day = (153 * month + 2) / 5 + d - 1
+    let days = era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + day
+    if days < 719468 { return .None }
+    .Some((days - 719468) * DAY)
+}
+
+fn day_text(ms: u64) -> str {
+    let z = ms / DAY + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let y = yoe + era * 400 + (if m <= 2 { 1 } else { 0 })
+    "$y-${two(m)}-${two(d)}"
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn text_line(field: RuleField, op: player.TextOp, value: str) -> RuleLine {
+    let index = match op { .Contains => 0, .Excludes => 1, .Is => 2, .IsNot => 3, .StartsWith => 4, .EndsWith => 5, .IsEmpty => 6 }
+    RuleLine { field, op: index, value: value.clone() }
+}
+
+fn line_of(rule: player.Rule) -> RuleLine {
+    match rule {
+        .Text { field, op, value } => {
+            let f: RuleField = match field { .Title => .Title, .Artist => .Artist, .Album => .Album, .Genre => .Genre, .Kind => .Kind }
+            text_line(f, op, value)
+        }
+        .Number { field, op } => {
+            let f: RuleField = match field { .Rating => .Rating, .Plays => .Plays, .Skips => .Skips, .Year => .Year, .Seconds => .Seconds }
+            let (op, value, high) = match op {
+                .Is(n) => (0u64, n, 0u64)
+                .IsNot(n) => (1u64, n, 0u64)
+                .Above(n) => (2u64, n, 0u64)
+                .Below(n) => (3u64, n, 0u64)
+                .Within { low, high } => (4u64, low, high)
+            }
+            let show = f is .Seconds
+            RuleLine { field: f, op, value: if show { clock(value) } else { "$value" }, high: if show { clock(high) } else { "$high" } }
+        }
+        .Date { field, op } => {
+            let f: RuleField = match field { .Added => .Added, .Played => .Played, .Skipped => .Skipped }
+            match op {
+                .InLastDays(n) => RuleLine { field: f, op: 0, value: "$n" }
+                .NotInLastDays(n) => RuleLine { field: f, op: 1, value: "$n" }
+                .Before(ms) => RuleLine { field: f, op: 2, value: day_text(ms) }
+                .After(ms) => RuleLine { field: f, op: 3, value: day_text(ms) }
+                .Never => RuleLine { field: f, op: 4 }
+            }
+        }
+        .Playlist { list, inside } => RuleLine { field: .List, op: if inside { 0 } else { 1 }, list: .Some(list) }
+    }
+}
+
+fn rule_of(r: RuleLine) -> Option<player.Rule> {
+    let text: Option<player.TextField> = match r.field { .Title => .Some(.Title), .Artist => .Some(.Artist), .Album => .Some(.Album), .Genre => .Some(.Genre), .Kind => .Some(.Kind), _ => .None }
+    if text is .Some(field) {
+        let all: [player.TextOp; 7] = [.Contains, .Excludes, .Is, .IsNot, .StartsWith, .EndsWith, .IsEmpty]
+        if r.op < 6 && r.value.trim().is_empty() { return .None }
+        return .Some(.Text { field, op: all[std.num.min(r.op, 6)], value: r.value.trim().clone() })
+    }
+    let num: Option<player.NumberField> = match r.field { .Rating => .Some(.Rating), .Plays => .Some(.Plays), .Skips => .Some(.Skips), .Year => .Some(.Year), .Seconds => .Some(.Seconds), _ => .None }
+    if num is .Some(field) {
+        let read = if r.field is .Seconds { duration(r.value) } else { number(r.value) }
+        let .Some(n) = read else { return .None }
+        let op: player.NumberOp = match r.op {
+            0 => .Is(n)
+            1 => .IsNot(n)
+            2 => .Above(n)
+            3 => .Below(n)
+            _ => {
+                let .Some(high) = (if r.field is .Seconds { duration(r.high) } else { number(r.high) }) else { return .None }
+                .Within { low: std.num.min(n, high), high: std.num.max(n, high) }
+            }
+        }
+        return .Some(.Number { field, op })
+    }
+    let date: Option<player.DateField> = match r.field { .Added => .Some(.Added), .Played => .Some(.Played), .Skipped => .Some(.Skipped), _ => .None }
+    if date is .Some(field) {
+        if r.op == 4 { return .Some(.Date { field, op: .Never }) }
+        let read = if r.op < 2 { number(r.value) } else { day_ms(r.value) }
+        let .Some(n) = read else { return .None }
+        let op: player.DateOp = match r.op { 0 => .InLastDays(n), 1 => .NotInLastDays(n), 2 => .Before(n), _ => .After(n) }
+        return .Some(.Date { field, op })
+    }
+    let .Some(list) = r.list else { return .None }
+    .Some(.Playlist { list, inside: r.op == 0 })
+}

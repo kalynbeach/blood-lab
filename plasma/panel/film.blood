@@ -1,0 +1,126 @@
+namespace panel
+
+const DOT: f32 = 1.15
+const GRID: f32 = 16.0
+
+@derive(Copy)
+priv struct Pen { x: f32, y: f32, k: f32, ink: ui.Color }
+
+priv fn trace(mut v: ui.View<Msg>, p: Pen, points: Vec<(f32, f32)>) {
+    for i in 1..points.len() {
+        let (x0, y0) = points[i - 1]
+        let (x1, y1) = points[i]
+        let steps = std.num.max(1u64, (std.f32.hypot(x1 - x0, y1 - y0) * p.k * 2.0).to_u64())
+        for s in 0..steps + 1 {
+            let t = s.to_f32() / steps.to_f32()
+            let x = p.x + std.f32.lerp(x0, x1, t) * p.k
+            let y = p.y + std.f32.lerp(y0, y1, t) * p.k
+            fill(mut v, ui.Rect.new(x - DOT / 2.0, y - DOT / 2.0, DOT, DOT), p.ink, DOT / 2.0)
+        }
+    }
+}
+
+priv fn block(mut v: ui.View<Msg>, p: Pen, x: f32, y: f32, w: f32, h: f32) {
+    fill(mut v, ui.Rect.new(p.x + x * p.k, p.y + y * p.k, w * p.k, h * p.k), p.ink)
+}
+
+priv fn wedge(mut v: ui.View<Msg>, p: Pen, from: f32, to: f32, half: f32) {
+    let across = (to - from).abs() * p.k
+    let columns = (across * 2.0).to_u64()
+    for i in 0..columns {
+        let t = (i.to_f32() + 0.5) / columns.to_f32()
+        let h = half * (1.0 - t) * p.k
+        let x = p.x + std.f32.lerp(from, to, t) * p.k
+        fill(mut v, ui.Rect.new(x - 0.25, p.y + 8.0 * p.k - h, 0.5, h * 2.0), p.ink)
+    }
+}
+
+priv fn sketch(mut v: ui.View<Msg>, p: Pen, glyph: light.Glyph) {
+    match glyph {
+        .Play => wedge(mut v, p, 5.2, 13.0, 5.0)
+        .Pause => { block(mut v, p, 4.5, 3.5, 2.3, 9.0); block(mut v, p, 9.2, 3.5, 2.3, 9.0) }
+        .Previous => { wedge(mut v, p, 11.5, 5.0, 4.5); block(mut v, p, 3.5, 3.5, 1.3, 9.0) }
+        .Next => { wedge(mut v, p, 4.5, 11.0, 4.5); block(mut v, p, 11.2, 3.5, 1.3, 9.0) }
+        .Shuffle => {
+            trace(mut v, p, [(1.5, 4.5), (4.5, 4.5), (10.5, 11.5), (14.0, 11.5)])
+            trace(mut v, p, [(1.5, 11.5), (4.5, 11.5), (6.2, 9.5)])
+            trace(mut v, p, [(8.3, 7.0), (10.5, 4.5), (14.0, 4.5)])
+            trace(mut v, p, [(12.0, 2.5), (14.0, 4.5), (12.0, 6.5)])
+            trace(mut v, p, [(12.0, 9.5), (14.0, 11.5), (12.0, 13.5)])
+        }
+        .Repeat | .RepeatOne => {
+            trace(mut v, p, [(1.5, 8.0), (1.5, 6.5), (2.1, 5.1), (3.5, 4.5), (14.0, 4.5)])
+            trace(mut v, p, [(12.0, 2.5), (14.0, 4.5), (12.0, 6.5)])
+            trace(mut v, p, [(14.5, 8.0), (14.5, 9.5), (13.9, 10.9), (12.5, 11.5), (2.0, 11.5)])
+            trace(mut v, p, [(4.0, 9.5), (2.0, 11.5), (4.0, 13.5)])
+            if glyph is .RepeatOne { trace(mut v, p, [(7.2, 7.2), (8.2, 6.4), (8.2, 9.8)]) }
+        }
+        .Volume | .Muted => {
+            block(mut v, p, 2.0, 6.0, 2.5, 4.0)
+            for i in 0..7u64 {
+                let x = 4.5 + i.to_f32() * 0.5
+                block(mut v, p, x, 5.75 - i.to_f32() * 0.43, 0.52, 4.5 + i.to_f32() * 0.86)
+            }
+            if glyph is .Muted {
+                trace(mut v, p, [(10.2, 6.0), (14.0, 10.0)])
+                trace(mut v, p, [(14.0, 6.0), (10.2, 10.0)])
+            } else {
+                trace(mut v, p, [(10.3, 5.7), (11.1, 6.8), (11.3, 8.0), (11.1, 9.2), (10.3, 10.3)])
+            }
+        }
+        .Equalizer => {
+            let sliders: [(f32, f32, f32, f32, f32, f32); 3] = [(3.5, 2.5, 7.5, 10.5, 13.5, 9.0), (8.0, 2.5, 4.5, 7.5, 13.5, 6.0), (12.5, 2.5, 9.5, 12.5, 13.5, 11.0)]
+            for (x, a, b, c, d, bar) in sliders {
+                trace(mut v, p, [(x, a), (x, b)])
+                trace(mut v, p, [(x, c), (x, d)])
+                trace(mut v, p, [(x - 1.5, bar), (x + 1.5, bar)])
+            }
+        }
+        .Queue => {
+            trace(mut v, p, [(2.0, 4.0), (14.0, 4.0)])
+            trace(mut v, p, [(2.0, 8.0), (14.0, 8.0)])
+            trace(mut v, p, [(2.0, 12.0), (9.0, 12.0)])
+        }
+        .Fullscreen => {
+            trace(mut v, p, [(9.5, 2.5), (13.5, 2.5), (13.5, 6.5)])
+            trace(mut v, p, [(6.5, 13.5), (2.5, 13.5), (2.5, 9.5)])
+            trace(mut v, p, [(13.5, 2.5), (9.0, 7.0)])
+            trace(mut v, p, [(2.5, 13.5), (7.0, 9.0)])
+        }
+        .Close => {
+            trace(mut v, p, [(4.0, 4.0), (12.0, 12.0)])
+            trace(mut v, p, [(12.0, 4.0), (4.0, 12.0)])
+        }
+        .Gear => {
+            for i in 0..24u64 {
+                let a = i.to_f32() / 24.0 * std.f32.TAU
+                let b = (i + 1).to_f32() / 24.0 * std.f32.TAU
+                trace(mut v, p, [(8.0 + 3.8 * a.cos(), 8.0 + 3.8 * a.sin()), (8.0 + 3.8 * b.cos(), 8.0 + 3.8 * b.sin())])
+                if i % 3 == 0 { trace(mut v, p, [(8.0 + 4.2 * a.cos(), 8.0 + 4.2 * a.sin()), (8.0 + 5.8 * a.cos(), 8.0 + 5.8 * a.sin())]) }
+            }
+        }
+        .Stop | .Browser | .Search | .Plus | .More | .Star | .StarEmpty | .Chevron => ()
+    }
+}
+
+fn film(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
+    v.stack("film", ui.Box { h: .Fill }) { mut v =>
+        let edge = ui.Color.from_rgb(0xffffff, if k.linear { 0.04 } else { 0.16 })
+        for p in l.panels {
+            let _ = v.paint_rect(ui.PaintRect { at: at(p.at), fill: ui.Color.from_rgb(0x0a0d14, 0.78), radius: p.radius, border_w: 1.0, border_color: edge })
+        }
+        for c in l.controls {
+            let hot = a.touch[slot(c.act)].hot.value(a.now)
+            let still = !enabled(a, c.act)
+            if c.cap is .Some(cap) {
+                let face = if cap is .Play { k.sel } else { ui.Color.from_rgb(0xffffff, (0.08 + hot * 0.08) * (if k.linear { 0.25 } else { 1.0 })) }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(c.x - c.r, c.y - c.r, c.r * 2.0, c.r * 2.0), fill: face, radius: c.r, border_w: 1.0, border_color: edge })
+            }
+            let ink = if lit(a, c.act) { k.accent } else if still { k.ink.scale_alpha(0.4) } else { k.ink.scale_alpha(if c.cap.is_some() { 1.0 } else { 0.72 + hot * 0.28 }) }
+            sketch(mut v, Pen { x: c.x - c.size / 2.0, y: c.y - c.size / 2.0, k: c.size / GRID, ink }, glyph(a, c.act))
+        }
+        fill(mut v, ui.Rect.new(l.seek.x, l.seek.y - 0.5, l.seek.w, 1.0), k.rail)
+        fill(mut v, ui.Rect.new(l.seek.x, l.seek.y - 1.0, l.seek.w * done(a), 2.0), k.accent)
+        bead(mut v, l.seek.x + l.seek.w * done(a), l.seek.y)
+    }
+}

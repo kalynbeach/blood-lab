@@ -1,0 +1,481 @@
+namespace panel
+
+const STAR: f32 = 12.6
+const SECTION: f32 = 35.0
+
+@derive(Copy, Eq)
+enum Line { None, UpNext, Note(u64), Next(u64), From, Context(u64), Row(u64) }
+
+@derive(Copy)
+priv struct Shape { heads: bool, next: u64, note: u64, first: u64, context: u64, rows: u64 }
+
+priv fn shape(a: App) -> Shape {
+    let q = a.player.queue
+    let next = q.up_next.len()
+    let small = mode(a) == .Compact
+    if small && next == 0 {
+        return Shape { heads: false, next: 0, note: 0, first: 0, context: q.order.len(), rows: if q.order.is_empty() { a.rows.len() } else { 0 } }
+    }
+    let first = if small { 0 } else if q.cursor is .Some(c) { std.num.min(c + 1, q.order.len()) } else { 0 }
+    Shape { heads: true, next, note: if next == 0 { 3 } else { 0 }, first, context: q.order.len() - first, rows: 0 }
+}
+
+fn queue_count(a: App) -> u64 {
+    let s = shape(a)
+    let heads: u64 = if !s.heads { 0 } else if s.context > 0 { 2 } else { 1 }
+    heads + s.next + s.note + s.context + s.rows
+}
+
+fn queue_line(a: App, i: u64) -> Line {
+    let s = shape(a)
+    if !s.heads {
+        if i < s.context { return .Context(i) }
+        return if i < s.rows { .Row(i) } else { .None }
+    }
+    if i == 0 { return .UpNext }
+    let k = i - 1
+    if k < s.next { return .Next(k) }
+    if k < s.next + s.note { return .Note(k - s.next) }
+    let k = k - s.next - s.note
+    if k == 0 && s.context > 0 { return .From }
+    if k >= 1 && k <= s.context { .Context(s.first + k - 1) } else { .None }
+}
+
+fn queue_item(a: App, line: Line) -> Option<player.Item> {
+    match line {
+        .Next(i) => a.player.queue.up_next.get_cloned(i)
+        .Context(i) => a.player.queue.order.get_cloned(i)
+        .Row(i) => a.rows.get_cloned(i)
+        _ => .None
+    }
+}
+
+priv struct Entry { y: f32, head: str, source: player.Source, count: u64 }
+
+priv fn side(a: App) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    let y: f32 = 0.0
+    out.push(Entry { y, head: "Library", source: .Music, count: 0 })
+    y += SECTION
+    out.push(Entry { y, head: "", source: .Music, count: a.player.library.tracks.len() })
+    y += SOURCE
+    for smart in [true, false] {
+        let first = true
+        for i in 0..a.player.library.lists.len() {
+            let l = a.player.library.lists[i]
+            if (l.body is .Smart(_)) != smart { continue }
+            if first {
+                out.push(Entry { y, head: if smart { "Smart playlists" } else { "Playlists" }, source: .Music, count: 0 })
+                y += SECTION
+                first = false
+            }
+            out.push(Entry { y, head: "", source: .List(l.id), count: a.counts.get_cloned(i) ?? 0 })
+            y += SOURCE
+        }
+        if first && !smart {
+            out.push(Entry { y, head: "Playlists", source: .Music, count: 0 })
+            y += SECTION
+        }
+    }
+    out
+}
+
+fn side_height(a: App) -> f32 {
+    let rows = side(a)
+    if rows.get_view(rows.len() - 1) is .Some(last) { last.y + SOURCE + 4.0 } else { 0.0 }
+}
+
+fn side_at(a: App, y: f32) -> Option<u64> {
+    let rows = side(a)
+    for i in 0..rows.len() {
+        if rows[i].head.is_empty() && y >= rows[i].y && y < rows[i].y + SOURCE { return .Some(i) }
+    }
+    .None
+}
+
+fn side_source(a: App, i: u64) -> player.Source {
+    let rows = side(a)
+    if i < rows.len() { rows[i].source } else { .Music }
+}
+
+fn side_index(a: App, source: player.Source) -> u64 {
+    let rows = side(a)
+    for i in 0..rows.len() { if rows[i].head.is_empty() && rows[i].source == source { return i } }
+    1
+}
+
+fn adder(a: App, l: Layout) -> Option<Control> {
+    let .Some(r) = pane_rect(l, .Side) else { return .None }
+    for e in side(a) {
+        let y = e.y + 23.0 - offset(a, l, .Side)
+        if e.head == "Playlists" && y > 9.0 && y < r.h - 9.0 { return .Some(Control { act: .NewList, x: r.x + r.w - 17.0, y: r.y + y, r: 11.0, size: 14.0 }) }
+    }
+    .None
+}
+
+fn pad(r: light.Rect) -> ui.Box { ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } } }
+
+priv fn handles(pane: Pane, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    let plain = !mods.cmd && !mods.ctrl && !mods.opt
+    let list = pane is .Table | .Queue
+    match key {
+        .Up | .Down => !mods.cmd && !mods.ctrl
+        .Home | .End | .PageUp | .PageDown => plain
+        .Enter => plain && !mods.shift && list
+        .Delete | .Backspace => plain && list
+        .F { n } => n == 10 && mods.shift && list
+        .Char { ch } => (pane is .Table) && ((plain && ch >= '0' && ch <= '5') || (ch == 'a' && (mods.cmd || mods.ctrl)))
+        _ => false
+    }
+}
+
+fn pane_event(pane: Pane, busy: bool, move e: ui.InputEvent) -> ui.Reply<Msg> {
+    let (x, y, mods) = (e.rect.x + e.x, e.rect.y + e.y, e.mods)
+    match move e.kind {
+        .Wheel { dy, .. } => .Send(.Scroll { pane, by: dy })
+        .Down { button, clicks } => match button {
+            .Left => .Send(.Grab { pane, x, y, clicks, mods })
+            .Right => .Send(.Menu { x, y })
+            .Middle => .Pass
+        }
+        .Move => .Send(.Hover { pane, x, y })
+        .Up { .. } => .Send(.Drop { x, y })
+        .Cancel => .Send(.Release)
+        .Leave => .Send(.Leave)
+        .Key { key, .. } => if !busy && handles(pane, key, mods) { .Send(.Press { pane, key, mods }) } else { .Pass }
+        _ => .Pass
+    }
+}
+
+fn occupied(a: App) -> bool { a.menu.is_some() || !(a.sheet is .None) }
+
+fn listing(mut v: ui.View<Msg>, a: App, l: Layout, pane: Pane, key: str, step: f32, count: u64, body: |mut ui.View<Msg>, u64| -> ()) {
+    let .Some(r) = pane_rect(l, pane) else { return }
+    let busy = occupied(a)
+    let y = offset(a, l, pane)
+    let first = std.num.min((y / step).to_u64(), count)
+    let end = std.num.min(first + (r.h / step).to_u64() + 2, count)
+    let low: f32 = if pane is .Table | .Queue { 9.0 } else { 0.0 }
+    let st = v.style(ui.Style { clip_children: true, radii: .Some(ui.CornerRadii { tl: 0.0, tr: 0.0, br: low, bl: low }) })
+    v.col(key, pad(r)) { mut v =>
+        let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * step - y, sticky: .None, count }
+        v.list("rows", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h), style: st }, at) { mut v =>
+            for i in first..end { v.row_ix(i, ui.Box { h: .Fixed(step) }) { mut v => body(mut v, i) } }
+        }
+        v.on_input(|move e| pane_event(pane, busy, move e))
+    }
+    if bar(a, l, pane) is .Some(b) {
+        let k = look(a)
+        let grabbed = a.drag is .Bar { pane: p, .. } && p == pane
+        let near = grabbed || (a.over is .Some(o) && o == pane && a.spot is .Bar)
+        let ink = k.over(k.paper, k.ink2, if grabbed { 0.7 } else if near { 0.45 } else { 0.22 })
+        let thick: f32 = if near { 5.0 } else { 3.0 }
+        v.col("$key-bar", pad(box(b.x + b.w - thick, b.y, 0.0, 0.0))) { mut v =>
+            v.rect("thumb", ui.Box { w: .Fixed(thick), h: .Fixed(b.h), style: v.style(ui.Style { bg: .Some(ink), radius: thick / 2.0 }) })
+        }
+    }
+}
+
+fn hidden(mut v: ui.View<Msg>, text: str, h: f32) {
+    let st = v.style(ui.Style { color: .Some(ui.Color.clear()), text_trim: .Cap, skip_text_measure: true })
+    v.text_box("name", text, .Fill, .Fixed(h), st)
+}
+
+fn hovers(a: App, pane: Pane, i: u64) -> bool {
+    a.over is .Some(p) && p == pane && a.drag is .None && a.menu.is_none() && (a.spot is .Row(r) && r == i || a.spot is .Star { row, .. } && row == i)
+}
+
+fn stars(mut v: ui.View<Msg>, x: f32, y: f32, h: f32, rating: u8, on: ui.Color, off: ui.Color) {
+    for i in 0..5u64 {
+        write(mut v, "★", ui.Rect.new(x + i.to_f32() * STAR, y, 14.0, h), face(10.0), if i < rating.to_u64() { on } else { off })
+    }
+}
+
+fn cell_text(t: player.Track, c: player.Column) -> str {
+    let tags = player.tags(t)
+    match c {
+        .Title => player.title(t)
+        .Artist => if tags.artist.is_empty() { "—" } else { tags.artist.clone() }
+        .Album => if tags.album.is_empty() { "—" } else { tags.album.clone() }
+        .Kind => match t.fault { .None => player.kind_name(t.file.kind), .Missing => "Missing", .Unsupported => "Unsupported" }
+        .Time => if t.fault is .Unsupported { "" } else if t.file.duration_ms == 0 { "--:--" } else { clock(t.file.duration_ms / 1000) }
+        .Plays => if t.plays == 0 { "" } else { "${t.plays}" }
+        _ => ""
+    }
+}
+
+fn header_name(c: player.Column) -> str {
+    match c {
+        .Order => "#"
+        .Title => "Title"
+        .Artist => "Artist"
+        .Album => "Album"
+        .Kind => "Kind"
+        .Time => "Time"
+        .Rating => "Rating"
+        .Plays => "Plays"
+        .Genre => "Genre"
+        .Year => "Year"
+        .Track => "Track"
+        .Added => "Added"
+        .Played => "Played"
+    }
+}
+
+priv fn table_row(mut v: ui.View<Msg>, a: App, k: Look, cells: Vec<Cell>, i: u64, w: f32) {
+    let item = a.rows[i]
+    let .Some(t) = track(a, item.track) else { return }
+    let on = a.picked.marks.get_cloned(i) ?? false
+    let now = a.player.queue.current is .Some(c) && c.track == item.track && (c.entry.is_none() || c.entry == item.entry || a.source is .Music)
+    let hot = hovers(a, .Table, i)
+    if on { fill(mut v, ui.Rect.new(0.0, 0.0, w, ROW), k.sel) } else if hot { fill(mut v, ui.Rect.new(0.0, 0.0, w, ROW), k.hover) }
+    let lost = t.fault != player.Fault.None
+    let ink = if on { k.selink } else if now { k.accent } else if lost { k.ink2 } else { k.ink }
+    let weight = if now { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+    let quiet = if on { k.selink } else { k.ink2 }
+    for c in cells {
+        let x = c.x - 1.0
+        match c.column {
+            .Order => {
+                if now { fill(mut v, ui.Rect.new(x + c.w / 2.0 - 3.0, 9.5, 6.0, 6.0), ink, 3.0) }
+                else if manual(a) { write(mut v, "${i + 1}", ui.Rect.new(x, 0.0, c.w - 14.0, ROW - 1.0), pixel(.Right), quiet) }
+            }
+            .Rating => {
+                if t.rating > 0 || hot {
+                    let off = if on { k.selink.with_alpha(0.3) } else { k.accent.with_alpha(if k.linear && k.dark { 0.09 } else { 0.22 }) }
+                    stars(mut v, x + 21.0, 1.0, 22.0, t.rating, if on { k.selink } else { k.accent }, off)
+                }
+            }
+            .Kind => write_in(mut v, a, cell_text(t, .Kind), ui.Rect.new(x, 0.0, if t.fault is .Unsupported { 86.0 } else { c.w - 8.0 }, ROW), face(13.0, weight), quiet)
+            .Time | .Plays => write(mut v, cell_text(t, c.column), ui.Rect.new(x - 6.0, 0.0, c.w + 6.0, ROW), face(13.0, weight, .Right), ink)
+            .Album => write_in(mut v, a, cell_text(t, c.column), ui.Rect.new(x, 0.0, c.w - 8.0, ROW), face(13.0, weight), quiet)
+            _ => write_in(mut v, a, cell_text(t, c.column), ui.Rect.new(x, 0.0, c.w - 10.0, ROW), face(13.0, weight), ink)
+        }
+    }
+    let rating = if t.rating > 0 { ", ${t.rating} of 5 stars" } else { "" }
+    let state = if now { ", now playing" } else { "" }
+    let picked = if on { ", selected" } else { "" }
+    hidden(mut v, "${player.title(t)}, ${player.artist(t)}, ${cell_text(t, .Time)}$rating$state$picked", ROW)
+}
+
+fn table(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
+    let .Some(t) = l.table else { return }
+    let cells = columns(a, t.w)
+    let sort = sort_of(a)
+    let used = a.player.settings.library_eq || (a.player.settings.browser && a.w >= 860.0)
+    let clear = v.style(ghost(3.0))
+    let busy = occupied(a)
+    v.col("head", pad(t)) { mut v =>
+        v.stack("cells", ui.Box.fixed(t.w, HEAD)) { mut v =>
+            if used { fill(mut v, ui.Rect.new(1.0, 0.0, t.w - 2.0, 1.0), k.hair) }
+            fill(mut v, ui.Rect.new(1.0, HEAD - 1.0, t.w - 2.0, 1.0), k.hair)
+            for c in cells {
+                let active = sort.column == c.column
+                if c.column is .Order && !manual(a) { continue }
+                let right = c.column is .Time | .Plays | .Order
+                let x = if c.column is .Rating { c.x + 22.0 } else { c.x }
+                let w = if right { if c.column is .Order { c.w - 14.0 } else { c.w } } else { c.w - 10.0 }
+                let name = if active && !(c.column is .Order) { "${header_name(c.column)} ${if sort.down { "↓" } else { "↑" }}" } else { header_name(c.column) }
+                let ink = if active { k.ink } else { k.ink2 }
+                write(mut v, name, ui.Rect.new(x, 2.0, w, 24.0), face(11.0, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, if right { .Right } else { .Left }), ink)
+            }
+            for i in 0..cells.len() {
+                let c = cells[i]
+                if c.column is .Order && !manual(a) { continue }
+                v.col_ix(i, pad(box(c.x + 4.0, 3.0, 0.0, 0.0))) { mut v =>
+                    let way = if sort.column != c.column { "" } else if sort.down { ", descending" } else { ", ascending" }
+                    v.button_box("sort", "Sort by ${header_name(c.column)}$way", .Fixed(std.f32.max(8.0, c.w - 8.0)), .Fixed(22.0), clear, .Pick(.Table, i))
+                }
+            }
+        }
+        v.on_input(|move e| pane_event(.Table, busy, move e))
+    }
+    if a.rows.is_empty() {
+        nothing(mut v, a, k, t)
+        return
+    }
+    listing(mut v, a, l, .Table, "table", ROW, a.rows.len()) { mut v, i => table_row(mut v, a, k, cells, i, t.w - 2.0) }
+}
+
+fn browser(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
+    let .Some(b) = l.browser else { return }
+    let third = b.w / 3.0
+    let c = a.choices
+    let f = a.filter
+    let parts: [(Pane, str, str); 3] = [(.Genre, "Genre", "Genres"), (.Artist, "Artist", "Artists"), (.Album, "Album", "Albums")]
+    v.col("captions", pad(b)) { mut v =>
+        v.stack("row", ui.Box.fixed(b.w, 30.0)) { mut v =>
+            for i in 0..3u64 {
+                write(mut v, parts[i].1, ui.Rect.new(i.to_f32() * third + 14.0, 5.0, third - 28.0, 22.0), face(11.0), k.ink2)
+            }
+        }
+    }
+    for (pane, name, plural) in parts {
+        let (names, picked) = match pane {
+            .Genre => (c.genres.clone(), f.genres.clone())
+            .Artist => (c.artists.clone(), f.artists.clone())
+            _ => (c.albums.clone(), f.albums.clone())
+        }
+        listing(mut v, a, l, pane, name, CHOICE, names.len() + 1) { mut v, i =>
+            let text = if i == 0 { "All (${names.len()} ${if names.len() == 1 { name } else { plural }})" } else { names[i - 1].clone() }
+            let on = if i == 0 { picked.is_empty() } else { picked.contains(names[i - 1]) }
+            let w = third - 12.0
+            if hovers(a, pane, i) { fill(mut v, ui.Rect.new(0.0, 0.0, w, CHOICE), k.hover, 5.0) }
+            write_in(mut v, a, text, ui.Rect.new(8.0, 0.0, w - 20.0, CHOICE), face(13.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }), if on { k.accent } else { k.ink })
+            hidden(mut v, if on { "$text, selected" } else { text }, CHOICE)
+        }
+    }
+}
+
+fn sidebar(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
+    let .Some(s) = l.side else { return }
+    let .Some(r) = pane_rect(l, .Side) else { return }
+    search(mut v, a, k, s)
+    let busy = occupied(a)
+    let rows = side(a)
+    let y = offset(a, l, .Side)
+    let clip = v.style(ui.Style { clip_children: true })
+    let target: Option<player.ListId> = if a.drag is .Rows { live, x, y, pane, .. } && live && pane is .Table { drop_list(a, x, y) } else { .None }
+    v.col("sources", pad(r)) { mut v =>
+        v.stack("rows", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h), style: clip }) { mut v =>
+            for i in 0..rows.len() {
+                let e = rows[i]
+                let top = e.y - y
+                if top > r.h || top < -SECTION { continue }
+                if !e.head.is_empty() {
+                    write(mut v, e.head, ui.Rect.new(10.0, top + 12.0, r.w - 40.0, 22.0), face(11.0), k.ink2)
+                    continue
+                }
+                let on = a.source == e.source
+                let bed = ui.Rect.new(0.0, top, r.w, SOURCE)
+                if on { fill(mut v, bed, k.soft, 6.0) } else if hovers(a, .Side, i) { fill(mut v, bed, k.hover, 6.0) }
+                if e.source is .List(id) && target is .Some(d) && d == id {
+                    let _ = v.paint_rect(ui.PaintRect { at: bed, fill: k.hover, radius: 6.0, border_w: 1.5, border_color: k.accent })
+                }
+                write_in(mut v, a, source_name(a, e.source), ui.Rect.new(10.0, top, r.w - 62.0, SOURCE), face(13.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }), k.ink)
+                write(mut v, grouped(e.count), ui.Rect.new(r.w - 60.0, top + 1.0, 50.0, 24.0), pixel(.Right), k.ink2)
+            }
+            let clear = v.style(ghost(6.0))
+            for i in 0..rows.len() {
+                let e = rows[i]
+                let top = e.y - y
+                if !e.head.is_empty() || top > r.h - 4.0 || top < 0.0 { continue }
+                v.col_ix(i, pad(box(0.0, top, 0.0, 0.0))) { mut v =>
+                    v.button_box("open", "${source_name(a, e.source)}, ${tracks(e.count)}", .Fixed(r.w), .Fixed(SOURCE), clear, .Pick(.Side, i))
+                    v.describe(if a.source == e.source { ui.SELECTED } else { 0u8 }, "")
+                }
+            }
+        }
+        v.on_input(|move e| pane_event(.Side, busy, move e))
+    }
+    let line = if a.player.scan is .Some(scan) { tracks(scan.seen) }
+        else if narrowed(a) { "${grouped(a.rows.len())} of ${tracks(a.total)} · ${span(a.seconds)}" }
+        else { "${tracks(a.rows.len())} · ${span(a.seconds)}" }
+    v.col("foot", pad(box(s.x, a.h - 38.0, 0.0, 0.0))) { mut v =>
+        v.stack("line", ui.Box.fixed(s.w, 26.0)) { mut v =>
+            write_in(mut v, a, line, ui.Rect.new(10.0, 0.0, s.w - (if a.player.scan.is_some() { 72.0 } else { 12.0 }), 26.0), face(13.0), k.ink2)
+        }
+    }
+    if a.player.scan is .Some(scan) {
+        v.col("scan", pad(box(s.x, a.h - 60.0, 0.0, 0.0))) { mut v =>
+            v.stack("line", ui.Box.fixed(s.w, 48.0)) { mut v =>
+                write_in(mut v, a, "Scanning ${scan.folder}…", ui.Rect.new(10.0, 0.0, s.w - 12.0, 26.0), face(13.0), k.ink2)
+                v.col("cancel", pad(box(s.w - 58.0, 23.0, 0.0, 0.0))) { mut v => link(mut v, k, "Cancel", 58.0, 24.0, .Player(.CancelScan)) }
+            }
+        }
+    }
+    if adder(a, l) is .Some(c) { round(mut v, a, c) }
+}
+
+fn link(mut v: ui.View<Msg>, k: Look, text: str, w: f32, h: f32, move msg: Msg) {
+    let st = v.style(ui.Style { color: .Some(k.accent), hover_color: .Some(k.ink), bg: .Some(ui.Color.clear()), radius: 5.0, pad: ui.Insets.xy(4.0, 0.0), font: face(12.0, ui.FACE_SEMIBOLD, .Center) })
+    push(mut v, text, text, .Fixed(w), .Fixed(h), st, move msg)
+}
+
+priv fn search(mut v: ui.View<Msg>, a: App, k: Look, s: light.Rect) {
+    let blank = a.filter.search.is_empty()
+    let st = v.style(ui.Style { color: .Some(if blank { ui.Color.clear() } else { k.ink }), caret_ink: .Some(k.accent), bg: .Some(ui.Color.clear()), pad: ui.Insets { left: 10.0, top: 0.0, right: 2.0, bottom: 0.0 }, font: face(13.0), focus_for: ui.NO_KEY })
+    v.col("search", pad(box(s.x, s.y + 2.0, 0.0, 0.0))) { mut v =>
+        v.stack("field", ui.Box.fixed(s.w, 28.0)) { mut v =>
+            fill(mut v, ui.Rect.new(0.0, 27.0, s.w, 1.0), if a.typing && a.sheet is .None { k.accent } else { k.rail })
+            if blank { write_in(mut v, a, "Filter tracks, artists, albums…", ui.Rect.new(10.0, 0.0, s.w - 12.0, 26.0), face(12.0), k.ink2) }
+            v.field("find", "Search tracks, artists, albums", a.filter.search, ui.FieldSpec { h: .Fixed(26.0), style: st }) { move text => .Search(text) }
+            v.on_input(|move e| {
+                match move e.kind {
+                    .Focus => .Send(.Typing(true))
+                    .Blur => .Send(.Typing(false))
+                    .Key { key, .. } => if key is .Down | .Enter | .Escape { .Send(.FindKey(key)) } else { .Pass }
+                    _ => .Pass
+                }
+            })
+        }
+    }
+}
+
+fn queue(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
+    let .Some(r) = l.queue else { return }
+    let small = mode(a) == .Compact
+    listing(mut v, a, l, .Queue, "queue", ROW, queue_count(a)) { mut v, i =>
+        let line = queue_line(a, i)
+        match line {
+            .UpNext => {
+                write(mut v, "Up Next", ui.Rect.new(13.0, 3.0, 120.0, 20.0), face(11.0), k.ink2)
+                hidden(mut v, "Up Next", ROW)
+                if !a.player.queue.up_next.is_empty() { link(mut v, k, "Clear", 56.0, ROW, .ClearQueue) }
+            }
+            .From => {
+                let text = "Playing From: ${source_name(a, a.player.queue.source)}"
+                write_in(mut v, a, text, ui.Rect.new(13.0, 3.0, r.w - 26.0, 20.0), face(11.0), k.ink2)
+                hidden(mut v, text, ROW)
+            }
+            .Note(n) => {
+                let parts: [str; 3] = ["Nothing queued next. Right-click", "any track and choose Play Next", "or Add to Queue."]
+                write(mut v, if small { ["Nothing queued next. Right-click any track", "and choose Play Next or Add to Queue.", ""][n] } else { parts[n] }, ui.Rect.new(13.0, 4.0 - n.to_f32() * 7.0, r.w - 26.0, 20.0), face(12.0), k.ink2)
+            }
+            .Next(_) | .Context(_) | .Row(_) => {
+                let .Some(item) = queue_item(a, line) else { return }
+                let .Some(t) = track(a, item.track) else { return }
+                let on = a.queued is .Some(q) && q == i && (small || a.pane is .Queue)
+                let now = match line {
+                    .Context(c) => a.player.queue.cursor is .Some(at) && at == c && a.player.queue.current is .Some(cur) && cur.track == item.track
+                    .Row(_) => a.player.queue.current is .Some(cur) && cur.track == item.track
+                    _ => false
+                }
+                if on { fill(mut v, ui.Rect.new(0.0, 0.0, r.w, ROW), k.sel) } else if hovers(a, .Queue, i) { fill(mut v, ui.Rect.new(0.0, 0.0, r.w, ROW), k.hover) }
+                let ink = if on { k.selink } else if now { k.accent } else { k.ink }
+                let quiet = if on { k.selink } else { k.ink2 }
+                let left: f32 = if small { 39.0 } else { 13.0 }
+                if small {
+                    let n = match line { .Next(c) => c + 1, .Context(c) => c + 1, .Row(c) => c + 1, _ => 0 }
+                    write(mut v, "$n", ui.Rect.new(13.0, 0.0, 26.0, ROW - 1.0), pixel(), quiet)
+                }
+                write_in(mut v, a, player.title(t), ui.Rect.new(left, 0.0, r.w - left - 58.0, ROW), face(13.0, if now { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }), ink)
+                write(mut v, cell_text(t, .Time), ui.Rect.new(r.w - 63.0, 0.0, 50.0, ROW - 1.0), pixel(.Right), quiet)
+                hidden(mut v, "${player.title(t)}, ${player.artist(t)}, ${cell_text(t, .Time)}${if now { ", now playing" } else { "" }}", ROW)
+            }
+            .None => ()
+        }
+    }
+}
+
+fn dragged(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
+    let .Rows { pane, live, x, y, .. } = a.drag else { return }
+    if !live { return }
+    let line = v.style(ui.Style { bg: .Some(k.accent), radius: 1.0 })
+    if pane is .Queue || (reorders(a) && l.table is .Some(t) && inside(t, x, y)) {
+        if pane_rect(l, pane) is .Some(r) && drop_row(a, pane, y) is .Some(row) {
+            let top = std.f32.clamp(row.to_f32() * ROW - offset(a, l, pane), 1.0, r.h - 2.0)
+            v.col("drop", pad(box(r.x + 8.0, r.y + top - 1.0, 0.0, 0.0))) { mut v => v.rect("line", ui.Box { w: .Fixed(r.w - 24.0), h: .Fixed(2.0), style: line }) }
+        }
+    }
+    if pane is .Queue { return }
+    let n = a.picked.count
+    let text = if n == 1 && a.rows.get_view(a.picked.cursor) is .Some(item) && track(a, item.track) is .Some(t) { player.title(t) } else { tracks(n) }
+    let w = std.f32.min(260.0, v.measure_text(text, face(12.0, ui.FACE_MEDIUM)) + 24.0)
+    let chip = v.style(ui.Style { bg: .Some(k.sel.with_alpha(1.0)), radius: 7.0, overlay: true, blocks_input: false })
+    v.col("carry", pad(box(x + 12.0, y + 10.0, 0.0, 0.0))) { mut v =>
+        v.stack("chip", ui.Box { w: .Fixed(w), h: .Fixed(24.0), style: chip }) { mut v =>
+            write(mut v, text, ui.Rect.new(12.0, 0.0, w - 20.0, 24.0), face(12.0, ui.FACE_MEDIUM), k.selink)
+        }
+    }
+}

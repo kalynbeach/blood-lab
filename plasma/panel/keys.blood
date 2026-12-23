@@ -1,0 +1,213 @@
+namespace panel
+
+fn root() -> ui.Id { ui.key("plasma").child("face") }
+
+fn find_id() -> ui.Id { root().child("search").child("field").child("find") }
+
+fn home(a: App) -> ui.Id {
+    if mode(a) == .Library && layout(a).table.is_some() && !a.rows.is_empty() { root().child("table").child("rows") } else if layout(a).queue.is_some() { root().child("queue").child("rows") } else { ui.Id.none() }
+}
+
+fn first_control(a: App) -> Option<ui.Id> {
+    let body = ui.key("plasma").child("sheet").child("at").child("body")
+    match a.sheet {
+        .Name(_) => .Some(body.child("field").child("name").child("text"))
+        .Smart(_) => .Some(body.child("name").child("name").child("text"))
+        .Info(_) => .Some(body.index(0).child("tag").child("text"))
+        .Ask(_) => .Some(body.child("feet").child("yes"))
+        .Settings => .Some(body.child("done").child("yes"))
+        .None => .None
+    }
+}
+
+fn press(mut a: App, pane: Pane, key: ui.KeyIn, mods: ui.Mods, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    match pane {
+        .Table => table_key(mut a, key, mods, mut out, mut cmds)
+        .Queue => queue_key(mut a, key, mods, mut out, mut cmds)
+        .Side => {
+            let rows = side(a)
+            let now = side_index(a, a.source)
+            let to = if key is .Up {
+                loop (i: u64 = now) { if i == 0 { break now }; if rows[i - 1].head.is_empty() { break i - 1 }; continue(i - 1) }
+            } else if key is .Down {
+                loop (i: u64 = now + 1) { if i >= rows.len() { break now }; if rows[i].head.is_empty() { break i }; continue(i + 1) }
+            } else { now }
+            choose_source(mut a, side_source(a, to))
+            reveal(mut a, .Side, rows[to].y, SOURCE)
+        }
+        .Genre | .Artist | .Album => {
+            let (names, picked) = match pane {
+                .Genre => (a.choices.genres.clone(), a.filter.genres.clone())
+                .Artist => (a.choices.artists.clone(), a.filter.artists.clone())
+                _ => (a.choices.albums.clone(), a.filter.albums.clone())
+            }
+            let now: u64 = 0
+            for i in 0..names.len() { if picked.contains(names[i]) { now = i + 1 } }
+            let to = step(now, names.len() + 1, key, page(a, pane))
+            choose(mut a, pane, to, false)
+            reveal(mut a, pane, to.to_f32() * CHOICE, CHOICE)
+        }
+    }
+}
+
+priv fn step(now: u64, count: u64, key: ui.KeyIn, page: u64) -> u64 {
+    if count == 0 { return 0 }
+    let last = count - 1
+    match key {
+        .Up => if now > 0 { now - 1 } else { 0 }
+        .Down => std.num.min(now + 1, last)
+        .PageUp => if now > page { now - page } else { 0 }
+        .PageDown => std.num.min(now + page, last)
+        .Home => 0
+        .End => last
+        _ => now
+    }
+}
+
+priv fn table_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    a.pane = .Table
+    let cursor = a.picked.cursor
+    match key {
+        .Enter => { if a.picked.count > 0 { start_row(mut a, cursor, mut out, mut cmds) } }
+        .Delete | .Backspace => { if a.picked.count > 0 { track_act(mut a, if manual(a) { .Unlist } else { .Remove }, mut out, mut cmds) } }
+        .F { .. } => open_menu_here(mut a)
+        .Char { ch } => {
+            if ch == 'a' {
+                if !a.rows.is_empty() {
+                    for m in mut a.picked.marks { m = true }
+                    a.picked.count = a.picked.marks.len()
+                }
+            } else if a.picked.count > 0 {
+                send(mut a, .Rate { tracks: picked_tracks(a), stars: (ch - '0').to_u8() }, mut out, mut cmds)
+            }
+        }
+        _ => {
+            if a.rows.is_empty() { return }
+            if mods.opt {
+                if key is .Up | .Down { nudge_row(mut a, key is .Up, mut out, mut cmds) }
+                return
+            }
+            let to = if a.picked.count == 0 && key is .Down { 0 } else { step(cursor, a.rows.len(), key, page(a, .Table)) }
+            if mods.shift && a.picked.count > 0 { pick_range(mut a, to) } else { pick_only(mut a, to) }
+            reveal(mut a, .Table, to.to_f32() * ROW, ROW)
+        }
+    }
+}
+
+priv fn nudge_row(mut a: App, up: bool, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    let .List(list) = a.source else { return }
+    let from = a.picked.cursor
+    if !reorders(a) || a.picked.count != 1 || (up && from == 0) || (!up && from + 1 >= a.rows.len()) { return }
+    let to = if up { from - 1 } else { from + 1 }
+    send(mut a, .MoveIn { list, from, to }, mut out, mut cmds)
+    reveal(mut a, .Table, to.to_f32() * ROW, ROW)
+}
+
+priv fn queue_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    a.pane = .Queue
+    let count = queue_count(a)
+    if count == 0 { return }
+    let now = a.queued ?? 0
+    match key {
+        .Enter => { if a.queued is .Some(i) { start_line(mut a, queue_line(a, i), mut out, mut cmds) } }
+        .Delete | .Backspace => track_act(mut a, .Unlist, mut out, mut cmds)
+        .F { .. } => open_menu_here(mut a)
+        _ => {
+            if mods.opt {
+                let .Next(from) = queue_line(a, now) else { return }
+                let last = a.player.queue.up_next.len() - 1
+                if (key is .Up && from == 0) || (key is .Down && from == last) { return }
+                let to = if key is .Up { from - 1 } else { from + 1 }
+                send(mut a, .MoveQueued { from, to }, mut out, mut cmds)
+                a.queued = .Some(if key is .Up { now - 1 } else { now + 1 })
+                return
+            }
+            let back = key is .Up | .PageUp
+            let to = step(now, count, key, page(a, .Queue))
+            while queue_item(a, queue_line(a, to)).is_none() {
+                if back { if to == 0 { return }; to -= 1 } else { to += 1; if to >= count { return } }
+            }
+            a.queued = .Some(to)
+            reveal(mut a, .Queue, to.to_f32() * ROW, ROW)
+        }
+    }
+}
+
+priv fn bind(mut v: ui.View<Msg>, ch: u32, move msg: Msg) { v.key(.Char { ch }, ui.Mods {}, move msg) }
+
+priv fn shifted(mut v: ui.View<Msg>, ch: u32, move msg: Msg) { v.key(.Char { ch }, ui.Mods { shift: true }, move msg) }
+
+priv fn chord(mut v: ui.View<Msg>, key: ui.KeyIn, move msg: Msg, opt: bool = false) { v.key(key, ui.Mods { cmd: true, opt }, move msg) }
+
+fn shortcuts(mut v: ui.View<Msg>, a: App) {
+    if occupied(a) { return }
+    let stage = mode(a) == .Stage
+    let library = mode(a) == .Library
+    if a.platform is .Mac {
+        chord(mut v, .Char { ch: '1' }, .Player(.Mode(.Library)))
+        chord(mut v, .Char { ch: '2' }, .Player(.Mode(.Compact)))
+        chord(mut v, .Char { ch: '3' }, .Player(.Mode(.Stage)))
+        chord(mut v, .Char { ch: '.' }, .Player(.Stop))
+        chord(mut v, .Up, .SlideBy { slide: .Volume, steps: 1.0 })
+        chord(mut v, .Down, .SlideBy { slide: .Volume, steps: -1.0 })
+        chord(mut v, .Left, .Player(.Nudge(-5000)), true)
+        chord(mut v, .Right, .Player(.Nudge(5000)), true)
+        chord(mut v, .Char { ch: 'f' }, .Find)
+        chord(mut v, .Char { ch: 'i' }, .Track(.Info))
+        chord(mut v, .Char { ch: 'n' }, .Do(.NewList))
+        chord(mut v, .Char { ch: 'n' }, .Draft(.Smart(.None)), true)
+        chord(mut v, .Char { ch: 'l' }, .ShowPlaying)
+        chord(mut v, .Char { ch: 'o' }, .Player(.ChooseFolder))
+        chord(mut v, .Char { ch: ',' }, .Do(.Settings))
+        if library { chord(mut v, .Char { ch: 'b' }, .Do(.Browser)) }
+        chord(mut v, .Char { ch: 'e' }, .Do(.Equalizer), true)
+        chord(mut v, .Char { ch: 'u' }, .Do(.Queue), true)
+        v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, ctrl: true }, .Do(.Full))
+    }
+    if a.typing { return }
+    v.key(.Escape, ui.Mods {}, .Escape)
+    v.key(.Space, ui.Mods {}, .Do(.Play))
+    bind(mut v, 'c', .Do(.Play))
+    bind(mut v, 'x', .Player(.Restart))
+    bind(mut v, 'v', .Player(.Stop))
+    shifted(mut v, 'V', .Player(.StopAfter))
+    shifted(mut v, 'v', .Player(.StopAfter))
+    bind(mut v, 'z', .Player(.Previous))
+    bind(mut v, 'b', .Player(.Next))
+    v.key(.Left, ui.Mods { shift: true }, .Player(.Previous))
+    v.key(.Right, ui.Mods { shift: true }, .Player(.Next))
+    v.key(.Left, ui.Mods {}, .Player(.Nudge(-5000)))
+    v.key(.Right, ui.Mods {}, .Player(.Nudge(5000)))
+    bind(mut v, '=', .SlideBy { slide: .Volume, steps: 1.0 })
+    bind(mut v, '-', .SlideBy { slide: .Volume, steps: -1.0 })
+    v.key(.Up, ui.Mods {}, .SlideBy { slide: .Volume, steps: 1.0 })
+    v.key(.Down, ui.Mods {}, .SlideBy { slide: .Volume, steps: -1.0 })
+    bind(mut v, 'm', .Player(.Mute))
+    bind(mut v, 's', .Player(.Shuffle))
+    bind(mut v, 'r', .Player(.Repeat))
+    shifted(mut v, '!', .Player(.Mode(.Library)))
+    shifted(mut v, '1', .Player(.Mode(.Library)))
+    shifted(mut v, '@', .Player(.Mode(.Compact)))
+    shifted(mut v, '2', .Player(.Mode(.Compact)))
+    shifted(mut v, '#', .Player(.Mode(.Stage)))
+    shifted(mut v, '3', .Player(.Mode(.Stage)))
+    bind(mut v, '/', .Find)
+    bind(mut v, 'j', .ShowPlaying)
+    if library { bind(mut v, 'g', .Do(.Browser)) }
+    bind(mut v, 'e', .Do(.Equalizer))
+    bind(mut v, 'q', .Do(.Queue))
+    if stage {
+        bind(mut v, 'f', .Do(.Full))
+        bind(mut v, '[', .Player(.Visual(beside(a, -1))))
+        bind(mut v, ']', .Player(.Visual(beside(a, 1))))
+    }
+}
+
+priv fn beside(a: App, by: i64) -> player.Visual {
+    let all = visuals()
+    let n = all.len()
+    for i in 0..n {
+        if all[i].0 == a.player.settings.visual { return all[if by > 0 { (i + 1) % n } else { (i + n - 1) % n }].0 }
+    }
+    .Veil
+}

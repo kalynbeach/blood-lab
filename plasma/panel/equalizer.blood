@@ -1,0 +1,102 @@
+namespace panel
+
+const BARS: u64 = 40
+
+fn hertz() -> [str; 10] { ["32", "64", "125", "250", "500", "1K", "2K", "4K", "8K", "16K"] }
+
+priv fn sample(from: [f32; 16], f: f32) -> f32 {
+    let at = f * 15.0
+    let i = std.num.min(at.to_u64(), 14)
+    let k = at - i.to_f32()
+    from[i] * (1.0 - k) + from[i + 1] * k
+}
+
+pub fn hear(mut a: App, s: sound.Scope, limiting: bool) {
+    for i in 0..16u64 {
+        a.bands[i] = s.bands[i]
+        let peak = s.bands[i]
+        for row in 1..5u64 { peak = std.f32.max(peak, s.bands[row * 16 + i] * (1.0 - row.to_f32() * 0.03)) }
+        a.peaks[i] = peak
+    }
+    a.limiting = limiting
+}
+
+fn signed(db: f32) -> str {
+    let tenths = std.f32.round(db.abs() * 10.0).to_u64()
+    let sign = if db > 0.04 { "+" } else if db < -0.04 { "-" } else { "" }
+    "$sign${tenths / 10}.${tenths % 10} dB"
+}
+
+priv fn small(c: ui.Color, hover: ui.Color, align: ui.TextAlign) -> ui.Style {
+    ui.Style { color: .Some(c), hover_color: .Some(hover), bg: .Some(ui.Color.clear()), radius: 4.0, pad: ui.Insets.xy(4.0, 0.0), font: pixel(align) }
+}
+
+fn equalizer(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
+    let .Some(e) = l.eq else { return }
+    let bed = mode(a) == .Compact
+    let s = a.player.settings
+    let (ink, dim, on, rail) = if bed { (k.bedink, k.beddim, k.lit, k.bedhair) } else { (k.ink, k.ink2, k.accent, k.rail) }
+    let back = if bed { k.lens1 } else { k.paper }
+    let (w, h) = (e.w, e.h)
+    let left: f32 = 30.0
+    let step = (w - 60.0) / 11.1
+    let tall = h - 52.0
+    let first = left + step * 1.6
+    let x0 = first - step / 2.0
+    let bw = step * 10.0 / BARS.to_f32()
+    let sh = tall - 4.0
+    let haze = v.style(ui.Style { gradient: .Some(ui.Gradient { from: on.with_alpha(if !k.linear { 0.38 } else if k.dark || bed { 0.14 } else { 0.56 }), to: on.with_alpha(0.0), vertical: true }), transition: .Snap })
+    v.col("bars-at", pad(e)) { mut v =>
+        v.row("bars", ui.Box { w: .Hug, h: .Fixed(34.0 + sh), gap: 1.0, align: .End, pad: pad(box(x0, 34.0, 0.0, 0.0)).pad }) { mut v =>
+            for i in 0..BARS {
+                let level = std.f32.clamp(sample(a.bands, i.to_f32() / BARS.to_f32()), 0.0, 1.0) * sh * 0.94
+                v.row_ix(i, ui.Box { w: .Fixed(bw - 1.0), h: .Fixed(level), style: haze }) { mut _v => () }
+            }
+        }
+    }
+    v.col("equalizer", pad(e)) { mut v =>
+        v.stack("box", ui.Box.fixed(w, h)) { mut v =>
+            let cap = k.over(back, if bed { ink } else { on }, 0.7)
+            for i in 0..BARS {
+                let f = i.to_f32() / BARS.to_f32()
+                let level = std.f32.clamp(sample(a.bands, f), 0.0, 1.0) * sh * 0.94
+                let peak = std.f32.min(sh - 1.0, std.f32.max(level, sample(a.peaks, f) * sh * 0.94) + 2.0)
+                let x = x0 + i.to_f32() * bw
+                if a.peaks[std.num.min(i * 16 / BARS, 15)] > 0.004 { fill(mut v, ui.Rect.new(x, 34.0 + sh - peak, bw - 1.0, 1.0), cap) }
+            }
+            let names = hertz()
+            for i in 0..11u64 {
+                let x = if i == 0 { left } else { first + (i - 1).to_f32() * step }
+                let db = if i == 0 { s.eq.preamp } else { s.eq.bands[i - 1] }
+                let y = 36.0 + (0.5 - db / 24.0) * (tall - 12.0)
+                let mid = 30.0 + tall / 2.0
+                fill(mut v, ui.Rect.new(x - 0.5, 36.0, 1.0, tall - 12.0), rail)
+                fill(mut v, ui.Rect.new(x - 1.0, std.f32.min(y, mid), 2.0, (y - mid).abs()), if s.eq.on { on } else { dim.scale_alpha(0.5) })
+                write(mut v, if i == 0 { "Pre" } else { names[i - 1] }, ui.Rect.new(x - 19.0, h - 23.0, 38.0, 20.0), pixel(.Center), dim)
+            }
+            if a.limiting && s.eq.limiter { fill(mut v, ui.Rect.new(114.0, 17.0, 5.0, 5.0), k.alert, 2.5) }
+            for i in 0..11u64 {
+                let x = if i == 0 { left } else { first + (i - 1).to_f32() * step }
+                let db = if i == 0 { s.eq.preamp } else { s.eq.bands[i - 1] }
+                let which = if i == 0 { Slide.Preamp } else { Slide.Band(i - 1) }
+                v.col_ix(i, pad(box(x - 13.0, 30.0, 0.0, 0.0))) { mut v =>
+                    v.stack("fader", ui.Box.fixed(26.0, tall)) { mut v =>
+                        bead(mut v, 13.0, 6.0 + (0.5 - db / 24.0) * (tall - 12.0))
+                        slider(mut v, a, which, if i == 0 { "Preamp" } else { "${names[i - 1]} Hz" }, signed(db), 26.0, tall)
+                    }
+                }
+            }
+            v.row("switches", ui.Box { w: .Hug, h: .Hug, gap: 10.0, pad: pad(box(10.0, 9.0, 0.0, 0.0)).pad }) { mut v =>
+                push(mut v, "on", if s.eq.on { "On" } else { "Off" }, .Fixed(30.0), .Fixed(20.0), v.style(small(if s.eq.on { ink } else { dim }, ink, .Center)), .Player(.EqualizerOn(!s.eq.on)))
+                v.describe_switch(s.eq.on)
+                push(mut v, "limiter", "Limiter", .Fixed(58.0), .Fixed(20.0), v.style(small(if s.eq.limiter { ink } else { dim.scale_alpha(0.6) }, ink, .Center)), .Player(.Limiter(!s.eq.limiter)))
+                v.describe_switch(s.eq.limiter)
+            }
+            v.row("presets", ui.Box { w: .Hug, h: .Hug, gap: 8.0, pad: pad(box(w - 218.0, 9.0, 0.0, 0.0)).pad }) { mut v =>
+                push(mut v, "reset", "Reset", .Fixed(46.0), .Fixed(20.0), v.style(small(dim, ink, .Right)), .Player(.Preset("Flat")))
+                push(mut v, "preset", s.preset, .Fixed(150.0), .Fixed(20.0), v.style(small(dim, ink, .Right)), .Open(menu_at(.Presets, e.x + w - 186.0, e.y + 30.0)))
+                v.describe(0u8, "Preset")
+            }
+        }
+    }
+}

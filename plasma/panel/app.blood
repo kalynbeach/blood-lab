@@ -1,0 +1,264 @@
+namespace panel
+
+pub const LIGHT: u32 = 1
+pub const ART: u32 = 2
+pub const VIDEO: u32 = 3
+
+@derive(Copy, Eq)
+pub enum Platform { Mac, Web }
+
+@derive(Copy, Eq)
+pub enum Act {
+    Previous, Play, Next, Stop, Shuffle, Repeat, Mute
+    Browser, Equalizer, Queue, Settings, NewList, Full, Back
+}
+
+@derive(Copy, Eq)
+pub enum Pane { Table, Side, Genre, Artist, Album, Queue }
+
+@derive(Copy, Eq)
+pub enum Slide { Seek, Volume, Preamp, Band(u64), Crossfade }
+
+@derive(Copy)
+struct Touch { hot: Ease = Ease {}, press: Ease = Ease {} }
+
+@derive(Copy, Eq)
+enum Spot {
+    None
+    Row(u64)
+    Star { row: u64, stars: u8 }
+    Head(player.Column)
+    Edge(player.Column)
+    Bar
+}
+
+@derive(Copy, Eq)
+enum Drag {
+    None
+    Rows { pane: Pane, from: u64, x: f32, y: f32, live: bool, plain: bool }
+    Edge { column: player.Column, x: f32 }
+    Bar { pane: Pane, grip: f32 }
+}
+
+struct Picked {
+    marks: Vec<bool> = []
+    count: u64 = 0
+    anchor: u64 = 0
+    cursor: u64 = 0
+}
+
+pub struct App {
+    pub player: player.Model = player.Model {}
+    pub platform: Platform = .Mac
+    pub w: f32 = 1180.0
+    pub h: f32 = 760.0
+    pub now: f64 = 0.0
+    pub dark: bool = true
+    pub reduced: bool = false
+    pub full: bool = false
+    pub mods: ui.Mods = ui.Mods {}
+    pub art: Option<ui.Size> = .None
+    pub picture: Option<ui.Size> = .None
+    pub rows: Vec<player.Item> = []
+    pub source: player.Source = .Music
+    pub filter: player.Filter = player.Filter {}
+    choices: player.Browser = player.Browser {}
+    counts: Vec<u64> = []
+    total: u64 = 0
+    seconds: u64 = 0
+    sorts: Map<player.ListId, player.Sort> = Map.new()
+    widths: Widths = Widths {}
+    picked: Picked = Picked {}
+    queued: Option<u64> = .None
+    scroll: [f32; 6] = [0.0; 6]
+    pane: Pane = .Table
+    over: Option<Pane> = .None
+    spot: Spot = .None
+    drag: Drag = .None
+    scrub: Option<f32> = .None
+    held: Option<Slide> = .None
+    typing: bool = false
+    touch: [Touch; 14] = [Touch {}; 14]
+    pointer_x: f32 = -999.0
+    pointer_y: f32 = -999.0
+    menu: Option<Menu> = .None
+    sheet: Sheet = .None
+    lit: Ease = Ease {}
+    show: Ease = Ease { from: 1.0, to: 1.0 }
+    hud: Ease = Ease { from: 1.0, to: 1.0 }
+    stirred: f64 = 0.0
+    resting: bool = false
+    fading: bool = false
+    refreshed: f64 = -1000.0
+    waiting: bool = false
+    bands: [f32; 16] = [0.0; 16]
+    peaks: [f32; 16] = [0.0; 16]
+    limiting: bool = false
+}
+
+pub enum Msg {
+    Player(player.Msg)
+    Do(Act)
+    Over { act: Act, x: f32, y: f32 }
+    Out(Act)
+    Down(Act)
+    Up { act: Act, inside: bool }
+    Grab { pane: Pane, x: f32, y: f32, clicks: u32, mods: ui.Mods }
+    Hover { pane: Pane, x: f32, y: f32 }
+    Drop { x: f32, y: f32 }
+    Release
+    Leave
+    Press { pane: Pane, key: ui.KeyIn, mods: ui.Mods }
+    Scroll { pane: Pane, by: f32 }
+    Slide { slide: Slide, to: f32 }
+    SlideBy { slide: Slide, steps: f32 }
+    SlideEnd
+    FlipTime
+    Search(str)
+    Find
+    FindKey(ui.KeyIn)
+    ShowPlaying
+    ShowLost
+    ResetFilters
+    Typing(bool)
+    Pick(Pane, u64)
+    Escape
+    Stir { x: f32, y: f32 }
+    Rest
+    Fade
+    Home
+    Catch
+    Menu { x: f32, y: f32 }
+    Open(Menu)
+    Highlight(u64)
+    Choose(u64)
+    CloseMenu
+    MenuKey(ui.KeyIn)
+    Track(TrackAct)
+    PlayList(player.ListId)
+    Prune(player.ListId)
+    ClearQueue
+    Ask(Question)
+    Draft(Draft)
+    Confirm
+    Decline
+    Cancel
+}
+
+@derive(Copy, Eq)
+pub enum TrackAct { Play, PlayNext, Enqueue, Rate(u8), Info, Reveal, Unlist, Remove, AddTo(player.ListId), NewList }
+
+fn slot(act: Act) -> u64 {
+    match act {
+        .Previous => 0
+        .Play => 1
+        .Next => 2
+        .Stop => 3
+        .Shuffle => 4
+        .Repeat => 5
+        .Mute => 6
+        .Browser => 7
+        .Equalizer => 8
+        .Queue => 9
+        .Settings => 10
+        .NewList => 11
+        .Full => 12
+        .Back => 13
+    }
+}
+
+fn lane(pane: Pane) -> u64 {
+    match pane { .Table => 0, .Side => 1, .Genre => 2, .Artist => 3, .Album => 4, .Queue => 5 }
+}
+
+fn mode(a: App) -> player.Mode { a.player.settings.mode }
+
+fn track(a: App, id: player.TrackId) -> Option<view player.Track> {
+    let .Some(i) = player.position(a.player, id) else { return .None }
+    a.player.library.tracks.get_view(i)
+}
+
+fn playing(a: App) -> Option<view player.Track> {
+    let .Some(item) = a.player.queue.current else { return .None }
+    track(a, item.track)
+}
+
+fn filming(a: App) -> bool { playing(a) is .Some(t) && t.file.video }
+
+fn empty(a: App) -> bool { a.player.library.tracks.is_empty() }
+
+fn length_ms(a: App) -> u64 {
+    if a.player.duration_ms > 0 { return a.player.duration_ms }
+    if playing(a) is .Some(t) { t.file.duration_ms } else { 0 }
+}
+
+fn position_ms(a: App) -> u64 {
+    if a.scrub is .Some(k) { (length_ms(a).to_f32() * k).to_u64() } else { a.player.position_ms }
+}
+
+fn done(a: App) -> f32 {
+    let total = length_ms(a)
+    if total == 0 { 0.0 } else { std.f32.clamp(position_ms(a).to_f32() / total.to_f32(), 0.0, 1.0) }
+}
+
+fn word(a: App) -> str {
+    if a.player.notice is .Some(.Missing { .. }) { return "Missing" }
+    if a.player.notice is .Some(.Damaged { .. }) { return "Can't play" }
+    if a.player.queue.current.is_none() { return "Idle" }
+    match a.player.transport {
+        .Playing => if length_ms(a) == 0 && a.player.position_ms == 0 { "Loading" } else if a.player.queue.stop_after { "Stopping after track" } else { "Playing" }
+        .Paused => "Paused"
+        .Stopped => "Stopped"
+    }
+}
+
+fn headline(a: App) -> str {
+    if playing(a) is .Some(t) { player.title(t) } else { "No track loaded" }
+}
+
+fn byline(a: App) -> str {
+    let .Some(t) = playing(a) else { return "" }
+    let tags = player.tags(t)
+    if tags.artist.is_empty() && tags.album.is_empty() { return player.artist(t) }
+    if tags.album.is_empty() { return tags.artist.clone() }
+    "${player.artist(t)}, ${tags.album}"
+}
+
+fn list_of(a: App, id: player.ListId) -> Option<view player.Playlist> {
+    for i in 0..a.player.library.lists.len() {
+        if a.player.library.lists[i].id == id { return a.player.library.lists.get_view(i) }
+    }
+    .None
+}
+
+fn source_name(a: App, source: player.Source) -> str {
+    match source {
+        .Music => "Music"
+        .List(id) => if list_of(a, id) is .Some(l) { l.name.clone() } else { "Music" }
+    }
+}
+
+fn manual(a: App) -> bool {
+    a.source is .List(id) && list_of(a, id) is .Some(l) && l.body is .Manual(_)
+}
+
+fn sort_of(a: App) -> player.Sort {
+    match a.source {
+        .Music => a.player.settings.sort
+        .List(id) => a.sorts.lookup(id) ?? player.Sort { column: .Order }
+    }
+}
+
+fn narrowed(a: App) -> bool {
+    !a.filter.search.is_empty() || !a.filter.genres.is_empty() || !a.filter.artists.is_empty() || !a.filter.albums.is_empty()
+}
+
+fn equalizer_open(a: App) -> bool {
+    let s = a.player.settings
+    match s.mode { .Library => s.library_eq, .Compact => s.compact_eq, .Stage => s.stage_eq }
+}
+
+fn queue_open(a: App) -> bool {
+    let s = a.player.settings
+    match s.mode { .Library => s.library_queue, .Compact => s.compact_list, .Stage => s.stage_queue }
+}

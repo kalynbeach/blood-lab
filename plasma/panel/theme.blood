@@ -1,0 +1,136 @@
+namespace panel
+
+struct Look {
+    dark: bool
+    linear: bool
+    ink: ui.Color
+    ink2: ui.Color
+    accent: ui.Color
+    focus: ui.Color
+    hair: ui.Color
+    rail: ui.Color
+    soft: ui.Color
+    hover: ui.Color
+    sel: ui.Color
+    selink: ui.Color
+    bedink: ui.Color
+    beddim: ui.Color
+    bedhair: ui.Color
+    lit: ui.Color
+    alert: ui.Color
+    ground: ui.Color
+    paper: ui.Color
+    lens0: ui.Color
+    lens1: ui.Color
+}
+
+@derive(Copy)
+priv struct Pigment { hue: f32, chroma: f32, ink: light.Rgb, ink2: light.Rgb }
+
+priv fn pigment(h: player.Hue) -> Pigment {
+    match h {
+        .Blue => Pigment { hue: 262.0, chroma: 0.13, ink: rgb(0.36, 0.56, 1.0), ink2: rgb(1.0, 0.60, 0.22) }
+        .Astral => Pigment { hue: 263.5, chroma: 0.2, ink: rgb(0.16, 0.42, 1.0), ink2: rgb(0.98, 0.42, 0.62) }
+        .Phosphor => Pigment { hue: 146.0, chroma: 0.13, ink: rgb(0.36, 0.95, 0.45), ink2: rgb(0.30, 0.62, 1.0) }
+        .Flame => Pigment { hue: 45.0, chroma: 0.15, ink: rgb(1.0, 0.47, 0.16), ink2: rgb(0.62, 0.40, 1.0) }
+        .Magenta => Pigment { hue: 324.7, chroma: 0.18, ink: rgb(0.93, 0.32, 0.95), ink2: rgb(0.30, 0.66, 1.0) }
+        .Gold => Pigment { hue: 85.0, chroma: 0.13, ink: rgb(1.0, 0.80, 0.25), ink2: rgb(1.0, 0.38, 0.20) }
+    }
+}
+
+fn inks(h: player.Hue) -> (light.Rgb, light.Rgb) {
+    let p = pigment(h)
+    (p.ink, p.ink2)
+}
+
+priv fn Pigment.shade(p: Pigment, l: f32, k: f32) -> ui.Color { oklch(l, p.chroma * k, p.hue) }
+
+priv fn gray(l: f32, c: f32) -> ui.Color { oklch(l, c, 264.0) }
+
+fn hue_name(h: player.Hue) -> str {
+    match h {
+        .Blue => "Chrome blue"
+        .Astral => "Astral"
+        .Phosphor => "Phosphor"
+        .Flame => "Flame"
+        .Magenta => "Magenta"
+        .Gold => "Gold"
+    }
+}
+
+fn hues() -> Vec<player.Hue> { [.Blue, .Astral, .Phosphor, .Flame, .Magenta, .Gold] }
+
+priv fn rgb(r: f32, g: f32, b: f32) -> light.Rgb { light.Rgb { r, g, b } }
+
+fn oklch(l: f32, c: f32, h: f32, alpha: f32 = 1.0) -> ui.Color {
+    let turn = h * std.f32.PI / 180.0
+    let a = c * std.f32.cos(turn)
+    let b = c * std.f32.sin(turn)
+    let x = l + 0.3963377774 * a + 0.2158037573 * b
+    let y = l - 0.1055613458 * a - 0.0638541728 * b
+    let z = l - 0.0894841775 * a - 1.2914855480 * b
+    let (x, y, z) = (x * x * x, y * y * y, z * z * z)
+    ui.Color {
+        r: std.f32.clamp(4.0767416621 * x - 3.3077115913 * y + 0.2309699292 * z, 0.0, 1.0)
+        g: std.f32.clamp(-1.2684380046 * x + 2.6097574011 * y - 0.3413193965 * z, 0.0, 1.0)
+        b: std.f32.clamp(-0.0041960863 * x - 0.7034186147 * y + 1.7076147010 * z, 0.0, 1.0)
+        a: alpha
+    }
+}
+
+priv fn encode(v: f32) -> f32 {
+    if v <= 0.0031308 { v * 12.92 } else { 1.055 * std.f32.pow(v, 1.0 / 2.4) - 0.055 }
+}
+
+fn to_light(c: ui.Color) -> light.Rgb { rgb(encode(c.r), encode(c.g), encode(c.b)) }
+
+priv fn luma(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+
+fn Look.over(k: Look, bg: ui.Color, fg: ui.Color, alpha: f32) -> ui.Color {
+    if !k.linear { return fg.with_alpha(alpha) }
+    let room = luma(fg) - luma(bg)
+    if room.abs() < 0.0001 { return fg.with_alpha(alpha) }
+    let mixed = ui.Color.over_srgb(bg.with_alpha(1.0), fg.with_alpha(1.0), alpha)
+    fg.with_alpha(std.f32.clamp((luma(mixed) - luma(bg)) / room, 0.0, 1.0))
+}
+
+pub fn dark(a: App) -> bool {
+    if mode(a) == .Stage && filming(a) { return true }
+    match a.player.settings.theme { .System => a.dark, .Dark => true, .Light => false }
+}
+
+fn look(a: App) -> Look {
+    let p = pigment(a.player.settings.hue)
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let alert = oklch(0.46, 0.15, 33.0)
+    let lit = p.shade(0.86, 0.72)
+    let linear = a.platform is .Mac
+    let k = if dark(a) {
+        let mist = ui.Color.from_rgb(0xbecdff, 1.0)
+        Look {
+            dark: true, linear, alert, lit, accent: lit, focus: lit, selink: white
+            ink: gray(0.94, 0.008), ink2: gray(0.67, 0.02)
+            hair: mist, rail: mist, soft: mist, hover: mist, bedhair: mist
+            sel: ui.Color.over_srgb(ui.Color.from_rgb(0x04060b, 1.0), p.shade(0.42, 1.1), 0.75)
+            bedink: p.shade(0.95, 0.16), beddim: p.shade(0.72, 0.42)
+            ground: ui.Color.from_rgb(0x0b0e15, 1.0), paper: ui.Color.from_rgb(0x04060b, 1.0)
+            lens0: p.shade(0.2, 0.5), lens1: p.shade(0.12, 0.34)
+        }
+    } else {
+        Look {
+            dark: false, linear, alert, lit, accent: p.shade(0.48, 1.35), focus: p.shade(0.5, 1.5), selink: white
+            ink: gray(0.2, 0.03), ink2: gray(0.47, 0.03)
+            hair: gray(0.2, 0.03), rail: gray(0.2, 0.03), soft: gray(0.35, 0.06), hover: gray(0.35, 0.06)
+            bedhair: white, sel: p.shade(0.5, 1.25)
+            bedink: white, beddim: p.shade(0.84, 0.42)
+            ground: ui.Color.from_rgb(0xe0e4ec, 1.0), paper: ui.Color.from_rgb(0xfafbfd, 1.0)
+            lens0: p.shade(0.37, 0.95), lens1: p.shade(0.24, 0.85)
+        }
+    }
+    k.hair = k.over(k.paper, k.hair, if k.dark { 0.1 } else { 0.13 })
+    k.rail = k.over(k.ground, k.rail, if k.dark { 0.24 } else { 0.3 })
+    k.soft = k.over(k.ground, k.soft, if k.dark { 0.1 } else { 0.13 })
+    k.hover = k.over(k.paper, k.hover, if k.dark { 0.055 } else { 0.06 })
+    k.bedhair = k.over(k.lens1, k.bedhair, 0.24)
+    k
+}
