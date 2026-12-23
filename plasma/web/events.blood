@@ -26,11 +26,13 @@ priv enum Event {
     Nudge { ms: i64 }
     Mode { mode: u32 }
     Cancel
+    Menu { x: f32, y: f32 }
 }
 
+priv fn say(mut s: State, move msg: panel.Msg) { ui.dispatch_with(mut s.surface.win, mut s.model, move msg, draw, update) }
+
 priv fn deliver(mut s: State, move msg: player.Msg) {
-    let _ = update(mut s.model, .Player(move msg), ui.Cmds.new<panel.Msg>())
-    s.surface.win.invalidate()
+    say(mut s, .Player(move msg))
 }
 
 priv fn event(mut s: State, move e: Event) {
@@ -65,6 +67,7 @@ priv fn event(mut s: State, move e: Event) {
         .Nudge { ms } => .Nudge(ms)
         .Mode { mode } => .Mode(match mode { 2 => .Compact, 3 => .Stage, _ => .Library })
         .Cancel => .CancelScan
+        .Menu { x, y } => { say(mut s, .Menu { x, y }); return }
     }
     deliver(mut s, move msg)
 }

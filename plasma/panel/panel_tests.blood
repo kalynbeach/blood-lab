@@ -43,6 +43,10 @@ test "nothing overlaps or leaves the window, and a scene stays inside the light'
                     let parts: Vec<light.Rect> = []
                     for part in [l.side, l.browser, l.table, l.eq, l.queue] { if part is .Some(r) { parts.push(r) } }
                     parts.push(l.modes)
+                    if m == .Stage {
+                        parts.push(l.banner)
+                        if l.title is .Some(r) { parts.push(r) }
+                    }
                     for i in 0..parts.len() {
                         let p = parts[i]
                         assert p.x >= 0.0 && p.y >= 0.0 && p.x + p.w <= a.w + 0.5 && p.y + p.h <= a.h + 0.5 && p.w > 0.0 && p.h > 0.0
@@ -120,4 +124,17 @@ test "editing the rules of a smart playlist keeps every rule it had" {
         }
     }
     assert kept == 4
+}
+
+test "a finished import says so for six seconds, but stays when files were skipped" {
+    for (unread, gone) in [(0u64, true), (3u64, false)] {
+        let b = bench(demo.app())
+        b.key(UP)
+        b.rig.a.player.notice = .Some(.Added { tracks: 5, unread })
+        b.key(DOWN)
+        b.wait(5.0)
+        assert b.rig.a.player.notice.is_some()
+        b.wait(1.5)
+        assert b.rig.a.player.notice.is_none() == gone
+    }
 }

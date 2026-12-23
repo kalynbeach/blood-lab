@@ -28,6 +28,7 @@ try {
   await adapt("render.js", [
     ["renderer(back, fail, overlay = null)", "renderer(back, fail, overlay = null, useGPU = true)"],
     ["&& navigator.gpu) {", "&& useGPU && navigator.gpu) {"],
+    ["[FACE.tabularMono]:", "[FACE.user]: '400 {s}px \"Departure Mono\",ui-monospace,monospace',\n  [FACE.tabularMono]:"],
   ])
   await adapt("host.js", [
     ["start().catch(fail)", ""],
@@ -35,13 +36,18 @@ try {
     ["paint(frame)\n      sync(frame", "paint(frame)\n      opts.paint(frame, scale)\n      sync(frame"],
     ["observer = new ResizeObserver(resize)", "await opts.open(ui, send, resize)\n    listen(document, 'visibilitychange', () => document.hidden ? clearSchedule() : send())\n    observer = new ResizeObserver(resize)"],
     ["if (tornDown || ui.dead) return null\n    const mySeq", "if (document.hidden || tornDown || ui.dead) return null\n    const mySeq"],
-    ["send(type, 0, pt[0], pt[1])", "send(type, (e.metaKey || e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0), pt[0], pt[1])"],
+    ["const isInputElement =", "const mods = e => ((/Mac/.test(navigator.platform) ? e.metaKey : e.ctrlKey) ? 1 : 0) | (e.shiftKey ? 2 : 0)\nconst isInputElement ="],
+    ["send(type, 0, pt[0], pt[1])", "send(type, mods(e), pt[0], pt[1])"],
+    ["send(ev.down, 0, pt[0], pt[1])", "send(ev.down, mods(e), pt[0], pt[1])"],
     ["function fail(err) {", "function fail(err) {\n  console.error(err)"],
   ])
   for (const file of ["abi.js", "editor.js", "trap.js"]) await Bun.write(resolve(out, file), Bun.file(resolve(ui, file)))
   const site = resolve(import.meta.dir, "site")
   for (const file of await readdir(site)) await Bun.write(resolve(out, file), Bun.file(resolve(site, file)))
   await $`bun ${resolve(import.meta.dir, "../web_audio/build.ts")} ${resolve(out, "audio")}`.cwd(root)
+  const fonts = resolve(import.meta.dir, "../panel/fonts")
+  await Bun.write(resolve(out, "departure-mono.woff2"), Bun.file(resolve(fonts, "DepartureMono-Regular.woff2")))
+  await Bun.write(resolve(out, "departure-mono-ofl.txt"), Bun.file(resolve(fonts, "OFL.txt")))
   const icons = resolve(import.meta.dir, "../brand")
   if (await Bun.file(resolve(icons, "icon-192.png")).exists()) {
     await mkdir(resolve(out, "icons"))

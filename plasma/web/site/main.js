@@ -110,7 +110,7 @@ async function open({ wasm, handle }, send, resize) {
       invalidate()
     },
   })
-  const light = lighting({ wasm, handle, read, json, copyHeard: audio.copyHeard })
+  const light = lighting({ wasm, handle, read, json, copyHeard: audio.copyHeard, limiting: audio.limiting, refresh: invalidate })
   function drain(permissionOnly = false) {
     const batch = wasm.plasma_commands(handle)
     if (!batch) return
@@ -143,6 +143,7 @@ async function open({ wasm, handle }, send, resize) {
     const flags = wasm.plasma_state(handle)
     document.body.dataset.theme = flags & 2 ? 'dark' : 'light'
     document.body.dataset.motion = flags & 4 ? 'reduced' : 'full'
+    document.body.dataset.film = flags & 8 ? 'on' : 'off'
     display.paint(frame.surfaces, flags)
     light(scale)
   }
@@ -151,10 +152,17 @@ async function open({ wasm, handle }, send, resize) {
   dark.onchange = reduced.onchange = preferences
   watchScale()
   keys(send, notify)
+  surface.addEventListener('contextmenu', e => {
+    if (e.target.matches?.('input')) return
+    e.preventDefault()
+    const box = surface.getBoundingClientRect()
+    notify({ type: 'Menu', x: e.clientX - box.left, y: e.clientY - box.top })
+  })
   ready = true
   drain()
   files.check()
 }
 
+await document.fonts.load('11px "Departure Mono"').catch(() => {})
 start({ open, paint: (frame, scale) => paint(frame, scale) }).catch(err => warning(err.message))
 navigator.serviceWorker?.register('./offline.js').catch(() => warning('Offline playback will be available after a successful online visit.'))

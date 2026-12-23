@@ -49,7 +49,6 @@ async function renderer(canvas, code, lost) {
   const device = await adapter.requestDevice()
   try {
     const format = navigator.gpu.getPreferredCanvasFormat()
-    const target = format + '-srgb'
     const context = canvas.getContext('webgpu')
     const module = device.createShaderModule({ code })
     const visibility = GPUShaderStage.FRAGMENT | GPUShaderStage.VERTEX
@@ -59,16 +58,15 @@ async function renderer(canvas, code, lost) {
     const pipeline = await device.createRenderPipelineAsync({
       layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
       vertex: { module, entryPoint: 'shader_vs' },
-      fragment: { module, entryPoint: 'shader_fs', targets: [{ format: target }] },
+      fragment: { module, entryPoint: 'shader_fs', targets: [{ format }] },
     })
     const usage = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     const frame = device.createBuffer({ size: 256, usage })
     const params = device.createBuffer({ size: 65536, usage })
     const group = device.createBindGroup({ layout, entries: [frame, params].map((buffer, binding) => ({ binding, resource: { buffer } })) })
-    context.configure({ device, format, viewFormats: [target] })
+    context.configure({ device, format })
     const attachment = { loadOp: 'clear', storeOp: 'store', view: null }
     const descriptor = { colorAttachments: [attachment] }
-    const view = { format: target }
     const submit = [null]
     device.lost.then(lost)
     return {
@@ -77,7 +75,7 @@ async function renderer(canvas, code, lost) {
         device.queue.writeBuffer(frame, 0, memory, ptr, first)
         if (second) device.queue.writeBuffer(params, 0, memory, ptr + first, second)
         const encoder = device.createCommandEncoder()
-        attachment.view = context.getCurrentTexture().createView(view)
+        attachment.view = context.getCurrentTexture().createView()
         const pass = encoder.beginRenderPass(descriptor)
         pass.setPipeline(pipeline)
         pass.setBindGroup(0, group)
@@ -93,7 +91,7 @@ async function renderer(canvas, code, lost) {
   }
 }
 
-export function lighting({ wasm, handle, read, json, copyHeard }) {
+export function lighting({ wasm, handle, read, json, copyHeard, limiting, refresh }) {
   const canvas = document.querySelector('#light')
   const fallback = document.querySelector('#still')
   const ptr = wasm.blood_alloc(65536 + 256 + 16384, 16) >>> 0
@@ -117,12 +115,13 @@ export function lighting({ wasm, handle, read, json, copyHeard }) {
     if (samples?.buffer !== wasm.memory.buffer) samples = new Float32Array(wasm.memory.buffer, ptr, 4096)
     copyHeard(samples)
     const dt = last ? Math.max(0, Math.min(.1, (now - last) / 1000)) : 1 / 60
-    const packed = wasm.plasma_light(handle, now / 1000, dt, scale, ptr, 4096, ptr + 16384, 65536 + 256)
+    const packed = wasm.plasma_light(handle, now / 1000, dt, scale, limiting(), ptr, 4096, ptr + 16384, 65536 + 256)
     if (!packed) throw Error('Invalid light uniforms')
     gpu.draw(wasm.memory.buffer, ptr + 16384, packed & 255, (packed >>> 8) & 0x7fffff)
     canvas.hidden = false
     fallback.hidden = true
     last = now
+    if (packed < 0 && state & 16) refresh()
     if (packed < 0 && !(state & 4)) redraw()
     else last = 0
   }

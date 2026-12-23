@@ -106,6 +106,7 @@ pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds
         .Fade => a.fading = false
         .Home => { if !occupied(a) { cmds.focus(home(a)) } }
         .Catch => { if a.waiting { a.refreshed = -1000.0; catch_up(mut a, mut cmds) } }
+        .Read => { if a.noted is .Some(at) && a.now - at > READING - 0.1 { send(mut a, .Dismiss, mut out, mut cmds) } }
         .Menu { x, y } => {
             a.menu = .None
             if sheet { open_menu(mut a, x, y) }
@@ -137,6 +138,10 @@ pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds
     if sheet && first_control(a) is .Some(id) { cmds.focus(id) }
     if !sheet && a.sheet is .None { a.typing = false }
     if a.menu.is_none() && a.sheet is .None && (had || !sheet) { cmds.after(std.time.millis(0), .Home) }
+    if !passing(a) { a.noted = .None } else if a.noted.is_none() {
+        a.noted = .Some(a.now)
+        cmds.after(std.time.millis((READING * 1000.0).to_i64()), .Read)
+    }
     if a.hud.moving(a.now) && !a.fading {
         a.fading = true
         cmds.after(std.time.millis(16), .Fade)
@@ -233,7 +238,9 @@ pub fn moving(a: App) -> bool {
     a.lit.moving(a.now) || a.show.moving(a.now) || a.hud.moving(a.now)
 }
 
-pub fn listening(a: App) -> bool { equalizer_open(a) && a.player.transport is .Playing }
+pub fn listening(a: App) -> bool { equalizer_open(a) }
+
+pub fn screening(a: App) -> bool { mode(a) == .Stage && filming(a) }
 
 pub fn draw(a: App, mut v: ui.View<Msg>) {
     let k = look(a)
@@ -256,7 +263,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         if hud < 0.02 { return }
         v.stack("face", ui.Box { h: .Fill, style: v.style(ui.Style { opacity: hud, transition: .Snap }) }) { mut v =>
             modes(mut v, a, l, k)
-            if a.w > 700.0 && mode(a) != .Stage {
+            if a.w > 700.0 && mode(a) == .Library {
                 v.col("name", pad(box(a.w / 2.0 - 60.0, 8.0, 0.0, 0.0))) { mut v =>
                     v.text_box("plasma", "Plasma", .Fixed(120.0), .Fixed(24.0), v.style(ui.Style { color: .Some(k.ink2), font: face(12.0, ui.FACE_SEMIBOLD, .Center) }))
                 }

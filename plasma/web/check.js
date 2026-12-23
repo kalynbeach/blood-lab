@@ -13,6 +13,7 @@ const browser = Bun.spawn([shell, '--remote-debugging-port=0', '--mute-audio', '
 const isolated = serve(0), plain = serve(0, false)
 const origins = [isolated.url.origin, plain.url.origin]
 const external = new Set(), errors = []
+const film = await Bun.file(new URL('./fixtures/red-signal.mp4', import.meta.url)).bytes()
 const timeout = setTimeout(() => browser.kill(), 55000)
 
 async function connect() {
@@ -46,7 +47,7 @@ async function connect() {
   })
 }
 
-function instrument() {
+function instrument(film) {
   window.framesDrawn = 0
   const frame = requestAnimationFrame
   window.requestAnimationFrame = cb => frame(time => { framesDrawn++; cb(time) })
@@ -104,6 +105,9 @@ function instrument() {
     data.set(id3, end+8)
     await stream.write(data)
     await stream.close()
+    const clip = await (await dir.getFileHandle('Red Signal.mp4', { create: true })).createWritable()
+    await clip.write(new Uint8Array(film))
+    await clip.close()
     await album.getFileHandle('Unreadable.wav', { create: true })
     await album.getFileHandle('Skip.txt', { create: true })
     return dir
@@ -128,7 +132,7 @@ try {
   await call('Page.enable')
   await call('Runtime.enable')
   await call('Network.enable')
-  await call('Page.addScriptToEvaluateOnNewDocument', { source: '(' + instrument.toString() + ')()' })
+  await call('Page.addScriptToEvaluateOnNewDocument', { source: `(${instrument})(${JSON.stringify([...film])})` })
   const run = async expression => {
     const { result, exceptionDetails } = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true })
     if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
@@ -153,8 +157,21 @@ try {
     await key('!@#'[n-1], 'Digit' + n, 8)
     await until(`document.querySelector('#surface').dataset.mode === '${['Library', 'Compact', 'Stage'][n-1]}'`)
   }
+  async function click(x, y, options = {}) {
+    for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1, ...options })
+  }
+  async function shade(x, y) {
+    const { data } = await call('Page.captureScreenshot', { format: 'png' })
+    return run(`(async () => {
+      const bytes = Uint8Array.from(atob('${data}'), c => c.charCodeAt(0))
+      const image = await createImageBitmap(new Blob([bytes]))
+      const context = new OffscreenCanvas(image.width, image.height).getContext('2d')
+      context.drawImage(image, 0, 0)
+      return [...context.getImageData(image.width * ${x}, image.height * ${y}, 1, 1).data]
+    })()`)
+  }
   async function idle() {
-    await Bun.sleep(900)
+    await Bun.sleep(1500)
     const count = await run('framesDrawn')
     await Bun.sleep(350)
     assert.equal(await run('framesDrawn'), count, 'idle frames')
@@ -187,7 +204,7 @@ try {
     await run('btn(/choose.*folder/i).focus()')
     await key('Enter', 'Enter')
     await until('events.some(e => e.type === "Done" && e.unread === 1)')
-    assert.deepEqual(await run('events.flatMap(e => e.files?.map(f => f.path) ?? [])'), ['Satellite/Ivory Orbit.wav'])
+    assert.deepEqual(await run('events.flatMap(e => e.files?.map(f => f.path) ?? []).sort()'), ['Red Signal.mp4', 'Satellite/Ivory Orbit.wav'])
     await run('document.querySelector("#surface").focus()')
     await key('c','KeyC')
     await until('navigator.mediaSession.metadata?.artist === "Northern Glass" && navigator.mediaSession.metadata.artwork.length === 1 && document.querySelector("#cover").width === 48')
@@ -203,10 +220,29 @@ try {
     await key('c','KeyC')
     await call('Input.insertText', { text:'ivory' })
     await until('document.activeElement.value.includes("ivory") && navigator.mediaSession.playbackState === "paused"')
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', modifiers: 2, commands: ['selectAll'] })
+    await call('Input.insertText', { text: 'red signal' })
+    await until('document.activeElement.value === "red signal"')
+    await Bun.sleep(300)
+    await click(400, 351, { button: 'right' })
+    await until('btn(/play next/i)')
+    await key('Escape', 'Escape')
+    await until('!btn(/play next/i)')
+    await click(400, 351)
+    await click(400, 351, { clickCount: 2 })
+    await until('document.querySelector("video").videoWidth === 64')
+    await mode(3)
+    await until('!document.querySelector("video").hidden && events.some(e => e.type === "Position" && e.ms > 500)')
+    const [red, green, blue] = await shade(0.5, 0.4)
+    assert(red > 200 && green < 60 && blue < 60, 'film on screen: ' + [red, green, blue])
+    assert.deepEqual((await shade(0.02, 0.4)).slice(0, 3), [0, 0, 0], 'black beside the film')
+    await key(' ', 'Space')
+    await until('navigator.mediaSession.playbackState === "paused"')
+    await mode(1)
     await run('document.activeElement.blur(); sessionStorage.ask = "yes"')
     await Bun.sleep(1400)
     assert(await run('library()') > 0)
-    console.info('AX tree, keyboard import, nested OPFS scan, ID3 tags and cover, unreadable count, play, 0 hidden frames, Space pause, typing')
+    console.info('AX tree, keyboard import, nested OPFS scan, ID3 tags and cover, unreadable count, play, 0 hidden frames, Space pause, typing, right-click menu, film visible in Stage')
   }
   await call('Network.emulateNetworkConditions', {offline:true, latency:0, downloadThroughput:-1, uploadThroughput:-1})
   await visit(isolated.url.href + '?offline')

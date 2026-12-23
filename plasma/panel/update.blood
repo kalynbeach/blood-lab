@@ -1,6 +1,7 @@
 namespace panel
 
 const IDLE: f64 = 2.5
+const READING: f64 = 6.0
 
 fn send(mut a: App, move msg: player.Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
     let effect = reach(msg)

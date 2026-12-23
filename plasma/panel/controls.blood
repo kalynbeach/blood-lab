@@ -267,7 +267,7 @@ fn stage_text(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
 
 fn picture(mut v: ui.View<Msg>, a: App, l: Layout) {
     if mode(a) != .Stage { return }
-    if filming(a) { v.rect("black", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)) }) }) }
+    if a.platform is .Mac && filming(a) { v.rect("black", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)) }) }) }
     let .Some(r) = l.picture else { return }
     let film = filming(a)
     let st = v.style(ui.Style { radius: if film { 0.0 } else { 10.0 }, clip_children: !film })

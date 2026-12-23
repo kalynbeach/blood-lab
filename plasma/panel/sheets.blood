@@ -591,13 +591,16 @@ fn banner(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
     let .Some(n) = a.player.notice else { return }
     let retry = Msg.Player(.Settings(a.player.settings.clone()))
     let (text, act, msg, calm) = match n {
-        .Missing { title } => ("Can't find \"$title\". The file may have been moved or its drive disconnected.", "Locate Folder…", Msg.Player(.ChooseFolder), false)
-        .Damaged { title } => ("Can't play \"$title\". The file may be damaged or in an unsupported format.", "", Msg.Escape, false)
+        .Missing { title } => ("Can't find \"$title\". It may have been moved.", "Locate Folder…", Msg.Player(.ChooseFolder), false)
+        .Damaged { title } => ("Can't play \"$title\". It may be damaged or unsupported.", "", Msg.Escape, false)
         .Halted => ("Playback stopped. 10 tracks in a row couldn't be played.", "View Unavailable", Msg.ShowLost, false)
-        .Reconnect { root, name } => ("Your browser paused access to \"$name\". Reconnect to keep playing.", "Reconnect Folder", Msg.Player(.Reconnect(root)), true)
-        .Reopen { root, name } => ("Your library is saved, but this browser requires re-opening \"$name\" each session to play files.", "Re-open Folder…", Msg.Player(.Reconnect(root)), true)
+        .Reconnect { root, name } => ("Your browser paused access to \"$name\".", "Reconnect Folder", Msg.Player(.Reconnect(root)), true)
+        .Reopen { root, name } => {
+            let (why, act) = if a.platform is .Mac { ("Can't find the folder \"$name\".", "Locate Folder…") } else { ("Open \"$name\" again to play it this visit.", "Re-open Folder…") }
+            (why, act, Msg.Player(.Reconnect(root)), true)
+        }
         .Added { tracks: n, unread } => (if unread == 0 { "Added ${tracks(n)}." } else { "Added ${tracks(n)}. ${grouped(unread)} ${if unread == 1 { "file" } else { "files" }} couldn't be read." }, "", Msg.Escape, true)
-        .Full => (if a.platform is .Mac { "Disk full. Plasma can't save new ratings or playlist changes right now. Playback will continue." } else { "Browser storage is full. New changes can't be saved until space is freed." }, "Retry Save", retry, false)
+        .Full => (if a.platform is .Mac { "Disk full. New changes can't be saved yet." } else { "Browser storage is full. Changes can't be saved." }, "Retry Save", retry, false)
     }
     let r = l.banner
     let bed = if calm { sheet_color(k) } else { k.alert }

@@ -169,7 +169,8 @@ priv fn stage(a: App) -> Layout {
     let (w, h) = (a.w, a.h)
     let s = a.player.settings
     let tight = w < 1100.0
-    let cx = if s.stage_queue && w >= 900.0 { (w - 316.0) / 2.0 } else { w / 2.0 }
+    let free = if s.stage_queue { w - 316.0 } else { w }
+    let cx = free / 2.0
     let dock = std.f32.min(w - (if tight { 188.0 } else { 320.0 }), 860.0)
     let x: f32 = if tight { 16.0 } else { (w - dock) / 2.0 }
     let y = h - 88.0
@@ -177,12 +178,13 @@ priv fn stage(a: App) -> Layout {
     let loud: f32 = if dock < 700.0 { 64.0 } else { 112.0 }
     let tail = x + dock - loud - 24.0
     let seek = tail - 172.0 - (x + 214.0)
+    let wide = std.f32.min(560.0, cx * 2.0 - 40.0)
     let l = Layout {
         modes: box(w - 194.0, 8.0, 184.0, 24.0)
         seek: box(x + 214.0, cy, seek, 18.0)
         volume: box(tail, cy, loud, 18.0)
-        banner: box((w - std.f32.min(560.0, w - 40.0)) / 2.0, 56.0, std.f32.min(560.0, w - 40.0), 38.0)
-        title: .Some(box(28.0, 52.0, std.f32.min(420.0, w - 56.0), 52.0))
+        banner: box(cx - wide / 2.0, y - (if s.stage_eq { 236.0 } else { 50.0 }), wide, 38.0)
+        title: .Some(box(28.0, 52.0, std.f32.min(420.0, free - 48.0), 52.0))
     }
     let top = starts(a) + 26.0
     l.views = .Some(box(top, 8.0, w - 200.0 - top, 24.0))
@@ -197,7 +199,7 @@ priv fn stage(a: App) -> Layout {
     ]
     if a.player.back.is_some() {
         l.controls.push(tool(.Back, 40.0, 70.0))
-        l.title = .Some(box(64.0, 52.0, std.f32.min(420.0, w - 92.0), 52.0))
+        l.title = .Some(box(64.0, 52.0, std.f32.min(420.0, free - 84.0), 52.0))
     }
     let over: light.Glass = if dark(a) { .Clear } else { .Sheet }
     if s.stage_eq {
@@ -213,6 +215,7 @@ priv fn stage(a: App) -> Layout {
         l.queue = .Some(box(q.x + 1.0, q.y + 4.0, q.w - 2.0, q.h - 8.0))
     }
     if filming(a) {
+        l.panels.push(glass(box(w - 130.0, y, 116.0, 64.0), 14.0, .Clear, 20.0))
         if a.picture is .Some(size) { l.picture = .Some(fit(box(0.0, 0.0, w, h), size)) }
     } else if s.visual is .Artwork && a.art is .Some(size) {
         let side = std.f32.min(460.0, std.f32.min(w - 80.0, h - 260.0))

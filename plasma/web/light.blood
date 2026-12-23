@@ -15,18 +15,23 @@ pub fn flags(handle: u64) -> u32 {
         if a.player.transport == .Playing { bits += 1 }
         if a.dark { bits += 2 }
         if a.reduced { bits += 4 }
-        if a.player.settings.mode == .Stage { bits += 8 }
+        if panel.screening(a) { bits += 8 }
+        if panel.listening(a) { bits += 16 }
         bits
     }
 }
 
 @export("plasma_light")
-pub fn pack(handle: u64, now: f64, dt: f32, scale: f32, samples: [f32], mut buffer: [u8]) -> u32 {
+pub fn pack(handle: u64, now: f64, dt: f32, scale: f32, limiting: bool, samples: [f32], mut buffer: [u8]) -> u32 {
     let s = std.hot.box_take<State>(handle)
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.app.now = now
     let playing = s.model.app.player.transport == .Playing
     s.model.scope.observe(samples, playing, dt)
+    if panel.listening(s.model.app) {
+        panel.hear(mut s.model.app, s.model.scope, limiting && playing)
+        s.surface.win.invalidate()
+    }
     let scene = panel.scene(s.model.app)
     let frame = light.frame(scene, s.model.scope, scale)
     let params = light.params(scene, s.model.scope)

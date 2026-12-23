@@ -26,6 +26,7 @@ pub fn step_surface(
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.app.now = now_ns.to_f64() / 1000000000.0
     if kind == ui.engine.EV_RESIZE { s.model.app.w = a.to_f32() / 16.0; s.model.app.h = b.to_f32() / 16.0 }
+    s.model.app.mods = if kind == ui.engine.EV_DOWN { ui.engine.mac_mods(mods) } else { ui.Mods {} }
     let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, draw, update)
     ui.web.write_header(h, mut header)
 }

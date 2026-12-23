@@ -91,6 +91,7 @@ pub struct App {
     fading: bool = false
     refreshed: f64 = -1000.0
     waiting: bool = false
+    noted: Option<f64> = .None
     bands: [f32; 16] = [0.0; 16]
     peaks: [f32; 16] = [0.0; 16]
     limiting: bool = false
@@ -128,6 +129,7 @@ pub enum Msg {
     Fade
     Home
     Catch
+    Read
     Menu { x: f32, y: f32 }
     Open(Menu)
     Highlight(u64)
@@ -182,6 +184,8 @@ fn playing(a: App) -> Option<view player.Track> {
     let .Some(item) = a.player.queue.current else { return .None }
     track(a, item.track)
 }
+
+fn passing(a: App) -> bool { a.player.notice is .Some(.Added { unread: 0, .. }) }
 
 fn filming(a: App) -> bool { playing(a) is .Some(t) && t.file.video }
 
