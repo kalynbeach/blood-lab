@@ -63,6 +63,8 @@ Five spikes tested the risky parts first. Their branches stay local. These findi
 - Artwork comes from tags. A `cover.jpg` beside the music is not read.
 - An equalizer change is heard up to 170 ms late.
 - On the web, a file that needs `decodeAudioData` can be at most 64 MiB or 10 minutes.
+- On the web, files added on their own must be added again after a reload. Adding only some of them marks the rest as missing until they return.
+- On the web, a change made in the few milliseconds while an earlier save finishes can be lost if the page closes at that moment.
 - Show Details and Clear Cached Artwork from the experience spec are not built.
 
 ## Platform exceptions
@@ -70,7 +72,7 @@ Five spikes tested the risky parts first. Their branches stay local. These findi
 - Safari and Firefox cannot keep access to a music folder between visits. The library, ratings and playlists stay. The user opens the folder again.
 - A web page cannot resize its browser window, so Compact renders inside the page.
 - Reveal in Finder is native only.
-- Formats vary by browser. ALAC and AIFF are the main gaps in sound. H.264 with AAC in MP4 or MOV is the video both hosts play. The Mac cannot open MKV, WebM or AVI.
+- Formats vary by browser. ALAC is the main gap in sound. H.264 with AAC in MP4 or MOV is the video both hosts play. The Mac cannot open MKV, WebM or AVI.
 - Without the two cross-origin isolation headers, a page has no equalizer, gapless joins or visualizer input.
 
 ## Working rules
