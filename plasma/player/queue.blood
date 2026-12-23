@@ -1,0 +1,245 @@
+namespace player
+
+const HISTORY_LIMIT: u64 = 500
+const FAILURE_LIMIT: u64 = 10
+
+@derive(Copy, Eq)
+enum Trigger { End, Next, Fault }
+
+enum Step {
+    Stop
+    Finish
+    Again
+    Queued(u64)
+    Context(u64)
+    Deal { order: Vec<Item>, at: u64, seed: u64 }
+}
+
+fn in_library(m: Model, item: Item) -> bool { m.library.index.contains(item.track) }
+
+fn first_playable(items: Vec<Item>, from: u64, failed: Vec<TrackId>) -> Option<u64> {
+    for i in from..items.len() {
+        if !failed.contains(items[i].track) { return .Some(i) }
+    }
+    .None
+}
+
+fn ahead(m: Model, trigger: Trigger) -> Step {
+    let q = m.queue
+    if trigger != .Next && q.stop_after { return .Stop }
+    if trigger == .End && q.repeat == .One {
+        if q.current is .Some(item) && in_library(m, item) { return .Again }
+    }
+    if trigger != .Next && m.live.failed.len() >= FAILURE_LIMIT { return .Stop }
+    if first_playable(q.up_next, 0, m.live.failed) is .Some(i) { return .Queued(i) }
+    let from = match q.cursor { .Some(c) => c + 1, .None => 0 }
+    if first_playable(q.order, from, m.live.failed) is .Some(i) { return .Context(i) }
+    if q.repeat == .Off || q.order.is_empty() { return .Finish }
+    if q.shuffle { return reshuffle(q, m.live.failed) }
+    match first_playable(q.order, 0, m.live.failed) { .Some(i) => .Context(i), .None => .Stop }
+}
+
+fn step_item(q: Queue, step: Step) -> Option<Item> {
+    match step {
+        .Stop | .Finish => .None
+        .Again => q.current
+        .Queued(i) => .Some(q.up_next[i])
+        .Context(i) => .Some(q.order[i])
+        .Deal { order, at, .. } => .Some(order[at])
+    }
+}
+
+fn reshuffle(q: Queue, failed: Vec<TrackId>) -> Step {
+    let rng = std.rand.seeded(q.seed)
+    let order = q.base.clone()
+    rng.shuffle(mut order)
+    let .Some(at) = first_playable(order, 0, failed) else { return .Stop }
+    let n = order.len()
+    if q.current is .Some(last) && order[at].track == last.track {
+        let from = rng.below(n)
+        for i in 0..n {
+            let j = (from + i) % n
+            let track = order[j].track
+            if track != last.track && !failed.contains(track) {
+                order.swap(at, j)
+                break
+            }
+        }
+    }
+    .Deal { order, at, seed: rng.next() }
+}
+
+fn shuffle_around(mut q: Queue, pinned: Option<u64>) {
+    let rng = std.rand.seeded(q.seed)
+    q.order = q.base.clone()
+    let n = q.order.len()
+    match pinned {
+        .Some(i) => {
+            q.order.swap(0, i)
+            rng.shuffle(mut q.order.slice_mut(1, n))
+            q.cursor = .Some(0)
+        }
+        .None => {
+            rng.shuffle(mut q.order)
+            q.cursor = .None
+        }
+    }
+    q.seed = rng.next()
+}
+
+fn index_of(items: Vec<Item>, wanted: Option<Item>) -> Option<u64> {
+    let .Some(item) = wanted else { return .None }
+    items.find_index { x => x == item }
+}
+
+fn toggle_shuffle(mut q: Queue) {
+    q.shuffle = !q.shuffle
+    let at = index_of(q.base, q.current)
+    if q.shuffle {
+        shuffle_around(mut q, at)
+    } else {
+        q.order = q.base.clone()
+        q.cursor = at
+    }
+}
+
+fn remember(mut m: Model) {
+    let .Some(item) = m.queue.current else { return }
+    if !in_library(m, item) { return }
+    if m.queue.history.len() >= HISTORY_LIMIT { m.queue.history.drop_front(1) }
+    m.queue.history.push(item)
+}
+
+fn retreat(mut m: Model, return_to_current: bool) -> bool {
+    while m.queue.history.try_pop() is .Some(prev) {
+        if m.live.failed.contains(prev.track) { continue }
+        let c = m.queue.cursor ?? 0
+        if c > 0 && m.queue.order[c - 1] == prev {
+            m.queue.cursor = .Some(c - 1)
+        } else if return_to_current {
+            if m.queue.current is .Some(item) && in_library(m, item) { queue_at(mut m.queue, 0, item) }
+        }
+        m.queue.current = .Some(prev)
+        return true
+    }
+    if m.queue.repeat != .All { return false }
+    let i = m.queue.order.len()
+    while i > 0 {
+        i -= 1
+        let item = m.queue.order[i]
+        if !m.live.failed.contains(item.track) {
+            m.queue.cursor = .Some(i)
+            m.queue.current = .Some(item)
+            return true
+        }
+    }
+    false
+}
+
+fn queue_at(mut q: Queue, at: u64, item: Item) { q.up_next.insert(at, item) ?? () }
+
+fn queue_tracks(mut m: Model, at: u64, tracks: Vec<TrackId>) -> bool {
+    let i = at
+    for id in tracks {
+        let item = Item { track: id }
+        if in_library(m, item) {
+            queue_at(mut m.queue, i, item)
+            i += 1
+        }
+    }
+    i > at
+}
+
+fn list_items(entries: Vec<Entry>) -> Vec<Item> { [Item { track: e.track, entry: .Some(e.id) } for e in entries] }
+
+fn is_whole_list(m: Model, source: Source, rows: Vec<Item>) -> bool {
+    let .List(id) = source else { return false }
+    let .Some(i) = list_position(m.library, id) else { return false }
+    match m.library.lists[i].body {
+        .Manual(entries) => list_items(entries) == rows
+        .Smart(_) => false
+    }
+}
+
+fn source_base(m: Model) -> Option<Vec<Item>> {
+    let .List(id) = m.queue.source else { return .None }
+    let .Some(i) = list_position(m.library, id) else { return .None }
+    match m.library.lists[i].body {
+        .Manual(entries) => {
+            let live = list_items(entries)
+            .Some(if m.queue.follows { live } else { keep_items(m.queue.base, live) })
+        }
+        .Smart(smart) => {
+            if smart.limit is .Some(limit) && limit.by == .Random { return .None }
+            let live = Set.new<TrackId>()
+            for row in rows(m, m.queue.source, Filter {}, Sort { column: .Order }) { live.insert(row.track) }
+            .Some(m.queue.base.filter { x => live.contains(x.track) })
+        }
+    }
+}
+
+fn drop_removed(m: Model, items: Vec<Item>) -> Option<Vec<Item>> {
+    if items.all({ x => in_library(m, x) }) { return .None }
+    .Some(items.filter { x => in_library(m, x) })
+}
+
+fn item_set(items: Vec<Item>) -> Set<Item> {
+    let set = Set.new<Item>()
+    for x in items { set.insert(x) }
+    set
+}
+
+fn keep_items(items: Vec<Item>, wanted: Vec<Item>) -> Vec<Item> {
+    let set = item_set(wanted)
+    items.filter { x => set.contains(x) }
+}
+
+fn rebase(mut q: Queue, move base: Vec<Item>) {
+    if base == q.base { return }
+    let kept = item_set(base)
+    let passed: u64 = 0
+    let anchor: Option<Item> = .None
+    if q.cursor is .Some(c) {
+        for i in 0..c + 1 {
+            if kept.contains(q.order[i]) {
+                passed += 1
+                anchor = .Some(q.order[i])
+            }
+        }
+    }
+    if q.shuffle {
+        let known = item_set(q.order)
+        q.order.retain { x => kept.contains(x) }
+        let rng = std.rand.seeded(q.seed)
+        for x in base {
+            if !known.contains(x) {
+                let at = passed + rng.below(q.order.len() - passed + 1)
+                q.order.insert(at, x) ?? ()
+            }
+        }
+        q.seed = rng.next()
+        q.cursor = if passed > 0 { .Some(passed - 1) } else { .None }
+        q.base = base
+    } else {
+        q.cursor = index_of(base, anchor)
+        q.order = base.clone()
+        q.base = base
+    }
+}
+
+fn reconcile(mut m: Model) {
+    if drop_removed(m, m.queue.up_next) is .Some(kept) { m.queue.up_next = kept }
+    if drop_removed(m, m.queue.history) is .Some(kept) { m.queue.history = kept }
+    if source_base(m) is .Some(base) { rebase(mut m.queue, move base) }
+    if drop_removed(m, m.queue.base) is .Some(base) { rebase(mut m.queue, move base) }
+    if !m.live.loaded { forget_removed(mut m) }
+}
+
+fn forget_removed(mut m: Model) {
+    if m.queue.current is .Some(item) && !in_library(m, item) {
+        m.queue.current = .None
+        m.transport = .Stopped
+        m.position_ms = 0
+        m.duration_ms = 0
+    }
+}

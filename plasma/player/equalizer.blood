@@ -1,0 +1,76 @@
+namespace player
+
+const GAIN_LIMIT: f32 = 12.0
+const CUSTOM: str = "Custom"
+
+fn clamp_level(x: f32, lo: f32, hi: f32) -> f32 { if x.is_nan() { 0.0 } else { std.num.clamp(x, lo, hi) } }
+
+fn clamp_gain(db: f32) -> f32 { clamp_level(db, -GAIN_LIMIT, GAIN_LIMIT) }
+
+fn clamp_equalizer(eq: Equalizer) -> Equalizer {
+    let out = eq
+    out.preamp = clamp_gain(eq.preamp)
+    for i in 0..10 { out.bands[i] = clamp_gain(eq.bands[i]) }
+    out
+}
+
+fn shape(mut s: Settings, to: Equalizer) -> bool {
+    let next = clamp_equalizer(Equalizer { on: true, ..to })
+    if next == s.eq { return false }
+    s.eq = next
+    s.preset = CUSTOM
+    true
+}
+
+fn preset_at(all: Vec<Preset>, name: str) -> Option<u64> { all.find_index { p => p.name == name } }
+
+fn choose_preset(mut s: Settings, name: str) -> bool {
+    let all = presets()
+    let p = match preset_at(all, name) {
+        .Some(i) => all[i].clone()
+        .None => match preset_at(s.presets, name) {
+            .Some(i) => s.presets[i].clone()
+            .None => return false
+        }
+    }
+    s.eq.preamp = p.preamp
+    s.eq.bands = p.bands
+    s.preset = name.clone()
+    true
+}
+
+fn save_preset(mut s: Settings, label: str) -> bool {
+    let name = label.trim()
+    if name.is_empty() || name == CUSTOM || preset_at(presets(), name).is_some() { return false }
+    let p = Preset { name: name.clone(), preamp: s.eq.preamp, bands: s.eq.bands }
+    match preset_at(s.presets, name) {
+        .Some(i) => s.presets[i] = p
+        .None => s.presets.push(p)
+    }
+    s.preset = name
+    true
+}
+
+fn delete_preset(mut s: Settings, name: str) -> bool {
+    let .Some(i) = preset_at(s.presets, name) else { return false }
+    s.presets.try_remove(i)
+    if s.preset == name { s.preset = CUSTOM }
+    true
+}
+
+pub fn presets() -> Vec<Preset> {
+    [
+        Preset { name: "Flat", preamp: 0.0, bands: [0.0; 10] }
+        Preset { name: "Acoustic", preamp: -2.0, bands: [3.5, 3.5, 2.5, 1.0, 1.0, 1.0, 2.5, 3.0, 2.5, 2.0] }
+        Preset { name: "Bass Booster", preamp: -3.0, bands: [6.0, 5.0, 4.0, 2.5, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
+        Preset { name: "Bass Reducer", preamp: 0.0, bands: [-6.0, -5.0, -4.0, -2.5, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
+        Preset { name: "Classical", preamp: -2.0, bands: [3.5, 3.0, 2.0, 1.0, -1.0, -1.0, 0.0, 1.5, 2.5, 3.5] }
+        Preset { name: "Dance", preamp: -3.0, bands: [4.0, 6.0, 4.0, 0.5, -1.0, 1.0, 2.5, 3.5, 3.0, 1.5] }
+        Preset { name: "Electronic", preamp: -2.5, bands: [4.5, 4.0, 1.5, 0.0, -2.0, 1.0, 1.0, 1.5, 3.5, 4.5] }
+        Preset { name: "Jazz", preamp: -1.5, bands: [3.0, 2.5, 1.0, 1.5, -1.0, -1.0, 0.0, 1.0, 2.5, 3.0] }
+        Preset { name: "Loudness", preamp: -3.0, bands: [6.0, 4.5, 2.0, 0.0, -1.0, -1.0, 0.0, 1.5, 4.0, 5.0] }
+        Preset { name: "Pop", preamp: -1.5, bands: [-1.0, 0.5, 1.5, 2.0, 3.0, 3.0, 2.0, 1.0, 0.0, -0.5] }
+        Preset { name: "Rock", preamp: -2.5, bands: [4.5, 4.0, 2.5, 1.0, -1.0, -0.5, 1.0, 2.5, 3.5, 4.0] }
+        Preset { name: "Vocal Booster", preamp: -2.0, bands: [-3.0, -3.0, -2.0, 0.5, 2.5, 3.5, 3.5, 2.5, 1.0, -1.0] }
+    ]
+}

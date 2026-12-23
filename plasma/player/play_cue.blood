@@ -1,0 +1,50 @@
+namespace player
+
+const SHORTEST_FADE_MS: u64 = 4000
+
+fn follows_in_album(a: Tags, b: Tags) -> bool {
+    let by_a = if a.album_artist.is_empty() { a.artist } else { a.album_artist }
+    let by_b = if b.album_artist.is_empty() { b.artist } else { b.album_artist }
+    if a.album.is_empty() || a.album != b.album || by_a != by_b { return false }
+    let disc_a = std.num.max(a.disc, 1)
+    let disc_b = std.num.max(b.disc, 1)
+    disc_a < disc_b || (disc_a == disc_b && a.track < b.track)
+}
+
+fn join_of(m: Model, step: Step, a: Track, b: Track) -> Join {
+    let shortest = std.num.min(a.file.duration_ms, b.file.duration_ms)
+    if m.settings.crossfade_s == 0 || a.id == b.id || a.file.video || b.file.video || shortest < SHORTEST_FADE_MS {
+        return .Gapless
+    }
+    if step is .Context(_) && !m.queue.shuffle && m.queue.cursor is .Some(c) {
+        if m.queue.current == .Some(m.queue.order[c]) && follows_in_album(tags(a), tags(b)) { return .Gapless }
+    }
+    let ms = std.num.min(m.settings.crossfade_s.to_u64() * 1000, shortest / 3)
+    .Fade { ms: ms.to_u32() }
+}
+
+fn next_cue(m: Model) -> Option<Cue> {
+    if !m.live.loaded { return .None }
+    let .Some(current) = m.queue.current else { return .None }
+    let step = ahead(m, .End)
+    let .Some(item) = step_item(m.queue, step) else { return .None }
+    let .Some(b) = position(m, item.track) else { return .None }
+    let join: Join = match position(m, current.track) {
+        .Some(a) => join_of(m, step, m.library.tracks[a], m.library.tracks[b])
+        .None => .Gapless
+    }
+    .Some(Cue { item, place: m.library.tracks[b].file.place.clone(), join })
+}
+
+fn recue(mut m: Model, mut out: Vec<Cmd>) {
+    let want = next_cue(m)
+    if want == m.live.cued { return }
+    if m.live.cued is .Some(old) { m.live.replaced = .Some(old.item.track) }
+    m.live.cued = want.clone()
+    out.push(.Cue(want))
+}
+
+fn queue_changed(mut m: Model, mut out: Vec<Cmd>) {
+    reconcile(mut m)
+    recue(mut m, mut out)
+}

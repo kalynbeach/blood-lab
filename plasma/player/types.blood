@@ -139,7 +139,7 @@ pub struct Filter {
     pub albums: Vec<str> = []
 }
 
-@derive(Copy, Eq, bind.Pack)
+@derive(Copy, Eq, Hash, bind.Pack)
 pub struct Item { pub track: TrackId, pub entry: Option<EntryId> = .None }
 
 @derive(Copy, Eq, bind.Pack)
@@ -154,6 +154,7 @@ pub struct Queue {
     pub history: Vec<Item> = []
     pub up_next: Vec<Item> = []
     pub source: Source = .Music
+    pub follows: bool = false
     pub base: Vec<Item> = []
     pub order: Vec<Item> = []
     pub cursor: Option<u64> = .None
@@ -239,6 +240,30 @@ pub enum Notice {
 @derive(bind.Pack)
 pub struct Scan { pub root: RootId, pub seen: u64 = 0, pub added: u64 = 0, pub unread: u64 = 0, pub folder: str = "" }
 
+pub struct Held {
+    pub queue: Queue
+    pub transport: Transport
+    pub position_ms: u64
+    pub counted: bool
+    pub skipped: Option<TrackId>
+}
+
+pub enum Origin { Forward, Back, Picked(Held) }
+
+pub struct Live {
+    pub loaded: bool = false
+    pub origin: Origin = .Forward
+    pub cued: Option<Cue> = .None
+    pub replaced: Option<TrackId> = .None
+    pub failed: Vec<TrackId> = []
+}
+
+impl bind.Pack for Live {
+    fn pack(_live: Self, mut _out: buf<u8>) {}
+
+    fn unpack(_bytes: [u8], mut _r: bind.Reader) -> Self fails { std.Malformed } { Live {} }
+}
+
 @derive(bind.Pack)
 pub struct Model {
     pub library: Library = Library {}
@@ -249,7 +274,7 @@ pub struct Model {
     pub duration_ms: u64 = 0
     pub heard_ms: u64 = 0
     pub counted: bool = false
-    pub failures: u32 = 0
+    pub live: Live = Live {}
     pub scan: Option<Scan> = .None
     pub notice: Option<Notice> = .None
     pub back: Option<Mode> = .None

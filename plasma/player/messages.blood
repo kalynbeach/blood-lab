@@ -86,6 +86,7 @@ pub enum Event {
 
 pub struct Load { pub item: Item, pub place: Place, pub video: bool, pub at_ms: u64, pub play: bool }
 
+@derive(Eq)
 pub struct Cue { pub item: Item, pub place: Place, pub join: Join }
 
 pub enum Cmd {

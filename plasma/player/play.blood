@@ -1,22 +1,589 @@
 namespace player
 
+const REWIND_MS: u64 = 3000
+const CROSSFADE_LIMIT_S: u32 = 12
+
 fn play_on(mut m: Model, move msg: Msg, mut out: Vec<Cmd>) {
+    let volume = loudness(m.settings)
+    let eq = m.settings.eq
+    let mode = m.settings.mode
+    if !change(mut m, move msg, mut out) { return }
+    if loudness(m.settings) != volume { out.push(.Volume(loudness(m.settings))) }
+    if m.settings.eq != eq { out.push(.Equalize(m.settings.eq)) }
+    if m.settings.mode != mode { out.push(.Mode(m.settings.mode)) }
+    recue(mut m, mut out)
+    m.dirty = true
+    out.push(.Save)
+}
+
+fn change(mut m: Model, move msg: Msg, mut out: Vec<Cmd>) -> bool {
     match move msg {
-        .Host(.Clock { now_ms }) => m.now_ms = now_ms
-        .Volume(v) => {
-            m.settings.volume = std.num.clamp(v, 0.0, 1.0)
-            out.push(.Volume(m.settings.volume))
+        .Host(event) => heard_from_host(mut m, move event, mut out)
+        .Toggle => if m.transport == .Playing { pause(mut m, mut out) } else { play(mut m, mut out) }
+        .Play => play(mut m, mut out)
+        .Pause => pause(mut m, mut out)
+        .Restart => restart(mut m, mut out)
+        .Stop => stop(mut m, mut out)
+        .StopAfter => {
+            if m.queue.current.is_none() { return false }
+            m.queue.stop_after = !m.queue.stop_after
+            true
+        }
+        .Next => next(mut m, mut out)
+        .Previous => previous(mut m, mut out)
+        .Seek(ms) => seek(mut m, ms, mut out)
+        .Nudge(delta) => {
+            let size = if delta < 0 { (0 - (delta + 1)).to_u64() + 1 } else { delta.to_u64() }
+            let to = if delta < 0 {
+                std.u64.saturating_sub(m.position_ms, size)
+            } else {
+                std.u64.saturating_add(m.position_ms, size)
+            }
+            seek(mut m, to, mut out)
+        }
+        .Shuffle => {
+            toggle_shuffle(mut m.queue)
+            true
+        }
+        .Repeat => {
+            m.queue.repeat = match m.queue.repeat { .Off => .All, .All => .One, .One => .Off }
+            true
+        }
+        .Start { source, rows, at } => start(mut m, source, rows, at, mut out)
+        .StartQueued(i) => start_queued(mut m, i, mut out)
+        .StartContext(i) => start_context(mut m, i, mut out)
+        .PlayNext(tracks) => queue_tracks(mut m, 0, tracks)
+        .Enqueue(tracks) => {
+            let end = m.queue.up_next.len()
+            queue_tracks(mut m, end, tracks)
+        }
+        .Unqueue(i) => m.queue.up_next.try_remove(i).is_some()
+        .MoveQueued { from, to } => {
+            if from == to || to >= m.queue.up_next.len() { return false }
+            let .Some(item) = m.queue.up_next.try_remove(from) else { return false }
+            queue_at(mut m.queue, to, item)
+            true
+        }
+        .ClearQueue => {
+            if m.queue.up_next.is_empty() { return false }
+            m.queue.up_next.clear()
+            true
+        }
+        .Dismiss => {
+            m.notice = .None
+            false
         }
         .Mode(mode) => {
+            if mode == m.settings.mode { return false }
             m.settings.mode = mode
-            out.push(.Mode(mode))
+            m.back = .None
+            true
         }
-        _ => ()
+        other => adjust(mut m.settings, move other)
     }
 }
 
-fn queue_changed(mut _m: Model, mut _out: Vec<Cmd>) {}
+fn adjust(mut s: Settings, move msg: Msg) -> bool {
+    match move msg {
+        .Volume(v) => {
+            let next = clamp_level(v, 0.0, 1.0)
+            if next == s.volume { return false }
+            s.volume = next
+            s.muted = false
+            true
+        }
+        .Mute => {
+            s.muted = !s.muted
+            true
+        }
+        .Band { index, db } => {
+            if index >= 10 { return false }
+            let eq = s.eq
+            eq.bands[index] = db
+            shape(mut s, eq)
+        }
+        .Preamp(db) => {
+            let eq = Equalizer { preamp: db, ..s.eq }
+            shape(mut s, eq)
+        }
+        .EqualizerOn(on) => {
+            let changed = s.eq.on != on
+            s.eq.on = on
+            changed
+        }
+        .Limiter(on) => {
+            let changed = s.eq.limiter != on
+            s.eq.limiter = on
+            changed
+        }
+        .Preset(name) => choose_preset(mut s, name)
+        .SavePreset(name) => save_preset(mut s, name)
+        .DeletePreset(name) => delete_preset(mut s, name)
+        .Crossfade(seconds) => {
+            let next = std.num.min(seconds, CROSSFADE_LIMIT_S)
+            let changed = s.crossfade_s != next
+            s.crossfade_s = next
+            changed
+        }
+        .Theme(theme) => {
+            let changed = s.theme != theme
+            s.theme = theme
+            changed
+        }
+        .Hue(hue) => {
+            let changed = s.hue != hue
+            s.hue = hue
+            changed
+        }
+        .Visual(visual) => {
+            let changed = s.visual != visual
+            s.visual = visual
+            changed
+        }
+        .Settings(next) => {
+            s = move next
+            s.volume = clamp_level(s.volume, 0.0, 1.0)
+            s.crossfade_s = std.num.min(s.crossfade_s, CROSSFADE_LIMIT_S)
+            s.eq = clamp_equalizer(s.eq)
+            true
+        }
+        _ => false
+    }
+}
 
-fn note_play(mut _m: Model, _id: TrackId) {}
+fn loudness(s: Settings) -> f32 { if s.muted { 0.0 } else { s.volume } }
 
-pub fn presets() -> Vec<Preset> { [Preset { name: "Flat", preamp: 0.0, bands: [0.0; 10] }] }
+pub fn press_play(m: Model, source: Source, rows: Vec<Item>, chosen: Option<u64>) -> Msg {
+    if m.queue.current.is_some() || rows.is_empty() { return .Toggle }
+    let any = if m.queue.shuffle {
+        let rng = std.rand.seeded(m.queue.seed)
+        rng.below(rows.len())
+    } else {
+        0
+    }
+    .Start { source, rows: rows.clone(), at: chosen ?? any }
+}
+
+fn duration_of(m: Model, item: Item) -> u64 {
+    match position(m, item.track) { .Some(i) => m.library.tracks[i].file.duration_ms, .None => 0 }
+}
+
+fn load_current(mut m: Model, transport: Transport, at_ms: u64, move origin: Origin, mut out: Vec<Cmd>) {
+    settle(mut m)
+    let .Some(item) = m.queue.current else { return }
+    let .Some(i) = position(m, item.track) else { return }
+    m.live.origin = move origin
+    m.transport = transport
+    m.live.loaded = true
+    m.live.cued = .None
+    m.live.replaced = .None
+    reset_progress(mut m, item)
+    m.position_ms = at_ms
+    let file = m.library.tracks[i].file
+    out.push(.Load(Load { item, place: file.place.clone(), video: file.video, at_ms, play: transport == .Playing }))
+}
+
+fn reset_progress(mut m: Model, item: Item) {
+    m.position_ms = 0
+    m.duration_ms = duration_of(m, item)
+    m.heard_ms = 0
+    m.counted = false
+}
+
+fn halt(mut m: Model, mut out: Vec<Cmd>) {
+    settle(mut m)
+    if m.live.loaded { out.push(.Halt) }
+    m.live.loaded = false
+    m.transport = .Stopped
+    m.queue.stop_after = false
+    m.position_ms = 0
+    m.heard_ms = 0
+    m.counted = false
+    m.live.failed.clear()
+    m.live.cued = .None
+    m.live.replaced = .None
+    if m.queue.current.is_none() { m.duration_ms = 0 }
+    forget_removed(mut m)
+}
+
+fn show_video(mut m: Model) {
+    let .Some(item) = m.queue.current else { return }
+    let .Some(i) = position(m, item.track) else { return }
+    if m.transport != .Playing || !m.library.tracks[i].file.video || m.settings.mode == .Stage { return }
+    m.back = .Some(m.settings.mode)
+    m.settings.mode = .Stage
+}
+
+fn hold(mut m: Model) -> Held {
+    if std.mem.replace(mut m.live.origin, .Forward) is .Picked(held) { return held }
+    Held {
+        queue: m.queue.clone()
+        transport: if m.live.loaded { m.transport } else { .Stopped }
+        position_ms: m.position_ms
+        counted: m.counted
+        skipped: skippable(m)
+    }
+}
+
+fn pick(mut m: Model, item: Item, move held: Held, mut out: Vec<Cmd>) {
+    m.queue.current = .Some(item)
+    m.queue.stop_after = false
+    m.live.failed.clear()
+    clear_playback_notice(mut m)
+    load_current(mut m, .Playing, 0, .Picked(move held), mut out)
+    show_video(mut m)
+}
+
+fn clear_playback_notice(mut m: Model) {
+    if m.notice is .Some(.Missing { .. } | .Damaged { .. } | .Halted) { m.notice = .None }
+}
+
+fn play(mut m: Model, mut out: Vec<Cmd>) -> bool {
+    if m.transport == .Playing { return false }
+    if m.live.loaded {
+        m.transport = .Playing
+        out.push(.Play)
+        return true
+    }
+    if m.queue.current.is_none() { return start_queued(mut m, 0, mut out) }
+    let at = m.position_ms
+    let counted = m.counted
+    clear_playback_notice(mut m)
+    let held = hold(mut m)
+    load_current(mut m, .Playing, at, .Picked(move held), mut out)
+    m.counted = counted
+    show_video(mut m)
+    true
+}
+
+fn pause(mut m: Model, mut out: Vec<Cmd>) -> bool {
+    if m.transport != .Playing { return false }
+    m.transport = .Paused
+    out.push(.Pause)
+    true
+}
+
+fn stop(mut m: Model, mut out: Vec<Cmd>) -> bool {
+    if m.transport == .Stopped && m.position_ms == 0 && !m.queue.stop_after { return false }
+    halt(mut m, mut out)
+    true
+}
+
+fn restart(mut m: Model, mut out: Vec<Cmd>) -> bool {
+    if !m.live.loaded {
+        m.position_ms = 0
+        m.counted = false
+        return play(mut m, mut out)
+    }
+    seek(mut m, 0, mut out)
+    play(mut m, mut out)
+    true
+}
+
+fn seek(mut m: Model, ms: u64, mut out: Vec<Cmd>) -> bool {
+    if m.queue.current.is_none() { return false }
+    m.position_ms = if m.duration_ms > 0 { std.num.min(ms, m.duration_ms) } else { ms }
+    if m.live.loaded { out.push(.Seek(m.position_ms)) }
+    true
+}
+
+fn start(mut m: Model, source: Source, rows: Vec<Item>, at: u64, mut out: Vec<Cmd>) -> bool {
+    let .Some(item) = rows.get_cloned(at) else { return false }
+    if !in_library(m, item) { return false }
+    let held = hold(mut m)
+    remember(mut m)
+    let base = rows.filter { x => in_library(m, x) }
+    let cursor: u64 = 0
+    for x in rows.view_of()[..at] {
+        if in_library(m, x) { cursor += 1 }
+    }
+    m.queue.source = source
+    m.queue.follows = is_whole_list(m, source, rows)
+    if m.queue.shuffle {
+        m.queue.base = base
+        shuffle_around(mut m.queue, .Some(cursor))
+    } else {
+        m.queue.order = base.clone()
+        m.queue.base = base
+        m.queue.cursor = .Some(cursor)
+    }
+    pick(mut m, item, move held, mut out)
+    true
+}
+
+fn start_queued(mut m: Model, i: u64, mut out: Vec<Cmd>) -> bool {
+    let .Some(item) = m.queue.up_next.get_cloned(i) else { return false }
+    let held = hold(mut m)
+    remember(mut m)
+    m.queue.up_next.try_remove(i)
+    pick(mut m, item, move held, mut out)
+    true
+}
+
+fn start_context(mut m: Model, i: u64, mut out: Vec<Cmd>) -> bool {
+    let .Some(item) = m.queue.order.get_cloned(i) else { return false }
+    let held = hold(mut m)
+    remember(mut m)
+    m.queue.cursor = .Some(i)
+    pick(mut m, item, move held, mut out)
+    true
+}
+
+fn next(mut m: Model, mut out: Vec<Cmd>) -> bool {
+    let step = ahead(m, .Next)
+    if m.queue.current.is_none() && step_item(m.queue, step).is_none() { return false }
+    let left = skippable(m)
+    m.queue.stop_after = false
+    advance(mut m, .Next, move step, mut out)
+    count_skip(mut m, left)
+    true
+}
+
+fn previous(mut m: Model, mut out: Vec<Cmd>) -> bool {
+    if m.queue.current.is_none() { return false }
+    let stopped = m.transport == .Stopped
+    if m.position_ms >= REWIND_MS && !stopped { return seek(mut m, 0, mut out) }
+    m.queue.stop_after = false
+    let left = skippable(m)
+    if !retreat(mut m, true) { return seek(mut m, 0, mut out) }
+    if stopped {
+        if m.queue.current is .Some(item) { reset_progress(mut m, item) }
+        return true
+    }
+    let transport = m.transport
+    load_current(mut m, transport, 0, .Back, mut out)
+    show_video(mut m)
+    count_skip(mut m, left)
+    true
+}
+
+fn advance(mut m: Model, trigger: Trigger, move step: Step, mut out: Vec<Cmd>) {
+    let transport: Transport = if trigger == .Next { .Playing } else { m.transport }
+    let again = step is .Again
+    if !arrive(mut m, trigger, move step, mut out) { return }
+    load_current(mut m, transport, 0, .Forward, mut out)
+    if !again { show_video(mut m) }
+}
+
+fn arrive(mut m: Model, trigger: Trigger, move step: Step, mut out: Vec<Cmd>) -> bool {
+    let item = step_item(m.queue, step)
+    if item.is_none() {
+        if !(m.queue.stop_after && trigger == .End) { explain_failures(mut m) }
+        if step is .Finish {
+            m.queue.current = .None
+            m.queue.cursor = .None
+        }
+        halt(mut m, mut out)
+        return false
+    }
+    if step is .Again { return true }
+    if trigger != .Fault || m.heard_ms > 0 { remember(mut m) }
+    match move step {
+        .Queued(i) => m.queue.up_next.drop_front(i + 1)
+        .Context(i) => m.queue.cursor = .Some(i)
+        .Deal { order, at, seed } => {
+            m.queue.order = order
+            m.queue.cursor = .Some(at)
+            m.queue.seed = seed
+        }
+        .Stop | .Finish | .Again => ()
+    }
+    m.queue.current = item
+    true
+}
+
+fn heard_from_host(mut m: Model, move event: Event, mut out: Vec<Cmd>) -> bool {
+    match move event {
+        .Clock { now_ms } => {
+            m.now_ms = now_ms
+            false
+        }
+        .Loaded { track, duration_ms } => {
+            if !is_live(m, track) { return false }
+            if duration_ms > 0 { m.duration_ms = duration_ms }
+            let picked = m.live.origin is .Picked(_)
+            settle(mut m)
+            decoded(mut m, track) || picked
+        }
+        .Position { track, ms, heard_ms } => {
+            if !is_live(m, track) { return false }
+            m.position_ms = ms
+            m.heard_ms = heard_ms
+            if m.counted || !is_played(m) { return false }
+            m.counted = true
+            count_play(mut m, .Some(track))
+            true
+        }
+        .Advanced { track } => advanced(mut m, track, mut out)
+        .Ended { track } => {
+            if !is_live(m, track) { return false }
+            finish(mut m, mut out)
+            true
+        }
+        .Failed { track, fault } => failed(mut m, track, fault, mut out)
+        .Saved => {
+            m.dirty = false
+            if m.notice is .Some(.Full) { m.notice = .None }
+            false
+        }
+        .SaveFailed => {
+            m.notice = .Some(.Full)
+            false
+        }
+        _ => false
+    }
+}
+
+fn is_live(m: Model, track: TrackId) -> bool {
+    m.live.loaded && m.queue.current is .Some(item) && item.track == track
+}
+
+fn finish(mut m: Model, mut out: Vec<Cmd>) {
+    let done = finished(m)
+    let step = ahead(m, .End)
+    advance(mut m, .End, move step, mut out)
+    count_play(mut m, done)
+}
+
+fn advanced(mut m: Model, track: TrackId, mut out: Vec<Cmd>) -> bool {
+    if !(m.live.cued is .Some(cue) && cue.item.track == track) {
+        if m.live.replaced != .Some(track) { return false }
+        finish(mut m, mut out)
+        return true
+    }
+    let done = finished(m)
+    let step = ahead(m, .End)
+    let again = step is .Again
+    if !arrive(mut m, .End, move step, mut out) { return true }
+    m.live.origin = .Forward
+    m.live.cued = .None
+    m.live.replaced = .None
+    if m.queue.current is .Some(item) { reset_progress(mut m, item) }
+    decoded(mut m, track)
+    if !again { show_video(mut m) }
+    count_play(mut m, done)
+    true
+}
+
+fn decoded(mut m: Model, track: TrackId) -> bool {
+    let retry = !m.live.failed.is_empty()
+    m.live.failed.clear()
+    let .Some(i) = position(m, track) else { return retry }
+    let cleared = m.library.tracks[i].fault != .None
+    m.library.tracks[i].fault = .None
+    cleared || retry
+}
+
+fn failed(mut m: Model, track: TrackId, fault: Fault, mut out: Vec<Cmd>) -> bool {
+    let cued = m.live.cued is .Some(cue) && cue.item.track == track
+    let live = is_live(m, track)
+    if !live && !cued { return false }
+    if position(m, track) is .Some(i) { m.library.tracks[i].fault = fault }
+    if !m.live.failed.contains(track) { m.live.failed.push(track) }
+    if !live {
+        m.live.cued = .None
+        return true
+    }
+    let done = if cued { finished(m) } else { Option<TrackId>.None }
+    match std.mem.replace(mut m.live.origin, .Forward) {
+        .Picked(held) => {
+            explain_failures(mut m)
+            restore(mut m, move held, mut out)
+        }
+        .Back => {
+            if m.live.failed.len() < FAILURE_LIMIT && retreat(mut m, false) {
+                let transport = m.transport
+                load_current(mut m, transport, 0, .Back, mut out)
+                show_video(mut m)
+            } else {
+                let step = ahead(m, .Fault)
+                advance(mut m, .Fault, move step, mut out)
+            }
+        }
+        .Forward => {
+            let step = ahead(m, .Fault)
+            advance(mut m, .Fault, move step, mut out)
+        }
+    }
+    count_play(mut m, done)
+    true
+}
+
+fn explain_failures(mut m: Model) {
+    let n = m.live.failed.len()
+    if n == 0 { return }
+    if n >= FAILURE_LIMIT {
+        m.notice = .Some(.Halted)
+        return
+    }
+    let .Some(i) = position(m, m.live.failed[n - 1]) else { return }
+    let track = m.library.tracks[i]
+    let title = title(track)
+    m.notice = .Some(if track.fault == .Missing { .Missing { title } } else { .Damaged { title } })
+}
+
+fn restore(mut m: Model, move held: Held, mut out: Vec<Cmd>) {
+    let live = std.mem.replace(mut m.queue, move held.queue)
+    m.queue.up_next = live.up_next.clone()
+    m.queue.repeat = live.repeat
+    m.queue.stop_after = false
+    m.queue.seed = live.seed
+    if m.queue.shuffle != live.shuffle { toggle_shuffle(mut m.queue) }
+    reconcile(mut m)
+    if held.transport == .Stopped || !(m.queue.current is .Some(item) && in_library(m, item)) {
+        halt(mut m, mut out)
+        if m.queue.current is .Some(item) {
+            reset_progress(mut m, item)
+            m.position_ms = held.position_ms
+        }
+        return
+    }
+    m.live.failed.clear()
+    m.live.loaded = false
+    m.position_ms = held.position_ms
+    m.heard_ms = 0
+    let again = hold(mut m)
+    load_current(mut m, .Paused, held.position_ms, .Picked(move again), mut out)
+    m.counted = held.counted
+}
+
+fn is_played(m: Model) -> bool {
+    m.duration_ms > 0 && m.heard_ms >= m.duration_ms - m.duration_ms / 5 && is_heard(m)
+}
+
+fn is_heard(m: Model) -> bool { m.heard_ms >= 1000 || m.duration_ms < 1000 }
+
+fn finished(m: Model) -> Option<TrackId> {
+    if m.counted || !is_heard(m) { return .None }
+    current_track(m)
+}
+
+fn skippable(m: Model) -> Option<TrackId> {
+    if m.counted || m.heard_ms < 2000 || m.heard_ms >= 20000 { return .None }
+    current_track(m)
+}
+
+fn current_track(m: Model) -> Option<TrackId> {
+    if m.queue.current is .Some(item) { .Some(item.track) } else { .None }
+}
+
+fn settle(mut m: Model) {
+    if std.mem.replace(mut m.live.origin, .Forward) is .Picked(held) { count_skip(mut m, held.skipped) }
+}
+
+fn count_play(mut m: Model, track: Option<TrackId>) {
+    let .Some(id) = track else { return }
+    let .Some(i) = position(m, id) else { return }
+    m.library.tracks[i].plays += 1
+    m.library.tracks[i].played_ms = m.now_ms
+    reconcile(mut m)
+}
+
+fn count_skip(mut m: Model, track: Option<TrackId>) {
+    let .Some(id) = track else { return }
+    if current_track(m) == track { return }
+    let .Some(i) = position(m, id) else { return }
+    m.library.tracks[i].skips += 1
+    m.library.tracks[i].skipped_ms = m.now_ms
+    reconcile(mut m)
+}
