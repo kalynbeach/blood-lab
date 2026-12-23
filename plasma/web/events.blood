@@ -66,12 +66,7 @@ priv fn event(mut s: State, move e: Event) {
         .Mode { mode } => .Mode(match mode { 2 => .Compact, 3 => .Stage, _ => .Library })
         .Cancel => .CancelScan
     }
-    let access = msg is .Host(.RootAccess { .. })
-    let count = s.model.commands.len()
     deliver(mut s, move msg)
-    if access && s.model.commands.len() > count && s.model.commands[s.model.commands.len() - 1] is .Save {
-        s.model.commands.truncate(s.model.commands.len() - 1)
-    }
 }
 
 @export("plasma_event")

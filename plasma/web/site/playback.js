@@ -58,7 +58,7 @@ export function playback({ wasm, resolve, notify, video }) {
     notify(event)
   }
   const audio = openAudio({ wasm, emit })
-  let elapsed = 0, last = 0
+  let elapsed = 0, last = 0, loading
   function time() {
     if (!video.src || !current) return
     const ms = Math.round(video.currentTime * 1000)
@@ -81,7 +81,7 @@ export function playback({ wasm, resolve, notify, video }) {
   function halt() {
     epoch++
     queued++
-    current = deferred = null
+    current = deferred = loading = null
     audio.halt()
     if (video.src) {
       video.pause()
@@ -105,10 +105,14 @@ export function playback({ wasm, resolve, notify, video }) {
     const token = epoch, request = queued
     const live = () => token === epoch && (!cue || request === queued)
     let file
+    if (cue && (command.video || video.src)) return
     try {
       file = await resolve(command, !cue)
       if (!live()) return
-      if (cue) await audio.cue({ ...command, file })
+      if (cue) {
+        await loading
+        if (live() && !video.src) await audio.cue({ ...command, file })
+      }
       else if (!command.video) await audio.load({ ...command, file, at, play: playing })
       else {
         elapsed = 0
@@ -131,7 +135,8 @@ export function playback({ wasm, resolve, notify, video }) {
   }
   function run(command) {
     switch (command.type) {
-      case 'Load': case 'Cue': return open(command)
+      case 'Load': return loading = open(command)
+      case 'Cue': return open(command)
       case 'Uncue': queued++; deferred = null; return audio.cue(null)
       case 'Play': playing = true; return video.src ? startVideo() : audio.play()
       case 'Pause': playing = false; return video.src ? video.pause() : audio.pause()

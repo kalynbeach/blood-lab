@@ -13,14 +13,17 @@ async function* children(entry, prefix = '') {
   }
 }
 
-export function library({ roots, handles, notify, warning, save }) {
+export function library({ roots, handles, notify, warning }) {
   const folders = new Map(roots.map(folder => [folder.root, folder]))
   const session = new Map()
   const queue = []
+  const permission = new Map()
   let worker, next = 1
   for (const id of folders.keys()) next = Math.max(next, id + 1)
 
   function access(root, state) {
+    if (permission.has(root) && permission.get(root) === state) return
+    permission.set(root, state)
     notify({ type: 'Access', root, access: state === 'granted' ? 'Ready' : state === 'prompt' ? 'Ask' : 'Reopen' })
   }
   async function check() {
@@ -43,12 +46,14 @@ export function library({ roots, handles, notify, warning, save }) {
     const { folder, entries, handle } = queue.shift()
     const { root, key } = folder
     folders.set(root, folder)
+    permission.set(root, 'granted')
     if (handle) handles.set(key, handle)
     else handles.delete(key)
     if (entries) session.set(root, entries)
     else session.delete(root)
     worker = new Worker('./scan.js', { type: 'module' })
     worker.onmessage = ({ data }) => {
+      if (data.type === 'Interrupted') return worker.onerror()
       notify({ ...data, root })
       if (data.type === 'Done') {
         worker.terminate()
@@ -62,12 +67,18 @@ export function library({ roots, handles, notify, warning, save }) {
       warning('The folder scan stopped. Reopen the folder to try again.')
     }
     notify({ type: 'Opened', ...folder })
-    save()
     worker.postMessage({ handle, entries })
   }
 
-  function add(name, entries, handle, known) {
-    const folder = known ?? { name, root: next++, key: crypto.randomUUID() }
+  async function add(name, entries, handle, known, loose = false) {
+    if (handle && !known) {
+      for (const folder of folders.values()) {
+        const other = handles.get(folder.key)
+        if (other && await other.isSameEntry(handle).catch(() => false)) { known = folder; break }
+      }
+    }
+    const key = (loose ? 'files:' : 'folder:') + crypto.randomUUID()
+    const folder = known ? { ...known, name } : { name, root: next++, key }
     queue.push({ folder, entries, handle })
     start()
   }
@@ -80,7 +91,7 @@ export function library({ roots, handles, notify, warning, save }) {
       const files = [...picker.files]
       if (!files.length) return
       const name = directory ? files[0].webkitRelativePath.split('/')[0] : 'Files'
-      add(name, new Map(files.map(file => [directory ? file.webkitRelativePath.slice(name.length + 1) : file.name, file])), null, known)
+      add(name, new Map(files.map(file => [directory ? file.webkitRelativePath.slice(name.length + 1) : file.name, file])), null, known, !directory)
     }
     picker.click()
   }
@@ -88,12 +99,7 @@ export function library({ roots, handles, notify, warning, save }) {
     if (!window.showDirectoryPicker) return input(true, known)
     try {
       const handle = await window.showDirectoryPicker(read)
-      if (!known) {
-        for (const folder of folders.values()) {
-          if (await handles.get(folder.key)?.isSameEntry(handle)) { known = folder; break }
-        }
-      }
-      add(handle.name, null, handle, known)
+      await add(handle.name, null, handle, known)
     } catch (error) {
       if (error.name !== 'AbortError') input(true, known)
     }
@@ -102,7 +108,7 @@ export function library({ roots, handles, notify, warning, save }) {
     const folder = folders.get(root)
     if (!folder) return
     const handle = handles.get(folder.key)
-    if (!handle) return folder.name === 'Files' ? input(false, folder) : choose(folder)
+    if (!handle) return folder.key.startsWith('files:') ? input(false, folder) : choose(folder)
     try {
       if (await handle.requestPermission(read) === 'granted') return add(folder.name, null, handle, folder)
     } catch {}
@@ -116,7 +122,7 @@ export function library({ roots, handles, notify, warning, save }) {
     if (file) return file
     let dir = handles.get(folders.get(root)?.key)
     if (!dir) throw Error('Reopen folder')
-    if (prompt) {
+    if (prompt && permission.get(root) !== 'granted') {
       const state = await dir.requestPermission(read)
       access(root, state)
       if (state !== 'granted') throw Error('Permission required')
@@ -141,7 +147,7 @@ export function library({ roots, handles, notify, warning, save }) {
     const loose = new Map()
     for (const item of items) {
       const handle = await item.handle
-      if (handle?.kind === 'directory') add(handle.name, null, handle)
+      if (handle?.kind === 'directory') await add(handle.name, null, handle)
       else if (item.entry?.isDirectory) {
         const files = new Map()
         try {
@@ -152,7 +158,7 @@ export function library({ roots, handles, notify, warning, save }) {
         }
       } else if (item.file) loose.set(item.file.name, item.file)
     }
-    if (loose.size) add('Files', loose, null)
+    if (loose.size) add('Files', loose, null, null, true)
   })
   return { check, resolve, cancel, reconnect, choose, files: () => input(false) }
 }

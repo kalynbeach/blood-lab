@@ -1,12 +1,9 @@
 import { bridge } from './bridge.js'
 
-const module = WebAssembly.instantiateStreaming(fetch('./surface.wasm'))
-let io
-
+let wasm, io
 
 async function inspect(file) {
-  const { instance: { exports: wasm } } = await module
-  const { write, json } = io ??= bridge(wasm)
+  const { write, json } = io
   const probe = wasm.plasma_probe(...write(file.name), BigInt(file.size))
   if (!probe) return
   try {
@@ -76,6 +73,13 @@ async function scan({ handle, entries }) {
 }
 
 self.onmessage = async ({ data }) => {
-  if (data.art) await artwork(data.art).catch(() => postMessage(null))
-  else await scan(data)
+  try {
+    const { instance } = await WebAssembly.instantiateStreaming(fetch('./surface.wasm'))
+    wasm = instance.exports
+    io = bridge(wasm)
+    if (data.art) await artwork(data.art)
+    else await scan(data)
+  } catch {
+    postMessage(data.art ? null : { type: 'Interrupted' })
+  }
 }

@@ -18,7 +18,7 @@ priv enum Command {
     Reconnect { root: u64 }
     CancelScan
     Mode { mode: str }
-    Metadata { at: u64, duration: u64, track: u64, root: u64, path: str, title: str, artist: str, album: str, video: bool }
+    Metadata { track: u64, root: u64, path: str, title: str, artist: str, album: str, video: bool }
     Clear
 }
 
@@ -67,7 +67,7 @@ priv fn commands(mut host: Host) -> Vec<Command> {
         let t: view player.Track = m.library.tracks[i]
         let place: view player.Place = t.file.place
         if host.current != .Some(item.track) || host.refresh {
-            out.push(.Metadata { at: m.position_ms, duration: m.duration_ms, track: item.track.raw, root: place.root.raw, path: place.path.clone(),
+            out.push(.Metadata { track: item.track.raw, root: place.root.raw, path: place.path.clone(),
                 title: player.title(t), artist: player.artist(t), album: player.album(t), video: t.file.video })
             host.current = .Some(item.track)
         }

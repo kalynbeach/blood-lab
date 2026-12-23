@@ -43,6 +43,7 @@ function keys(send, notify) {
       }
       return
     }
+    if (e.target.matches?.('button') && !surface.contains(e.target)) return
     if (e.shiftKey && /^Digit[123]$/.test(e.code)) {
       e.preventDefault()
       if (!e.repeat) notify({ type: 'Mode', mode: Number(e.code.at(-1)) })
@@ -57,10 +58,13 @@ function keys(send, notify) {
         const action = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()
         action?.catch(() => warning('Full screen is unavailable in this browser.'))
       }
-    } else if (e.key in special) {
+    } else if (e.key === ' ' && e.target.matches?.('button')) {
+      e.preventDefault()
+      if (!e.repeat) e.target.click()
+    } else if (Object.hasOwn(special, e.key)) {
       e.preventDefault()
       send(EV.key, e.shiftKey ? 2 : 0, special[e.key])
-    } else if (e.key === ' ' && !e.target.matches?.('button,[role="slider"]')) {
+    } else if (e.key === ' ' && !e.target.matches?.('[role="slider"]')) {
       e.preventDefault()
       if (!e.repeat) send(EV.key, 0, 32)
     }
@@ -85,7 +89,7 @@ async function open({ wasm, handle }, send, resize) {
     if (!wasm.plasma_event(handle, performance.now() / 1000, BigInt(Date.now()), ...write(JSON.stringify(event)))) {
       throw Error('Invalid player event ' + event.type)
     }
-    if (ready) drain()
+    if (ready) drain(event.type === 'Access')
     invalidate()
   }
   const store = await storage({
@@ -103,7 +107,7 @@ async function open({ wasm, handle }, send, resize) {
     },
   })
   const light = lighting({ wasm, handle, read, json, copyHeard: audio.copyHeard })
-  function drain() {
+  function drain(permissionOnly = false) {
     const batch = wasm.plasma_commands(handle)
     if (!batch) return
     for (const command of json(batch)) {
@@ -112,7 +116,7 @@ async function open({ wasm, handle }, send, resize) {
         case 'ChooseFiles': files.files(); break
         case 'Reconnect': files.reconnect(command.root); break
         case 'CancelScan': files.cancel(); break
-        case 'Save': store.save(); break
+        case 'Save': if (!permissionOnly) store.save(); break
         case 'Metadata': display.metadata(command); break
         case 'Clear': display.metadata(null); break
         case 'Mode': surface.dataset.mode = command.mode; break
