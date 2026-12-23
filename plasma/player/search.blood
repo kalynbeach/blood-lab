@@ -71,11 +71,11 @@ priv fn selected(values: Vec<str>, value: str, empty: str) -> bool {
     values.contains(value)
 }
 
-priv fn filter_rows(m: Model, source: Source, f: Filter, keys: Vec<SearchKey>) -> Vec<Row> {
-    let result = source_rows(m, source)
+priv fn filter_rows(m: Model, source: Source, f: Filter, ordered: bool) -> Vec<Row> {
+    let result = if ordered { m.library.artist_order.map { i => Row { at: i } } } else { source_rows(m, source) }
     let terms = search_terms(f.search)
     if !terms.is_empty() {
-        result.retain { r => matches_terms(keys[r.at].text, terms) }
+        result.retain { r => matches_terms(m.library.keys[r.at].text, terms) }
     }
     if !f.genres.is_empty() || !f.artists.is_empty() || !f.albums.is_empty() {
         result.retain { r =>
@@ -94,8 +94,9 @@ pub fn rows(m: Model, source: Source, filter: Filter, sort: Sort) -> Vec<Item> {
         reindex(mut indexed.library)
         return rows(indexed, source, filter, sort)
     }
-    let result = filter_rows(m, source, filter, m.library.keys)
-    sort_rows(m.library, mut result, sort)
+    let ordered = source == .Music && sort == Sort {} && m.library.artist_order.len() == m.library.tracks.len()
+    let result = filter_rows(m, source, filter, ordered)
+    if !ordered { sort_rows(m.library, mut result, sort) }
     result.map { r => Item { track: m.library.tracks[r.at].id, entry: r.entry } }
 }
 

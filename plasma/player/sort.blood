@@ -75,3 +75,12 @@ fn sort_rows(lib: Library, mut result: Vec<Row>, sort: Sort) {
         compare_rows(lib.tracks[a.at], lib.tracks[b.at], lib.keys[a.at], lib.keys[b.at], sort)
     }
 }
+
+fn index_order(mut lib: Library) {
+    let order = Vec.with_capacity<u64>(lib.tracks.len())
+    for i in 0..lib.tracks.len() { order.push(i) }
+    order.sort_by { a, b =>
+        compare_rows(lib.tracks[a], lib.tracks[b], lib.keys[a], lib.keys[b], Sort {})
+    }
+    lib.artist_order = order
+}

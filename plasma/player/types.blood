@@ -215,6 +215,7 @@ pub struct Library {
     pub index: Map<TrackId, u64> = Map.new()
     pub places: Map<str, TrackId> = Map.new()
     pub keys: Vec<SearchKey> = []
+    pub artist_order: Vec<u64> = []
     pub pending: Set<TrackId> = Set.new()
     pub started: bool = false
     pub extensions: Vec<u8> = []
