@@ -18,6 +18,7 @@ export function library({ roots, handles, notify, warning }) {
   const session = new Map()
   const queue = []
   const permission = new Map()
+  const indexed = new Set()
   let worker, next = 1
   for (const id of folders.keys()) next = Math.max(next, id + 1)
 
@@ -36,10 +37,13 @@ export function library({ roots, handles, notify, warning }) {
     }
   }
 
+  const loose = () => [...folders.values()].find(folder => folder.key.startsWith('files:'))
   function cancel() {
     worker?.terminate()
     worker = null
     queue.length = 0
+    const entries = session.get(loose()?.root)
+    for (const path of entries?.keys() ?? []) if (!indexed.has(path)) entries.delete(path)
   }
   function start() {
     if (worker || !queue.length) return
@@ -48,6 +52,7 @@ export function library({ roots, handles, notify, warning }) {
     worker = new Worker('./scan.js', { type: 'module' })
     worker.onmessage = ({ data }) => {
       if (data.type === 'Interrupted') return worker.onerror()
+      if (folder === loose()) for (const { path } of data.files ?? []) indexed.add(path)
       notify({ ...data, root })
       if (data.type === 'Done') {
         worker.terminate()
@@ -61,7 +66,7 @@ export function library({ roots, handles, notify, warning }) {
       warning('The folder scan stopped. Reopen the folder to try again.')
     }
     notify({ type: 'Opened', ...folder })
-    worker.postMessage({ handle, entries, loose: key.startsWith('files:') })
+    worker.postMessage({ handle, entries, loose: folder === loose() })
   }
 
   async function add(name, entries, handle, known) {
@@ -74,8 +79,7 @@ export function library({ roots, handles, notify, warning }) {
     scan(known ? { ...known, name } : { name, root: next++, key: 'folder:' + crypto.randomUUID() }, entries, handle)
   }
   function addFiles(files) {
-    const folder = [...folders.values()].find(folder => folder.key.startsWith('files:'))
-      ?? { name: 'Files', root: next++, key: 'files:' + crypto.randomUUID() }
+    const folder = loose() ?? { name: 'Files', root: next++, key: 'files:' + crypto.randomUUID() }
     const entries = new Map(session.get(folder.root))
     for (const file of files) entries.set(file.size + '-' + file.lastModified + '/' + file.name, file)
     scan(folder, entries, null)
@@ -109,7 +113,7 @@ export function library({ roots, handles, notify, warning }) {
     if (!window.showDirectoryPicker) return input(true, known)
     try {
       const handle = await window.showDirectoryPicker(read)
-      await add(handle.name, null, handle, known)
+      await add(handle.name, null, handle, known && { ...known, key: 'folder:' + crypto.randomUUID() })
     } catch (error) {
       if (error.name !== 'AbortError') input(true, known)
     }
