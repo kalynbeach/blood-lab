@@ -34,14 +34,14 @@ Use these tracks. They are the user's own test library, so do not send them to a
 
 | Title | Artist | Kind | Time |
 |---|---|---|---|
-| death forms 10-02-25 | Kalyn Beach | MP3 | 1:27 |
-| death forms - sword saint vibe 05-15-25 | Kalyn Beach | MP3 | 13:46 |
-| E Dorian upright vibe 06-07-2025 | Kalyn Beach | WAV | 5:35 |
+| death forms 10-02-25 | Kalyn Beach | MP3 | 13:46 |
+| death forms - sword saint vibe 05-15-25 | Kalyn Beach | MP3 | 3:16 |
+| E Dorian upright vibe 06-07-2025 | Kalyn Beach | WAV | 2:49 |
 | haunted by 11-20 | Kalyn Beach | WAV | 6:47 |
 | kb drums + mano 80s vibe - 01-20-22 | Kalyn Beach | WAV | 1:02 |
-| OT 01-23 strat beat 04-30-25 | Kalyn Beach | MP3 | 3:16 |
+| OT 01-23 strat beat 04-30-25 | Kalyn Beach | MP3 | 1:27 |
 | 0_initializer | Kalyn Beach | WAV | 0:13 |
-| Star Treatment - ACL 2018 | Arctic Monkeys | WAV | 2:49 |
+| Star Treatment - ACL 2018 | Arctic Monkeys | WAV | 5:35 |
 
 Most of these files have no tags and no artwork, so a good untitled-album state matters. You may add up to 30 plausible fictional tracks to show density. Do not invent metrics or features.
 
