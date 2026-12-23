@@ -68,6 +68,7 @@ impl bind.Pack for Preset {
 }
 
 priv const SAVE_PREFIX: str = "Plasma/1:"
+priv const MAX_PAYLOAD: u64 = 268435456
 
 pub fn save(m: Model) -> str {
     let data = Vec.with_capacity<u8>(m.library.tracks.len() * 128 + 512)
@@ -81,7 +82,7 @@ pub fn save(m: Model) -> str {
 }
 
 priv fn unpack_model(data: [u8]) -> Model fails { Corrupt } {
-    let r = bind.reader_with_limit(data, 268435456) catch {
+    let r = bind.reader_with_limit(data, MAX_PAYLOAD) catch {
         bind.TooLarge { .. } => fail Corrupt { reason: "Library exceeds the restore size limit" }
     }
     let model: Model = bind.Pack.unpack(data, mut r) catch {
@@ -93,7 +94,7 @@ priv fn unpack_model(data: [u8]) -> Model fails { Corrupt } {
 
 pub fn load(text: str) -> Model fails { Corrupt } {
     if !text.starts_with(SAVE_PREFIX) { fail Corrupt { reason: "Unknown Plasma library version" } }
-    if text.len() > 357913960 { fail Corrupt { reason: "Library exceeds the restore size limit" } }
+    if text.len() > SAVE_PREFIX.len() + std.enc.base64_encoded_len(MAX_PAYLOAD + 4, .Standard) { fail Corrupt { reason: "Library exceeds the restore size limit" } }
     let bytes = std.enc.base64_decode_vec_with(text[SAVE_PREFIX.len()..], .Standard, .Strict) catch {
         std.Malformed { .. } => fail Corrupt { reason: "Invalid library encoding" }
     }
@@ -149,8 +150,9 @@ priv fn validate_model(m: Model) fails { Corrupt } {
                 }
             }
             .Smart(s) => {
-                if !valid_smart(lib, p.id, s) { fail Corrupt { reason: "Empty or cyclic smart playlist" } }
+                if s.rules.is_empty() { fail Corrupt { reason: "Empty smart playlist" } }
             }
         }
     }
+    if !acyclic(lib) { fail Corrupt { reason: "Cyclic smart playlist" } }
 }

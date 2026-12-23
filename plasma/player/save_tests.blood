@@ -20,12 +20,16 @@ priv fn generated_model(mut rng: std.rand.Rng, i: u64) -> Model {
     let order = [LimitBy.Random, .RecentlyAdded, .MostPlayed, .LeastPlayed, .HighestRated, .RecentlyPlayed, .Artist, .Album]
     let fields = [TextField.Title, .Artist, .Album, .Genre, .Kind]
     let ops = [TextOp.Contains, .Excludes, .Is, .IsNot, .StartsWith, .EndsWith, .IsEmpty]
+    let numbers = [NumberField.Rating, .Plays, .Skips, .Year, .Seconds]
+    let comparisons = [NumberOp.Is(1), .IsNot(2), .Above(3), .Below(4), .Within { low: 2000, high: 2030 }]
+    let dates = [DateField.Added, .Played, .Skipped]
+    let periods = [DateOp.InLastDays(3), .NotInLastDays(2), .Before(100), .After(50), .Never]
     let smart = Smart {
         live: i % 2 == 0, all: i % 3 == 0
         rules: [
             .Text { field: fields[i % 5], op: ops[i % 7], value: title.clone() }
-            .Number { field: .Year, op: .Within { low: 2000, high: 2030 } }
-            .Date { field: .Skipped, op: .Never }
+            .Number { field: numbers[i % 5], op: comparisons[i % 5] }
+            .Date { field: dates[i % 3], op: periods[i % 5] }
             .Playlist { list, inside: true }
         ]
         limit: .Some(Limit { unit: units[i % 3], by: order[i % 8], count: rng.below(100) })
@@ -122,4 +126,30 @@ test "load rejects damaged truncated unknown and hostile data even with a valid 
     m.library.tracks[0].rating = 0
     m.queue.cursor = .Some(std.u64.MAX)
     assert rejected_save(save(m))
+}
+
+test "large playlist chains load without recursion and corrupt cycles fail" {
+    let m = Model {}
+    for i in 1..2049 {
+        let rule = Rule.Playlist { list: ListId { raw: i + 1 }, inside: true }
+        m.library.lists.push(Playlist { id: ListId { raw: i }, name: "", body: .Smart(Smart { rules: [rule] }) })
+    }
+    m.library.lists.push(Playlist { id: ListId { raw: 2049 }, name: "End", body: .Manual([]) })
+    m.library.next = 2050
+    assert load(save(m))?.library.lists.len() == 2049
+    m.library.lists[2048].body = .Smart(Smart { rules: [.Playlist { list: ListId { raw: 1 }, inside: true }] })
+    assert rejected_save(save(m))
+}
+
+test "an in-progress rescan restores pending files without marking seen places missing" {
+    let m = library_fixture()
+    let root = sample_root().id
+    library_msg(mut m, .Host(.RootOpened(sample_root())))
+    library_msg(mut m, .Host(.Scanning { root, seen: 1, folder: "Arc" }))
+    library_msg(mut m, .Host(.Scanned { root, files: [found_file("Arc/Void 2.flac", Tags {})] }))
+    let restored = load(save(m))?
+    assert restored.scan is .Some(s) && s.seen == 1 && s.folder == "Arc"
+    library_msg(mut restored, .Host(.ScanDone { root, unread: 1 }))
+    assert restored.notice is .Some(.Added { tracks: 0, unread: 1 })
+    assert restored.library.tracks[0].fault == .Missing && restored.library.tracks[1].fault == .None
 }

@@ -143,11 +143,11 @@ priv fn references(s: Smart, mut stack: Vec<Visit>) {
     }
 }
 
-priv fn dependencies(lib: Library, s: Smart, blocked: Option<ListId>) -> Option<Vec<u64>> {
-    let stack: Vec<Visit> = []
-    references(s, mut stack)
+priv fn dependencies(lib: Library, move stack: Vec<Visit>, blocked: Option<ListId>) -> Option<Vec<u64>> {
     let order: Vec<u64> = []
     if stack.is_empty() { return .Some(order) }
+    let positions: Map<ListId, u64> = Map.new()
+    for i in 0..lib.lists.len() { positions.insert(lib.lists[i].id, i) }
     let visiting: Set<ListId> = Set.new()
     let done: Set<ListId> = Set.new()
     if blocked is .Some(id) { let _ = visiting.insert(id) }
@@ -158,7 +158,7 @@ priv fn dependencies(lib: Library, s: Smart, blocked: Option<ListId>) -> Option<
             .Enter(id) => {
                 if done.contains(id) { continue }
                 if !visiting.insert(id) { return .None }
-                if list_position(lib, id) is .Some(i) {
+                if positions.lookup(id) is .Some(i) {
                     stack.push(.Leave(i))
                     if lib.lists[i].body is .Smart(child) { references(child, mut stack) }
                 } else { let _ = done.insert(id) }
@@ -173,13 +173,22 @@ priv fn dependencies(lib: Library, s: Smart, blocked: Option<ListId>) -> Option<
 }
 
 fn valid_smart(lib: Library, id: ListId, s: Smart) -> bool {
-    !s.rules.is_empty() && dependencies(lib, s, .Some(id)).is_some()
+    let stack: Vec<Visit> = []
+    references(s, mut stack)
+    !s.rules.is_empty() && dependencies(lib, stack, .Some(id)).is_some()
+}
+
+fn acyclic(lib: Library) -> bool {
+    let stack: Vec<Visit> = lib.lists.map { p => Visit.Enter(p.id) }
+    dependencies(lib, stack, .None).is_some()
 }
 
 fn smart_rows(m: Model, s: Smart) -> Vec<Row> {
     let members: Map<ListId, Set<TrackId>> = Map.new()
     if s.live {
-        let .Some(order) = dependencies(m.library, s, .None) else { return [] }
+        let stack: Vec<Visit> = []
+        references(s, mut stack)
+        let .Some(order) = dependencies(m.library, stack, .None) else { return [] }
         for i in order {
             let p = m.library.lists[i]
             let ids: Set<TrackId> = Set.new()
