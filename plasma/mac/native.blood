@@ -39,6 +39,7 @@ shareable extern service Disk {
     fn mark(path: [u8], mut out: [u8]) -> u64 = "plasma_mac_mark"
     fn find(key: [u8], mut out: [u8]) -> u64 = "plasma_mac_find"
     fn picture(bytes: [u8], side: u32, mut out: [u8], mut size: [u32]) -> u64 = "plasma_mac_picture"
+    fn png(bgra: [u8], w: u32, h: u32, path: [u8]) -> bool = "plasma_mac_png"
 }
 
 extern service FilmHost {
@@ -133,4 +134,4 @@ fn mail() -> Vec<Mail> needs { Shell } {
 
 
 bundle Paint = { Metal, Shell, FilmHost, ui.WindowHost, ui.MacUnsafeHost }
-bundle Hosts = { Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.sys.Fs, std.sys.Clock }
+bundle Hosts = { mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.sys.Fs, std.sys.Clock }

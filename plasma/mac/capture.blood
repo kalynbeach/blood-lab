@@ -1,0 +1,43 @@
+namespace mac
+
+fn capture(dir: str, out: str, temp: str, crew: Crew) -> Report needs { Hosts } fails { NoWindow, Dark, std.sys.IoError } {
+    let r = Report { output: "silent" }
+    std.sys.Fs.make_dir_all(out)?
+    let home = "$temp/Demo Music"
+    write_demo(home)?
+    let (d, _) = reopen(.Offscreen, dir)?
+    d.add([home.clone()], false)
+    let scanned = d.until(crew, 30000) { d => d.sweeping.is_none() && d.sweeps.is_empty() }
+    let ids: Vec<player.TrackId> = []
+    for t in d.face.app.player.library.tracks { ids.push(t.id) }
+    r.note("scan", scanned && ids.len() == 24, "${ids.len()} tracks")
+    if ids.len() < 12 { d.close(); return r }
+    for i in 0..ids.len() { d.say(.Rate { tracks: [ids[i]], stars: (i * 7 % 6).to_u8() }) }
+    d.say(.NewList { name: "Late Shift", tracks: [ids[1], ids[6], ids[9], ids[14]] })
+    d.say(.NewList { name: "Slow Mornings", tracks: [ids[2], ids[3], ids[17]] })
+    d.say(.Dismiss)
+    let rows: Vec<player.Item> = []
+    for id in ids { rows.push(player.Item { track: id }) }
+    d.say(.Start { source: .Music, rows, at: 4 })
+    d.say(.Enqueue([ids[9], ids[2], ids[20]]))
+    let _ = d.until(crew, 5000) { d => d.position.is_some() }
+    d.say(.Seek(84000))
+    let heard = d.until(crew, 5000) { d => !d.scope.still && d.face.app.player.position_ms >= 85500 }
+    r.note("play", heard, "at ${d.face.app.player.position_ms} ms")
+    let _ = d.until(crew, 3000) { d => d.face.app.art.is_some() }
+    r.note("artwork", d.face.app.art.is_some(), if d.face.app.art is .Some(s) { "${s.w.to_i64()}x${s.h.to_i64()}" } else { "none" })
+    for theme in [player.Theme.Dark, .Light] {
+        d.say(.Theme(theme))
+        for mode in [player.Mode.Library, .Compact, .Stage] {
+            d.say(.Mode(mode))
+            d.linger(crew, 60)
+            let (bgra, size) = d.pixels()
+            let name = "${match mode { .Library => "library", .Compact => "compact", .Stage => "stage" }}-${if theme is .Dark { "dark" } else { "light" }}.png"
+            let lit = lit_pixels(bgra)
+            let saved = lit > 0 && Disk.png(bgra, size.w, size.h, std.bytes.of_str("$out/$name"))
+            r.note(name, saved, "${size.w}x${size.h}, $lit lit")
+        }
+    }
+    d.close()
+    r
+}

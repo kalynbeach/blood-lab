@@ -4,6 +4,7 @@ Package {
     deps: [
         Dep { name: "player", source: .Path { path: "../player" } }
         Dep { name: "sound", source: .Path { path: "../sound" }, caps: [.Fs] }
+        Dep { name: "mac_audio", source: .Path { path: "../mac_audio" }, caps: [.Fs, .Scheduler], allow_ffi: true }
         Dep { name: "media", source: .Path { path: "../media" } }
         Dep { name: "light", source: .Path { path: "../light" }, caps: [.Fs] }
         Dep { name: "panel", source: .Path { path: "../panel" }, caps: [.Fs], allow_ffi: true }

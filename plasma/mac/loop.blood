@@ -44,27 +44,32 @@ fn Desk.finish(mut d: Desk, crew: Crew) needs { Hosts } {
     if d.unsaved_ns.is_some() || d.face.app.player.queue.current.is_some() { d.save_now(crew.clerk) }
 }
 
-fn serve(move first: Desk, crew: Crew) -> Desk needs { Hosts, Live } {
+struct Loop { slot: u64, events: buf<ui.engine.HostEvent> }
+
+fn Loop.open(move d: Desk) -> Loop needs { Metal, Shell, FilmHost, ui.WindowHost, ui.MacUnsafeHost } {
     if false { let _ = live(0, quiet(), 0) }
-    let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(64, quiet())
-    let slot = std.hot.box_new<Desk>(move first)
-    loop {
-        let d = std.hot.box_take<Desk>(slot)
-        if !d.quit {
-            d.turn(crew)
-            d.compose_text()
-        }
-        let quit = d.quit
-        let host = d.window.host_handle()
-        let wait = d.wait_ms()
-        std.hot.box_put<Desk>(slot, move d)
-        if quit { break std.hot.box_into_inner<Desk>(slot) }
-        let n = ui.poll_live(host, wait, mut std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 64), Live.sym(), slot)
-        let d = std.hot.box_take<Desk>(slot)
-        d.tick()
-        for i in 0..n { d.meet(events.get(i)) }
-        std.hot.box_put<Desk>(slot, move d)
+    Loop { slot: std.hot.box_new<Desk>(move d), events: std.buf.filled<ui.engine.HostEvent>(64, quiet()) }
+}
+
+fn Loop.close(move l: Loop) -> Desk { std.hot.box_into_inner<Desk>(l.slot) }
+
+fn Loop.turn(mut l: Loop, crew: Crew) -> bool needs { Hosts, Live } {
+    let d = std.hot.box_take<Desk>(l.slot)
+    if !d.quit {
+        d.turn(crew)
+        d.compose_text()
     }
+    let quit = d.quit
+    let host = d.window.host_handle()
+    let wait = d.wait_ms()
+    std.hot.box_put<Desk>(l.slot, move d)
+    if quit { return false }
+    let n = ui.poll_live(host, wait, mut std.buf.slice_mut<ui.engine.HostEvent>(mut l.events, 0, 64), Live.sym(), l.slot)
+    let d = std.hot.box_take<Desk>(l.slot)
+    d.tick()
+    for i in 0..n { d.meet(l.events.get(i)) }
+    std.hot.box_put<Desk>(l.slot, move d)
+    true
 }
 
 fn quiet() -> ui.engine.HostEvent { ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 } }

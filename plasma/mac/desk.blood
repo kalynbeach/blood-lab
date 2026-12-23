@@ -29,7 +29,7 @@ enum Presence { Screen, Offscreen }
 struct Heard { track: player.TrackId, ms: u64, heard_ms: u64, at_ns: u64 }
 
 @derive(Copy, Eq)
-struct Tally { ui: u64 = 0, light: u64 = 0, presents: u64 = 0 }
+struct Tally { ui: u64 = 0, light: u64 = 0, presents: u64 = 0, loads: u64 = 0, joins: u64 = 0 }
 
 struct Desk {
     face: Face
@@ -68,7 +68,7 @@ struct Desk {
 }
 
 @derive(Copy)
-struct Crew { playback: view Playback, scanner: view Scanner, clerk: view Clerk }
+struct Crew { playback: view mac_audio.Engine, scanner: view Scanner, clerk: view Clerk }
 
 struct NoWindow { reason: str }
 
@@ -95,7 +95,6 @@ fn Desk.open(presence: Presence, dir: str, move model: player.Model, frames: Fra
     if presence is .Screen {
         Bell.bell(d.window.host_handle())
         d.look = Look.read(Shell.attach(d.window.host_handle()))
-        Shell.media()
         d.place(if compact { frames.compact } else { frames.wide })
         d.shown = false
     } else {
@@ -196,7 +195,7 @@ fn Desk.wait_ms(d: Desk) -> u64 {
 
 fn Desk.playing_now(d: Desk) -> bool { d.face.app.player.transport is .Playing }
 
-priv fn Desk.lively(d: Desk) -> bool { d.playing_now() || !d.scope.still || panel.moving(d.face.app) }
+fn Desk.lively(d: Desk) -> bool { d.playing_now() || !d.scope.still || panel.moving(d.face.app) }
 
 priv fn Desk.drawing(d: Desk) -> bool { d.shown && (d.lively() || d.scene.wants_frame()) }
 
@@ -252,7 +251,7 @@ fn Desk.clock(mut d: Desk) needs { std.sys.Clock } {
     if wall >= d.face.app.player.now_ms + 1000 { d.hear(.Clock { now_ms: wall }) }
 }
 
-priv fn Desk.listen(mut d: Desk, p: Playback) needs { Hosts } {
+priv fn Desk.listen(mut d: Desk, p: mac_audio.Engine) needs { Hosts } {
     let late: Option<Heard> = .None
     while p.poll() is .Some(event) {
         d.clock()
@@ -264,6 +263,7 @@ priv fn Desk.listen(mut d: Desk, p: Playback) needs { Hosts } {
             other => {
                 if late is .Some(h) { d.hear(.Position { track: h.track, ms: h.ms, heard_ms: h.heard_ms }) }
                 late = .None
+                if other is .Advanced { .. } { d.drawn.joins += 1 }
                 d.hear(other.clone())
             }
         }
@@ -293,6 +293,7 @@ priv fn Desk.run(mut d: Desk, cmd: player.Cmd, crew: Crew) needs { Hosts } {
         .Load(l) => {
             d.drop_film()
             d.position = .None
+            d.drawn.loads += 1
             let .Some(path) = d.path_of(l.place) else {
                 crew.playback.send(.Halt, "")
                 d.hear(.Failed { track: l.item.track, fault: .Missing })
@@ -385,14 +386,16 @@ fn Desk.tick(mut d: Desk) needs { ui.WindowHost } {
 fn Desk.frame(mut d: Desk) needs { Paint } {
     if !d.shown { d.rest(); return }
     let rolled = d.roll_film()
+    d.glow.fit(mut d.window)
     let kind = d.scene.step_host(d.face, mut d.window)
     let lit = d.face.touched || d.lively() || !(kind is .Idle | .Paint)
     d.face.touched = false
     if !(kind is .Idle) { d.drawn.ui += 1 }
-    if lit && d.glow.draw(mut d.window, panel.scene(d.face.app), d.scope) { d.drawn.light += 1 }
+    if lit && d.glow.draw(panel.scene(d.face.app), d.scope) { d.drawn.light += 1 }
     if kind is .Idle && (lit || rolled) { kind = .Paint }
     let active = d.drawing()
-    if kind is .Idle && !d.window.has_pending_submit() && !d.window.needs_active_disarm(active) { return }
+    let waiting = match d.presence { .Screen => d.window.has_pending_submit() || d.window.needs_active_disarm(active), .Offscreen => d.window.has_pending_offscreen() }
+    if kind is .Idle && !waiting { return }
     d.drawn.presents += 1
     match d.presence {
         .Screen => { let _ = d.window.present(mut d.scene, kind, active) }

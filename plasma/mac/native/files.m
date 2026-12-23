@@ -78,3 +78,25 @@ void plasma_mac_tell(uint64_t host, const uint8_t *title, size_t titleLength, co
     alert.informativeText = plasma_text(body, bodyLength);
     [alert beginSheetModalForWindow:plasma_window(host) completionHandler:nil];
 }
+
+bool plasma_mac_png(const uint8_t *bgra, size_t length, uint32_t w, uint32_t h, const uint8_t *path, size_t pathLength) {
+    @autoreleasepool {
+        if (!w || !h || length < (size_t)w * h * 4) return false;
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef context = CGBitmapContextCreate((void *)bgra, w, h, 8, (size_t)w * 4, space, (uint32_t)kCGImageAlphaNoneSkipFirst | (uint32_t)kCGBitmapByteOrder32Little);
+        CGColorSpaceRelease(space);
+        if (!context) return false;
+        CGImageRef image = CGBitmapContextCreateImage(context);
+        CGContextRelease(context);
+        NSURL *url = [NSURL fileURLWithPath:plasma_text(path, pathLength)];
+        CGImageDestinationRef file = CGImageDestinationCreateWithURL((__bridge CFURLRef)url, (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
+        bool saved = false;
+        if (file) {
+            CGImageDestinationAddImage(file, image, NULL);
+            saved = CGImageDestinationFinalize(file);
+            CFRelease(file);
+        }
+        CGImageRelease(image);
+        return saved;
+    }
+}

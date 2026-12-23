@@ -1,10 +1,10 @@
 namespace mac
 
+@derive(Copy)
 struct Glow {
     handle: u64
     w: u32 = 0
     h: u32 = 0
-    frames: u64 = 0
 }
 
 struct Dark { reason: str }
@@ -23,16 +23,17 @@ fn Glow.close(mut g: Glow) needs { Metal } {
     g.handle = 0
 }
 
-fn Glow.draw(mut g: Glow, mut window: ui.Window, scene: light.Scene, scope: sound.Scope) -> bool needs { Metal, ui.WindowHost, ui.MacUnsafeHost } {
+fn Glow.fit(mut g: Glow, mut window: ui.Window) needs { Metal, ui.WindowHost, ui.MacUnsafeHost } {
     let size = window.pixel_size()
-    if size.w == 0 || size.h == 0 { return false }
-    if size.w != g.w || size.h != g.h {
-        let image = Metal.size(g.handle, size.w, size.h)
-        if image == 0 || !window.bind_external(ui.ExternalSlot { raw: panel.LIGHT }, .MetalTexture, image, true) { return false }
-        g.w = size.w
-        g.h = size.h
-    }
-    let scale = size.w.to_f32() / scene.w
-    g.frames += 1
+    if size.w == 0 || size.h == 0 || (size.w == g.w && size.h == g.h) { return }
+    let image = Metal.size(g.handle, size.w, size.h)
+    if image == 0 || !window.bind_external(ui.ExternalSlot { raw: panel.LIGHT }, .MetalTexture, image, true) { return }
+    g.w = size.w
+    g.h = size.h
+}
+
+fn Glow.draw(g: Glow, scene: light.Scene, scope: sound.Scope) -> bool needs { Metal } {
+    if g.w == 0 { return false }
+    let scale = g.w.to_f32() / scene.w
     Metal.draw(g.handle, light.frame(scene, scope, scale), light.params(scene, scope))
 }

@@ -1,0 +1,208 @@
+namespace mac
+
+@derive(std.Json)
+struct Check { name: str, ok: bool, saw: str }
+
+@derive(std.Json)
+struct Report {
+    ok: bool = true
+    output: str
+    checks: Vec<Check> = []
+}
+
+fn Report.note(mut r: Report, name: str, ok: bool, saw: str) {
+    r.ok = r.ok && ok
+    r.checks.push(Check { name: name.clone(), ok, saw: saw.clone() })
+}
+
+fn Desk.until(mut d: Desk, crew: Crew, limit_ms: u64, met: Desk -> bool) -> bool needs { Hosts } {
+    let end = std.sys.Clock.now() + limit_ms * 1000000
+    loop {
+        d.turn(crew)
+        if met(d) { return true }
+        if std.sys.Clock.now() >= end { return false }
+        std.sys.Clock.sleep(std.time.millis(4))
+    }
+}
+
+fn Desk.linger(mut d: Desk, crew: Crew, turns: u64) needs { Hosts } {
+    for _i in 0..turns {
+        d.turn(crew)
+        std.sys.Clock.sleep(std.time.millis(4))
+    }
+}
+
+priv fn Desk.track(d: Desk) -> Option<player.TrackId> { if d.face.app.player.queue.current is .Some(item) { .Some(item.track) } else { .None } }
+
+priv fn Desk.settled(d: Desk) -> bool { d.sweeping.is_none() && d.sweeps.is_empty() }
+
+fn Desk.pixels(d: Desk) -> (Vec<u8>, ui.PixelSize) needs { ui.WindowHost } {
+    let size = d.window.pixel_size()
+    let bgra = Vec.zeroed_u8(size.w.to_u64() * size.h.to_u64() * 4)
+    let n = d.window.read_pixels(mut bgra.view_of_mut())
+    bgra.truncate(n)
+    (bgra, size)
+}
+
+fn lit_pixels(bgra: [u8]) -> u64 {
+    let n = 0u64
+    for i in 0..bgra.len() / 4 { if bgra[i * 4].to_u32() + bgra[i * 4 + 1].to_u32() + bgra[i * 4 + 2].to_u32() > 6 { n += 1 } }
+    n
+}
+
+priv fn Desk.walk_modes(mut d: Desk, crew: Crew, mut r: Report) needs { Hosts } {
+    for mode in [player.Mode.Compact, .Stage, .Library] {
+        let before = d.drawn
+        d.say(.Mode(mode))
+        d.linger(crew, 12)
+        let (bgra, size) = d.pixels()
+        let wide = d.face.app.w
+        let fits = if mode is .Compact { wide == 440.0 } else { wide > 440.0 }
+        let lit = lit_pixels(bgra)
+        let ok = d.face.app.player.settings.mode == mode && fits && lit * 2 > size.w.to_u64() * size.h.to_u64() && d.drawn.light > before.light
+        let name = match mode { .Library => "library", .Compact => "compact", .Stage => "stage" }
+        r.note("mode $name", ok, "${size.w}x${size.h} pixels, $lit lit, ${d.drawn.light - before.light} light frames")
+    }
+}
+
+priv fn Desk.rest_check(mut d: Desk, crew: Crew, mut r: Report, name: str) needs { Hosts } {
+    let calm = d.until(crew, 20000) { d => !d.lively() && !d.saving && d.unsaved_ns.is_none() }
+    d.linger(crew, 10)
+    let before = d.drawn
+    d.linger(crew, 100)
+    let after = d.drawn
+    r.note(name, calm && before == after, "${after.ui - before.ui} interface, ${after.light - before.light} light and ${after.presents - before.presents} presented frames in 100 turns")
+}
+
+priv fn window_check(dir: str, crew: Crew, mut r: Report) needs { Hosts, Live } fails { NoWindow, Dark } {
+    let (d, _) = reopen(.Screen, "$dir-window")?
+    let host = d.window.host_handle()
+    let _ = ui.WindowHost.set_dock_icon_visible(host, 0)
+    d.turn(crew)
+    let raw = Vec.zeroed_u8(8192)
+    let n = Shell.menu_text(mut raw.view_of_mut())
+    raw.truncate(n)
+    let text = std.text.from_utf8_lossy(raw)
+    let menus = true
+    for want in ["File", "Edit", "Controls", "View", "Window", "Add Folder to Library…", "Show Equalizer", "Enter Full Screen"] { menus = menus && text.contains(want) }
+    r.note("menu bar", menus, "${text.split("\n").len() - 1} titles")
+    let picked = Shell.choose(menu_number(.Compact))
+    d.turn(crew)
+    let at: [f32; 4] = [0.0; 4]
+    let _ = Shell.frame(host, mut at)
+    r.note("menu to compact", picked && at[2] == 440.0, "window is ${at[2].to_i64()} points wide")
+    let back = Shell.choose(menu_number(.Library))
+    d.turn(crew)
+    let _ = Shell.frame(host, mut at)
+    r.note("menu to library", back && at[2] > 700.0 && d.frames.compact.is_some(), "window is ${at[2].to_i64()} points wide")
+    r.note("hidden window draws nothing", !d.shown && d.drawn == Tally {}, "${d.drawn.presents} frames presented")
+    d.shown = true
+    d.scene.invalidate()
+    let l = Loop.open(move d)
+    let slept_ms = 0u64
+    let turns = 0u64
+    while turns < 400 && slept_ms < 1000 {
+        let from = std.sys.Clock.now()
+        let _ = l.turn(crew)
+        slept_ms = (std.sys.Clock.now() - from) / 1000000
+        turns += 1
+    }
+    let d = Loop.close(move l)
+    r.note("window loop", d.drawn.presents > 0 && slept_ms >= 1000, "${d.drawn.presents} frames in $turns turns, then slept $slept_ms ms")
+    d.close()
+}
+
+fn menu_number(item: Item) -> i64 {
+    for i in 0..ITEMS.len() { if ITEMS[i] == item { return i.to_i64() + 1 } }
+    0
+}
+
+fn smoke(dir: str, folder: str, temp: str, crew: Crew, move r: Report) -> Report needs { Hosts, Live } fails { NoWindow, Dark, std.sys.IoError } {
+    let (d, _) = reopen(.Offscreen, dir)?
+    d.linger(crew, 5)
+    d.rest_check(crew, mut r, "idle when empty")
+    d.add([folder.clone()], false)
+    let scanned = d.until(crew, 45000) { d => d.settled() }
+    let library = d.face.app.player.library
+    let tracks = library.tracks.len()
+    let unread = if d.face.app.player.notice is .Some(.Added { unread, .. }) { unread } else { 0u64 }
+    r.note("scan", scanned && tracks > 0, "$tracks tracks, $unread unreadable")
+    if tracks == 0 { d.close(); return r }
+
+    let missing = "$temp/gone"
+    std.sys.Fs.make_dir_all(missing)?
+    write_wav("$missing/Vanishing Point.wav", player.Tags { title: "Vanishing Point", artist: "Marrow Coast" }, b"", 5000, 0, 220.0)?
+    let rows: Vec<player.Item> = []
+    for t in d.face.app.player.library.tracks { if !t.file.video { rows.push(player.Item { track: t.id }) } }
+    if rows.is_empty() { r.note("play", false, "the folder holds no audio"); d.close(); return r }
+    if rows.len() == 1 { rows.push(rows[0]) }
+    let first = rows[0].track
+    d.say(.Start { source: .Music, rows: rows.clone(), at: 0 })
+    let playing = d.until(crew, 10000) { d => d.playing_now() && d.position.is_some() && !d.scope.still }
+    r.note("load and play", playing && d.track() == Option<player.TrackId>.Some(first), "at ${d.face.app.player.position_ms} ms, sound reached the scope: ${!d.scope.still}")
+
+    let length = d.face.app.player.duration_ms
+    let half = length / 2
+    d.say(.Pause)
+    d.linger(crew, 20)
+    d.say(.Seek(half))
+    d.linger(crew, 20)
+    let at = d.face.app.player.position_ms
+    r.note("seek", at >= half && at < half + 1500, "asked for $half ms, at $at ms of $length ms")
+    d.rest_check(crew, mut r, "idle when paused")
+
+    let before = d.drawn
+    d.say(.Seek(if length > 2000 { length - 2000 } else { 0 }))
+    d.say(.Play)
+    let joined = d.until(crew, 20000) { d => d.drawn.joins > before.joins }
+    let next = d.track() == Option<player.TrackId>.Some(rows[1].track)
+    r.note("gapless advance", joined && next && d.playing_now() && d.drawn.loads == before.loads, "${d.drawn.joins - before.joins} joins, ${d.drawn.loads - before.loads} reloads")
+    d.walk_modes(crew, mut r)
+
+    d.add([missing.clone()], false)
+    let _ = d.until(crew, 10000) { d => d.settled() }
+    std.sys.Fs.remove_tree(missing)?
+    let gone: Option<player.TrackId> = .None
+    for t in d.face.app.player.library.tracks { if t.file.place.path == "Vanishing Point.wav" { gone = .Some(t.id) } }
+    let marked = false
+    if gone is .Some(id) {
+        d.say(.Start { source: .Music, rows: [player.Item { track: id }], at: 0 })
+        let _ = d.until(crew, 5000) { d => !d.playing_now() }
+        if player.position(d.face.app.player, id) is .Some(i) { marked = d.face.app.player.library.tracks[i].fault is .Missing }
+    }
+    r.note("missing file", gone.is_some() && marked, "marked missing: $marked")
+
+    d.say(.Start { source: .Music, rows, at: 0 })
+    let _ = d.until(crew, 10000) { d => d.position.is_some() && d.playing_now() && d.track() == Option<player.TrackId>.Some(first) }
+    d.say(.Pause)
+    d.linger(crew, 20)
+    d.say(.Seek(half))
+    d.linger(crew, 20)
+    d.meet(ui.engine.HostEvent { kind: ui.engine.EV_QUIT, mods: 1, a: 0, b: 0, t_ns: 0 })
+    r.note("quit", d.quit, "left ${d.face.app.player.position_ms} ms into the first track")
+    d.finish(crew)
+    d.close()
+    window_check(dir, crew, mut r)?
+    r
+}
+
+fn relaunch(dir: str, crew: Crew, move r: Report) -> Report needs { Hosts, Live } fails { NoWindow, Dark, std.sys.IoError } {
+    let saved = std.sys.Fs.exists("$dir/library")?
+    let (d, sorry) = reopen(.Offscreen, dir)?
+    d.linger(crew, 5)
+    let m = d.face.app.player
+    let ready = 0u64
+    for root in m.library.roots { if root.access is .Ready && d.homes.contains(root.id) { ready += 1 } }
+    r.note("relaunch", saved && sorry.is_none() && !m.library.tracks.is_empty() && ready > 0, "${m.library.tracks.len()} tracks, $ready of ${m.library.roots.len()} folders found again")
+    let at = m.position_ms
+    let quiet = !d.playing_now() && d.drawn.loads == 0 && d.position.is_none()
+    d.say(.Play)
+    let _ = d.until(crew, 10000) { d => d.position.is_some() }
+    let now = if d.position is .Some(h) { h.ms } else { 0u64 }
+    r.note("resume", quiet && at > 0 && now >= at && d.drawn.loads == 1, "saved at $at ms, first heard at $now ms")
+    d.say(.Stop)
+    d.rest_check(crew, mut r, "idle when stopped")
+    d.finish(crew)
+    d.close()
+    r
+}

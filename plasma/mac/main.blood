@@ -20,74 +20,40 @@ priv fn arguments() -> Vec<str> needs { std.sys.Env } {
     all
 }
 
-priv fn data_dir() -> Option<str> needs { std.sys.Env } {
-    if std.sys.Env.var_non_empty("HOME") is .Some(home) { .Some("$home/Library/Application Support/Plasma") } else { .None }
-}
-
-priv fn apology(r: Restored) -> Option<str> {
-    match r {
-        .Older { aside: .Some(aside), .. } => .Some("Plasma opened the last good copy. The damaged file was kept as “${std.path.file_name(aside) ?? aside}”.")
-        .Lost { aside } => .Some("Plasma started with an empty library. The damaged file was kept as “${std.path.file_name(aside) ?? aside}”. Your music files are untouched.")
-        _ => .None
+priv fn go(errand: Errand) -> Option<Report> needs { Hosts, Live, std.sys.Env, std.tasks.Tasks } fails { NoWindow, Dark, std.sys.IoError } {
+    if errand is .Serve(paths) {
+        let .Some(home) = std.sys.Env.var_non_empty("HOME") else { fail NoWindow { reason: "HOME is not set" } }
+        return run("$home/Library/Application Support/Plasma", .Serve(paths.clone()))?
     }
-}
-
-fn open_app(paths: Vec<str>) -> u8 needs { Hosts, Live, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } fails { NoWindow, Dark } {
-    let .Some(dir) = data_dir() else {
-        std.sys.Stdio.eprintln("plasma: HOME is not set")
-        return 1
+    let temp = "/private/tmp/plasma-${std.os.current_pid()}-${wall_ms()}"
+    std.sys.Fs.make_dir_all(temp)?
+    defer { let _ = try std.sys.Fs.remove_tree(temp) }
+    let dir = "$temp/data"
+    match errand {
+        .Capture(out) => run(dir, .Capture { out: std.path.resolve(out)?, temp: temp.clone() })?
+        .Smoke(folder) => {
+            let first = run(dir, .Smoke { folder: std.path.resolve(folder)?, temp: temp.clone(), report: Report { output: "fast" } })?
+            let .Some(report) = move first else { return .None }
+            if report.ok { run(dir, .Relaunch(report))? } else { .Some(report) }
+        }
+        .Serve(_) => .None
     }
-    let restored = restore(dir)
-    let sorry = apology(restored)
-    let model = match move restored {
-        .Whole(m) => m
-        .Older { model, .. } => model
-        .Fresh | .Lost { .. } => player.Model {}
-    }
-    let d = Desk.open(.Screen, dir, move model, restore_frames(dir), .Retina2x)?
-    let playback = Playback.new(.Device)
-    defer Playback.close(move playback)
-    let scanner = Scanner.new()
-    defer Scanner.close(move scanner)
-    let clerk = Clerk.new()
-    defer Clerk.close(move clerk)
-    scope {
-        let a = fork { playback.run() }
-        defer std.tasks.Task.join_ok(move a)
-        defer playback.shutdown()
-        let b = fork { scanner.run() }
-        defer std.tasks.Task.join_ok(move b)
-        defer scanner.shutdown()
-        let c = fork { clerk.run() }
-        defer std.tasks.Task.join_ok(move c)
-        defer clerk.shutdown()
-        let crew = Crew { playback, scanner, clerk }
-        d.wake()
-        if !paths.is_empty() { d.add(paths, true) }
-        d.show()
-        if sorry is .Some(text) { Shell.tell(d.window.host_handle(), std.bytes.of_str("Plasma’s library file was damaged"), std.bytes.of_str(text)) }
-        d = serve(move d, crew)
-        d.finish(crew)
-        d.close()
-    }
-    0
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, Metal, Shell, Bell, Disk, FilmHost, Live, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
+    provide { std.sys.Host, mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, Live, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
         let .Some(errand) = Errand.read(arguments()) else {
             std.sys.Stdio.eprintln("usage: Plasma [FILE...] | --capture DIR | --smoke FOLDER")
             return 2
         }
         try {
-            match errand {
-                .Serve(paths) => open_app(paths)?
-                .Capture(dir) => 0
-                .Smoke(folder) => 0
-            }
+            let .Some(report) = go(errand)? else { return 0 }
+            std.sys.Stdio.write_out(std.bytes.of_str("${std.json.encode(report)}\n"))?
+            if report.ok { 0 } else { 1 }
         } catch {
             NoWindow { reason } => { std.sys.Stdio.eprintln("plasma: $reason"); 1 }
             Dark { reason } => { std.sys.Stdio.eprintln("plasma: $reason"); 1 }
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("plasma: could not use $path"); 1 }
         }
     }
 }

@@ -67,7 +67,7 @@ priv fn Frame.write(f: Frame, name: str) -> str { "$name ${f.x.to_i64()} ${f.y.t
 priv fn Frame.read(words: Vec<str>) -> Option<Frame> {
     if words.len() != 5 { return .None }
     let n: [f32; 4] = [0.0; 4]
-    for i in 0..4 { n[i] = (try { std.text.parse_i64(words[i + 1])? } catch { _ => return .None }).to_f32() }
+    for i in 0..4 { n[i] = (try { std.text.parse_i64(words[i + 1])? } catch { std.Malformed { .. } | std.Overflow { .. } => return .None }).to_f32() }
     if n[2] < 100.0 || n[3] < 100.0 || n[2] > 16384.0 || n[3] > 16384.0 { return .None }
     .Some(Frame { x: n[0], y: n[1], w: n[2], h: n[3] })
 }

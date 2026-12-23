@@ -1,0 +1,69 @@
+namespace mac
+
+enum Job {
+    Serve(Vec<str>)
+    Capture { out: str, temp: str }
+    Smoke { folder: str, temp: str, report: Report }
+    Relaunch(Report)
+}
+
+priv fn apology(r: Restored) -> Option<str> {
+    match r {
+        .Older { aside: .Some(aside), .. } => .Some("Plasma opened the last good copy. The damaged file was kept as “${std.path.file_name(aside) ?? aside}”.")
+        .Lost { aside } => .Some("Plasma started with an empty library. The damaged file was kept as “${std.path.file_name(aside) ?? aside}”. Your music files are untouched.")
+        _ => .None
+    }
+}
+
+fn reopen(presence: Presence, dir: str) -> (Desk, Option<str>) needs { Hosts } fails { NoWindow, Dark } {
+    let restored = restore(dir)
+    let sorry = apology(restored)
+    let model = match move restored {
+        .Whole(m) => m
+        .Older { model, .. } => model
+        .Fresh | .Lost { .. } => player.Model {}
+    }
+    let d = Desk.open(presence, dir, move model, restore_frames(dir), .Retina2x)?
+    d.wake()
+    (d, sorry)
+}
+
+fn serve_app(dir: str, paths: Vec<str>, crew: Crew) needs { Hosts, Live } fails { NoWindow, Dark } {
+    let (d, sorry) = reopen(.Screen, dir)?
+    if !paths.is_empty() { d.add(paths, true) }
+    d.show()
+    Shell.media()
+    if sorry is .Some(text) { Shell.tell(d.window.host_handle(), std.bytes.of_str("Plasma’s library file was damaged"), std.bytes.of_str(text)) }
+    let loop_ = Loop.open(move d)
+    while loop_.turn(crew) {}
+    let d = Loop.close(move loop_)
+    d.finish(crew)
+    d.close()
+}
+
+fn run(dir: str, move job: Job) -> Option<Report> needs { Hosts, Live, std.tasks.Tasks } fails { NoWindow, Dark, std.sys.IoError } {
+    let playback = mac_audio.Engine.new(match job { .Serve(_) => .Device, .Capture { .. } => .Silent, _ => .Fast })
+    defer mac_audio.Engine.close(move playback)
+    let scanner = Scanner.new()
+    defer Scanner.close(move scanner)
+    let clerk = Clerk.new()
+    defer Clerk.close(move clerk)
+    scope {
+        let a = fork { mac_audio.Engine.run(playback) }
+        defer std.tasks.Task.join_ok(move a)
+        defer playback.shutdown()
+        let b = fork { scanner.run() }
+        defer std.tasks.Task.join_ok(move b)
+        defer scanner.shutdown()
+        let c = fork { clerk.run() }
+        defer std.tasks.Task.join_ok(move c)
+        defer clerk.shutdown()
+        let crew = Crew { playback, scanner, clerk }
+        match move job {
+            .Serve(paths) => { serve_app(dir, paths, crew)?; .None }
+            .Capture { out, temp } => .Some(capture(dir, out, temp, crew)?)
+            .Smoke { folder, temp, report } => .Some(smoke(dir, folder, temp, crew, move report)?)
+            .Relaunch(report) => .Some(relaunch(dir, crew, move report)?)
+        }
+    }
+}

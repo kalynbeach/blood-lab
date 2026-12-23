@@ -92,8 +92,9 @@ fn Desk.add_folder(mut d: Desk, home: str, id: Option<player.RootId>, first: Vec
         name, key: key_of(home, false)
     }
     d.homes.insert(root.id, home.clone())
-    let id = root.id
-    d.sweeps.push(Sweep { root, home: home.clone(), extent: .Folder, first: first.clone(), known: d.known_in(id), taken: d.elsewhere(home, id) })
+    let known = d.known_in(root.id)
+    let taken = d.elsewhere(home, root.id)
+    d.sweeps.push(Sweep { root, home: home.clone(), extent: .Folder, first: first.clone(), known, taken })
 }
 
 priv fn Desk.add_files(mut d: Desk, home: str, names: Vec<str>) needs { Hosts } {
