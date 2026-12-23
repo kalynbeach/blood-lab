@@ -1,0 +1,7 @@
+namespace player
+
+pub struct Corrupt { pub reason: str }
+
+pub fn save(_m: Model) -> str { "{}" }
+
+pub fn load(_text: str) -> Model fails { Corrupt } { Model {} }

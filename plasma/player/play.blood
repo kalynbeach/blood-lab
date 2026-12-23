@@ -1,0 +1,22 @@
+namespace player
+
+fn play_on(mut m: Model, move msg: Msg, mut out: Vec<Cmd>) {
+    match move msg {
+        .Host(.Clock { now_ms }) => m.now_ms = now_ms
+        .Volume(v) => {
+            m.settings.volume = std.num.clamp(v, 0.0, 1.0)
+            out.push(.Volume(m.settings.volume))
+        }
+        .Mode(mode) => {
+            m.settings.mode = mode
+            out.push(.Mode(mode))
+        }
+        _ => ()
+    }
+}
+
+fn queue_changed(mut _m: Model, mut _out: Vec<Cmd>) {}
+
+fn note_play(mut _m: Model, _id: TrackId) {}
+
+pub fn presets() -> Vec<Preset> { [Preset { name: "Flat", preamp: 0.0, bands: [0.0; 10] }] }

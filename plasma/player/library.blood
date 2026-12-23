@@ -1,0 +1,19 @@
+namespace player
+
+pub struct Browser { pub genres: Vec<str> = [], pub artists: Vec<str> = [], pub albums: Vec<str> = [] }
+
+fn library_on(mut _m: Model, move _msg: Msg, mut _out: Vec<Cmd>) {}
+
+pub fn rows(_m: Model, _source: Source, _filter: Filter, _sort: Sort) -> Vec<Item> { [] }
+
+pub fn browse(_m: Model, _source: Source, _filter: Filter) -> Browser { Browser {} }
+
+pub fn position(m: Model, id: TrackId) -> Option<u64> { m.library.index.lookup(id) }
+
+pub fn title(t: Track) -> str { t.file.tags.title.clone() }
+
+pub fn artist(t: Track) -> str { t.file.tags.artist.clone() }
+
+pub fn album(t: Track) -> str { t.file.tags.album.clone() }
+
+pub fn genre(t: Track) -> str { t.file.tags.genre.clone() }

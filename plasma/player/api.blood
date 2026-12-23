@@ -1,35 +1,12 @@
 namespace player
 
-pub struct Corrupt { pub reason: str }
-
-pub struct Browser { pub genres: Vec<str> = [], pub artists: Vec<str> = [], pub albums: Vec<str> = [] }
-
 pub fn on(mut m: Model, move msg: Msg, mut out: Vec<Cmd>) {
-    match move msg {
-        .Host(e) => match move e {
-            .Clock { now_ms } => m.now_ms = now_ms
-            _ => ()
-        }
-        .Volume(v) => { m.settings.volume = std.num.clamp(v, 0.0, 1.0); out.push(.Volume(m.settings.volume)) }
-        .Mode(mode) => { m.settings.mode = mode; out.push(.Mode(mode)) }
-        _ => ()
+    match msg {
+        .NewList { .. } | .NewSmart { .. } | .EditSmart { .. } | .Rename { .. } | .Delete(_) | .AddTo { .. }
+        | .RemoveFrom { .. } | .MoveIn { .. } | .Unrepeat(_) | .Rate { .. } | .Edit { .. } | .Remove(_)
+        | .ChooseFolder | .ChooseFiles | .Reconnect(_) | .CancelScan | .Reveal(_)
+        | .Host(.RootOpened(_)) | .Host(.RootAccess { .. }) | .Host(.Scanning { .. })
+        | .Host(.Scanned { .. }) | .Host(.ScanDone { .. }) => library_on(mut m, move msg, mut out)
+        _ => play_on(mut m, move msg, mut out)
     }
 }
-
-pub fn rows(_m: Model, _source: Source, _filter: Filter, _sort: Sort) -> Vec<Item> { [] }
-
-pub fn browse(_m: Model, _source: Source, _filter: Filter) -> Browser { Browser {} }
-
-pub fn position(m: Model, id: TrackId) -> Option<u64> { m.library.index.lookup(id) }
-
-pub fn title(t: Track) -> str { t.file.tags.title.clone() }
-
-pub fn artist(t: Track) -> str { t.file.tags.artist.clone() }
-
-pub fn album(t: Track) -> str { t.file.tags.album.clone() }
-
-pub fn presets() -> Vec<Preset> { [Preset { name: "Flat", preamp: 0.0, bands: [0.0; 10] }] }
-
-pub fn save(_m: Model) -> str { "{}" }
-
-pub fn load(_text: str) -> Model fails { Corrupt } { Model {} }

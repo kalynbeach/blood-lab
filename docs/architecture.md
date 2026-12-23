@@ -64,3 +64,12 @@ Glass tint belongs in the shader. Metal blends in linear light and the browser i
 - Tests live beside the code in `*_tests.blood` and assert what a caller can see.
 - Example tracks in tests and pictures are invented. Never use names from anyone's real library.
 - Run `blood check`, `blood lint` and `blood test` before you hand work back.
+
+## Inside `player`
+
+`api.blood` routes a message to one of two halves.
+
+- `play.blood` and its neighbors own transport, queue, shuffle, repeat, counts, EQ, presets, settings and every `Load` and `Cue`.
+- `library.blood` and its neighbors own tracks, folders, scans, playlists, smart rules, search and sort.
+
+After a change that could affect what plays next, the library half calls `queue_changed`. It compares the queue with the library and playlists, applies section 1.6 of the experience spec, and cues again. When a play or skip is counted, the play half calls `note_play`, and smart playlists that depend on counts refresh.
