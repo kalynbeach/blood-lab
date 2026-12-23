@@ -5,3 +5,150 @@ test "the shader compiles for Metal and the CPU reference" {
     assert sh.runs is .Anywhere
     assert sh.msl()?.len() > 0
 }
+
+test "the constant holds light.wgsl word for word" {
+    provide { std.sys.Host } {
+        assert std.sys.Fs.read_text("plasma/light/light.wgsl")? == wgsl()
+    }
+}
+
+test "every uniform lands where the shader reads it" {
+    let sh = shader.load_source("light", wgsl())?
+    let scope = heard_scope()
+    let bytes = params(full_scene(), scope)
+    assert bytes.len() == sh.schema.size
+    assert bytes.len() <= 4096
+
+    assert at(sh, bytes, "theme")? == [1.0f32, 7.0, 1.0, 0.75]
+    assert at(sh, bytes, "sound")? == [0.5f32, 0.25, 0.125, 0.0625]
+    assert at(sh, bytes, "ink")? == [0.1f32, 0.2, 0.3, 0.0]
+    assert at(sh, bytes, "ink2")? == [0.4f32, 0.5, 0.6, 0.0]
+    assert at(sh, bytes, "lens0")? == [0.7f32, 0.8, 0.9, 0.0]
+    assert at(sh, bytes, "lens1")? == [0.15f32, 0.25, 0.35, 0.0]
+    assert at(sh, bytes, "glint")? == [31.0f32, 32.0, 150.0, 60.0]
+    assert at(sh, bytes, "orb")? == [41.0f32, 42.0, 43.0, 0.0]
+    assert at(sh, bytes, "seek")? == [100.0f32, 60.0, 200.0, 0.25]
+    for i in 0..PANELS {
+        let k = i.to_f32()
+        assert at(sh, bytes, "panelAt${i}")? == [k + 1.0, k + 2.0, k + 3.0, k + 4.0]
+        assert at(sh, bytes, "panelGlass${i}")? == [k + 5.0, (i % 3).to_f32(), k + 6.0, k + 7.0]
+    }
+    for i in 0..DIALS {
+        let k = i.to_f32()
+        assert at(sh, bytes, "dialAt${i}")? == [k + 10.0, k + 20.0, k + 30.0, (i % 3).to_f32()]
+        assert at(sh, bytes, "dialState${i}")? == [k + 0.1, k + 0.2, k + 0.3, k + 0.4]
+    }
+    for i in 0..ICONS {
+        let k = i.to_f32()
+        assert at(sh, bytes, "iconAt${i}")? == [k * 40.0, 300.0, 16.0, 21.0]
+        assert at(sh, bytes, "iconInk${i}")? == [k, 0.5, 0.25, 0.75]
+    }
+    for g in 0..4u64 {
+        let k = g.to_f32() * 200.0
+        assert at(sh, bytes, "iconBox${g}")? == [k - 16.0, 284.0, k + 176.0, 316.0]
+    }
+    assert at(sh, bytes, "heard")?[0] == 0.5
+    for i in 0..4u64 {
+        let k = i * 4
+        assert at(sh, bytes, "now${i}")? == [scope.bands[k], scope.bands[k + 1], scope.bands[k + 2], scope.bands[k + 3]]
+    }
+}
+
+test "the shader sees every row of history, newest first" {
+    let sh = shader.load_source("light", wgsl())?
+    let scope = heard_scope()
+    let bytes = params(full_scene(), scope)
+    for row in 0..sound.ROWS {
+        let start = offset(sh, "past${row}")?
+        for i in 0..sound.BANDS {
+            assert bytes[start + i] == (scope.bands[row * sound.BANDS + i] * 255.0).round().to_u8()
+        }
+    }
+}
+
+test "slots the scene leaves empty sit far outside the window" {
+    let sh = shader.load_source("light", wgsl())?
+    let bytes = params(empty_scene(), sound.Scope.new())
+    assert bytes.len() == sh.schema.size
+    for name in ["seek", "panelAt0", "panelAt4", "dialAt0", "dialAt3", "iconAt0", "iconAt19"] {
+        assert at(sh, bytes, name)?[0] < -9999.0
+    }
+    let box = at(sh, bytes, "iconBox0")?
+    assert box[0] > box[2]
+}
+
+test "Trace bends with the waveform and rests on the plain curve in silence" {
+    let sh = shader.load_source("light", wgsl())?
+    let quiet = sound.Scope.new()
+    let loud = sound.Scope.new()
+    for i in 0..sound.WAVE { loud.wave[i] = 1.0 }
+    let from = offset(sh, "trace0")?
+    let rest = params(empty_scene(), quiet)
+    let bent = params(empty_scene(), loud)
+    let furthest = 0.0f32
+    for i in 0..sound.WAVE {
+        let x = float(bent, from + i * 8) - float(rest, from + i * 8)
+        let y = float(bent, from + i * 8 + 4) - float(rest, from + i * 8 + 4)
+        furthest = std.f32.max(furthest, std.f32.hypot(x, y))
+    }
+    assert furthest > 10.0 && furthest < 16.0
+    assert float(bent, from) == float(rest, from)
+    for g in 0..16u64 {
+        let box = at(sh, bent, "traceBox${g}")?
+        for i in g * 8..g * 8 + 8 {
+            let x = float(bent, from + i * 8)
+            let y = float(bent, from + i * 8 + 4)
+            assert box[0] <= x && x <= box[2] && box[1] <= y && y <= box[3]
+        }
+    }
+}
+
+test "the frame carries device pixels, the clock and the scale" {
+    let scope = heard_scope()
+    let bytes = frame(full_scene(), scope, 2.0)
+    assert float(bytes, 0) == 1600.0
+    assert float(bytes, 4) == 1000.0
+    assert [float(bytes, i * 4) for i in 0..bytes.len() / 4].contains(scope.clock)
+}
+
+priv fn offset(sh: shader.Shader, name: str) -> u64 fails { std.NotFound } {
+    let i = sh.schema.find(name) ?? fail std.NotFound {}
+    sh.schema.params[i].offset
+}
+
+priv fn float(bytes: [u8], from: u64) -> f32 {
+    std.f32.from_bits(bytes[from].to_u32() | bytes[from + 1].to_u32() << 8 | bytes[from + 2].to_u32() << 16 | bytes[from + 3].to_u32() << 24)
+}
+
+priv fn at(sh: shader.Shader, bytes: [u8], name: str) -> Vec<f32> fails { std.NotFound } {
+    let from = offset(sh, name)?
+    [float(bytes, from + i * 4) for i in 0..4u64]
+}
+
+priv fn grey(v: f32) -> Rgb { Rgb { r: v, g: v, b: v } }
+
+priv fn empty_scene() -> Scene {
+    Scene { w: 1180.0, h: 760.0, ink: grey(0.5), ink2: grey(0.5), lens0: grey(0.1), lens1: grey(0.1) }
+}
+
+priv fn heard_scope() -> sound.Scope {
+    sound.Scope {
+        bands: [(i % 97).to_f32() / 97.0 for i in 0..sound.ROWS * sound.BANDS], wave: Vec.filled(sound.WAVE, 0.0f32)
+        step: 0.5, level: 0.5, bass: 0.25, mid: 0.125, high: 0.0625, clock: 12.5, still: false
+    }
+}
+
+priv fn full_scene() -> Scene {
+    let glass: [Glass] = [.Clear, .Deep, .Sheet]
+    let caps: [Cap] = [.Metal, .Clear, .Play]
+    Scene {
+        w: 800.0, h: 500.0, bed: true, show: 0.75, visual: .Lattice
+        ink: Rgb { r: 0.1, g: 0.2, b: 0.3 }, ink2: Rgb { r: 0.4, g: 0.5, b: 0.6 }
+        lens0: Rgb { r: 0.7, g: 0.8, b: 0.9 }, lens1: Rgb { r: 0.15, g: 0.25, b: 0.35 }
+        pointer_x: 31.0, pointer_y: 32.0, orb_x: 41.0, orb_y: 42.0, orb_r: 43.0
+        seek: .Some(Seek { x: 100.0, y: 60.0, w: 200.0, done: 0.25 })
+        panels: [Panel { at: Rect { x: i.to_f32() + 1.0, y: i.to_f32() + 2.0, w: i.to_f32() + 3.0, h: i.to_f32() + 4.0 }, radius: i.to_f32() + 5.0, glass: glass[i % 3], bend: i.to_f32() + 6.0, strip: i.to_f32() + 7.0 } for i in 0..PANELS]
+        dials: [Dial { x: i.to_f32() + 10.0, y: i.to_f32() + 20.0, radius: i.to_f32() + 30.0, cap: caps[i % 3], hot: i.to_f32() + 0.1, press: i.to_f32() + 0.2, lit: i.to_f32() + 0.3, off: i.to_f32() + 0.4 } for i in 0..DIALS]
+        icons: [Icon { glyph: .Gear, x: i.to_f32() * 40.0, y: 300.0, size: 16.0, ink: Rgb { r: i.to_f32(), g: 0.5, b: 0.25 }, alpha: 0.75 } for i in 0..ICONS]
+    }
+}
