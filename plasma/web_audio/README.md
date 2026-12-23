@@ -29,7 +29,7 @@ The resampler is the polyphase Blackman-windowed sinc in `pkg/audio`. From 44.1 
 
 `bun plasma/web_audio/build.ts OUT_DIR` builds the module and copies the scripts. `plasma/web/build.ts` runs it.
 
-`bun plasma/web_audio/proof/run.ts [NAME...]` plays invented files through `playback.js` in a muted headless Chromium and records what the worklet sent to the output. It needs `ffmpeg`, `flac`, `lame` and `afconvert`. Names select scenarios by prefix. The whole set takes about five minutes, so run groups side by side:
+`bun plasma/web_audio/proof/run.ts [NAME...]` plays invented files through `playback.js` in a muted headless Chromium and records what the worklet sent to the output. It needs `ffmpeg`, `flac`, `lame` and `afconvert`. Names select scenarios by prefix. The whole set takes about five minutes, so run groups side by side, with no other `blood` build going:
 
 ```sh
 bun plasma/web_audio/proof/run.ts gapless render late cue &
