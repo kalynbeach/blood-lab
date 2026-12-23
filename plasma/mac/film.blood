@@ -10,6 +10,7 @@ struct Film {
     handle: u64
     track: player.TrackId
     playing: bool = false
+    rolling: bool = false
     seek_ms: Option<u64> = .None
 }
 
@@ -28,14 +29,21 @@ priv fn Film.state(f: Film) -> Reel needs { FilmHost } {
     match FilmHost.state(f.handle) { 0 => .Loading, 1 => .Ready, 2 => .Seeking, _ => .Failed }
 }
 
+fn Film.failed(f: Film) -> bool needs { FilmHost } { f.state() is .Failed }
+
 fn Film.play(mut f: Film, on: bool) needs { FilmHost } {
     f.playing = on
-    if !on { let _ = FilmHost.pause(f.handle) }
+    if !on { f.hold() }
+}
+
+priv fn Film.hold(mut f: Film) needs { FilmHost } {
+    f.rolling = false
+    let _ = FilmHost.pause(f.handle)
 }
 
 fn Film.seek(mut f: Film, ms: u64) { f.seek_ms = .Some(ms) }
 
-fn Film.follow(mut f: Film, heard_ms: u64) needs { FilmHost } {
+fn Film.follow(mut f: Film, heard_ms: u64, stalled: bool) needs { FilmHost } {
     if !(f.state() is .Ready) { return }
     if f.seek_ms is .Some(ms) {
         f.seek_ms = .None
@@ -45,7 +53,14 @@ fn Film.follow(mut f: Film, heard_ms: u64) needs { FilmHost } {
         }
     }
     if !f.playing { return }
-    if f.lag_ms(heard_ms).abs() > DRIFT_MS { let _ = FilmHost.play(f.handle, heard_ms.to_i64() * 1000000, FilmHost.now_ns()) }
+    if stalled {
+        if f.rolling { f.hold() }
+        return
+    }
+    if !f.rolling || f.lag_ms(heard_ms).abs() > DRIFT_MS {
+        f.rolling = true
+        let _ = FilmHost.play(f.handle, heard_ms.to_i64() * 1000000, FilmHost.now_ns())
+    }
 }
 
 fn Film.lag_ms(f: Film, heard_ms: u64) -> i64 needs { FilmHost } {

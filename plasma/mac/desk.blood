@@ -7,6 +7,7 @@ priv const COMPACT_MIN: ui.Size = ui.Size { w: 440.0, h: 240.0 }
 priv const NODES: u64 = 4096
 priv const POSITION_NS: u64 = 50000000
 priv const SAVE_NS: u64 = 1000000000
+priv const STALL_MS: u64 = 100
 
 struct Face {
     app: panel.App
@@ -60,6 +61,7 @@ struct Desk {
     menu: Option<u64> = .None
     playing: Option<NowPlaying> = .None
     position: Option<Heard> = .None
+    listened_ns: u64 = 0
     told_ns: u64 = 0
     film: Option<Film> = .None
     settle_ns: u64 = 0
@@ -240,6 +242,7 @@ fn Desk.work(mut d: Desk, crew: Crew) needs { Hosts } {
         for m in mail() { d.open_mail(m) }
     }
     d.listen(crew.playback)
+    d.check_film(crew.playback)
     while crew.scanner.poll() is .Some(event) { d.found(event) }
     while crew.clerk.poll() is .Some(done) { d.received(done) }
     d.obey(crew)
@@ -279,7 +282,21 @@ priv fn Desk.listen(mut d: Desk, p: mac_audio.Engine) needs { Hosts } {
             d.hear(.Position { track: h.track, ms: h.ms, heard_ms: h.heard_ms })
         }
     }
+    d.listened_ns = d.now_ns
     if p.unplugged() { d.say(.Pause) }
+}
+
+priv fn Desk.check_film(mut d: Desk, p: mac_audio.Engine) needs { Hosts } {
+    let .Some(f) = d.film else { return }
+    if f.failed() { d.give_up(f.track, p) }
+}
+
+priv fn Desk.give_up(mut d: Desk, track: player.TrackId, p: mac_audio.Engine) needs { Hosts } {
+    d.drop_film()
+    p.send(.Halt, "")
+    let m = d.face.app.player
+    let there = player.position(m, track) is .Some(i) && d.path_of(m.library.tracks[i].file.place) is .Some(path) && (std.sys.Fs.exists(path) ?? false)
+    d.hear(.Failed { track, fault: if there { .Unsupported } else { .Missing } })
 }
 
 fn Desk.obey(mut d: Desk, crew: Crew) needs { Hosts } {
@@ -299,10 +316,10 @@ priv fn Desk.run(mut d: Desk, cmd: player.Cmd, crew: Crew) needs { Hosts } {
             d.drop_film()
             d.position = .None
             d.drawn.loads += 1
-            let .Some(path) = d.path_of(l.place) else {
-                crew.playback.send(.Halt, "")
-                d.hear(.Failed { track: l.item.track, fault: .Missing })
-                return
+            let .Some(path) = d.path_of(l.place) else { d.give_up(l.item.track, crew.playback); return }
+            if l.video {
+                d.film = Film.open(l.item.track, path, l.at_ms, l.play)
+                if d.film.is_none() { d.give_up(l.item.track, crew.playback); return }
             }
             if l.video { d.film = Film.open(l.item.track, path, l.at_ms, l.play) }
             crew.playback.send(cmd, path)
@@ -357,15 +374,19 @@ priv fn Desk.drop_film(mut d: Desk) needs { Hosts } {
     }
 }
 
+priv fn Desk.stalled(d: Desk) -> bool { d.position is .Some(h) && h.at_ns + STALL_MS * 1000000 <= d.listened_ns }
+
 fn Desk.heard_ms(d: Desk) -> u64 {
     let .Some(h) = d.position else { return d.face.app.player.position_ms }
-    if d.playing_now() { h.ms + (d.now_ns - h.at_ns) / 1000000 } else { h.ms }
+    if !d.playing_now() { return h.ms }
+    h.ms + if d.stalled() { STALL_MS } else { (d.now_ns - h.at_ns) / 1000000 }
 }
 
 priv fn Desk.roll_film(mut d: Desk) -> bool needs { Paint } {
     let heard = d.heard_ms()
+    let stalled = d.stalled()
     if d.film is .Some(f) {
-        f.follow(heard)
+        f.follow(heard, stalled)
         let size = f.show(mut d.window)
         d.film = .Some(f)
         if size is .Some(s) {

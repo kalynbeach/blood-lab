@@ -77,14 +77,28 @@ priv fn Desk.showing(d: Desk, track: player.TrackId) -> bool {
     d.film is .Some(f) && f.track == track && d.face.app.picture.is_some() && d.position.is_some() && d.playing_now()
 }
 
+priv fn Desk.fault_of(d: Desk, track: player.TrackId) -> player.Fault {
+    let m = d.face.app.player
+    if player.position(m, track) is .Some(i) { m.library.tracks[i].fault } else { .Missing }
+}
+
 priv fn Desk.film_check(mut d: Desk, crew: Crew, mut r: Report) needs { Hosts } {
     let films: Vec<player.Item> = []
     for t in d.face.app.player.library.tracks { if t.file.video { films.push(player.Item { track: t.id }) } }
     if films.is_empty() { r.note("video", true, "none in this folder"); return }
     d.say(.Mode(.Stage))
+    let good: Vec<player.Item> = []
     for i in 0..films.len() {
         d.say(.Start { source: .Music, rows: [films[i]], at: 0 })
-        let shown = d.until(crew, 10000) { d => d.showing(films[i].track) }
+        let shown = d.until(crew, 10000) { d => d.showing(films[i].track) || d.fault_of(films[i].track) != .None } && d.showing(films[i].track)
+        if d.fault_of(films[i].track) != .None {
+            d.linger(crew, 50)
+            let at = d.heard_ms()
+            d.linger(crew, 50)
+            r.note("video ${i + 1} of ${films.len()} cannot be shown", d.film.is_none() && !d.playing_now() && d.heard_ms() == at, "reported to the listener, sound stopped")
+            continue
+        }
+        good.push(films[i])
         d.linger(crew, 200)
         let lag = if d.film is .Some(f) { f.lag_ms(d.heard_ms()) } else { 9999i64 }
         let size = d.face.app.picture ?? ui.Size { w: 0.0, h: 0.0 }
@@ -92,12 +106,13 @@ priv fn Desk.film_check(mut d: Desk, crew: Crew, mut r: Report) needs { Hosts } 
         d.say(.Pause)
         d.rest_check(crew, mut r, "idle when video ${i + 1} is paused")
     }
+    r.note("some video plays", !good.is_empty(), "${good.len()} of ${films.len()} shown")
     let songs: Vec<player.Item> = []
     for t in d.face.app.player.library.tracks { if !t.file.video && t.fault == .None { songs.push(player.Item { track: t.id }) } }
-    if !songs.is_empty() {
+    if !songs.is_empty() && !good.is_empty() {
         let song = songs[0].track
-        let film = films[0].track
-        d.say(.Start { source: .Music, rows: [songs[0], films[0], songs[0]], at: 0 })
+        let film = good[0].track
+        d.say(.Start { source: .Music, rows: [songs[0], good[0], songs[0]], at: 0 })
         let _ = d.until(crew, 10000) { d => d.position.is_some() && d.track() == Option<player.TrackId>.Some(song) }
         d.say(.Seek(d.end_of(song)))
         let into = d.until(crew, 10000) { d => d.showing(film) }
