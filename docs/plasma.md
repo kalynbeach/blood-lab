@@ -93,6 +93,19 @@ Still to build: real crossfade curves, since `mix` only averages two sources; sm
 
 Unproven: real speakers, hardware deadlines, true latency.
 
+### Video, accepted
+
+Branch `spike/video-rendering-audio-sync`, commit `538da72`. The lead reran the frame, seek, playback, audio and format probes on both hosts and got the same results. The binding timings and WebKit format claims are the agent's own.
+
+- Native: a muted `AVPlayer` supplies BGRA `CVPixelBuffer`s that `Window.bind_external` shows. `AVAssetReader` decodes the sound separately into the audio engine, which owns the clock. Seek with zero tolerance.
+- Web: a `<video>` element sits under the Blood canvases at the rect `View.surface` reports and owns the clock. Its sound goes through `createMediaElementSource` into the Blood DSP worklet.
+- An all-zero surface `clip` means unclipped.
+- Use the native audio spike's `dsp.blood` here too. This spike's EQ was only a probe.
+- H.264 with AAC in MP4 or MOV is the format both hosts play. Native cannot open MKV, WebM or AVI. The tested Chromium shows no picture for HEVC, ProRes or MPEG-4 Part 2.
+- `plasma_video_audio_open` blocks its caller while the file loads. Call it from the producer thread, never the UI thread.
+
+Unproven: drift against a real audio device, sync on real speakers, Safari and Firefox, HDR, rotated and long files.
+
 ### Platform exceptions
 
 - Safari and Firefox cannot keep access to a music folder between visits. The library, ratings and playlists stay. The user opens the folder again.
