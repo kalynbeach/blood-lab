@@ -26,8 +26,10 @@ pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut _ui: ui.Cmds<
     }
 }
 
-pub fn draw(_a: App, mut v: ui.View<Msg>) {
-    v.col("plasma", ui.Box { h: .Fill }) { mut _v => () }
+pub fn draw(a: App, mut v: ui.View<Msg>) {
+    v.col("plasma", ui.Box { h: .Fill }) { mut v =>
+        if a.platform is .Mac { v.image("light", ui.Size { w: a.w, h: a.h }, ui.ImageId.external(ui.ExternalSlot { raw: LIGHT })) }
+    }
 }
 
 pub fn scene(a: App) -> light.Scene {
