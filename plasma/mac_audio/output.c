@@ -192,6 +192,7 @@ static OSStatus render(void *context, AudioUnitRenderActionFlags *flags, const A
             lr[0] *= o->gain;
             lr[1] *= o->gain;
         }
+        if (!playing && tail == head) o->level = 0;
         o->tail = tail;
         atomic_fetch_add_explicit(&o->callbacks, 1, memory_order_relaxed);
     }

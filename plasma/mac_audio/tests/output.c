@@ -88,7 +88,26 @@ static void controls(void) {
     plasma_audio_dispose(h);
 }
 
+static void muted_resume(void) {
+    uint64_t h = plasma_audio_create(SILENT);
+    float in[1920], out[1920];
+    for (unsigned i = 0; i < 1920; ++i) in[i] = 1;
+    plasma_audio_play(h, true);
+    plasma_audio_push(h, in, 1920);
+    plasma_audio_pull(h, out, 1920);
+    assert(out[1919] == 1 && plasma_audio_room(h) == UNREAD);
+    plasma_audio_play(h, false);
+    plasma_audio_pull(h, out, 1920);
+    plasma_audio_volume(h, 0);
+    plasma_audio_push(h, in, 1920);
+    plasma_audio_play(h, true);
+    plasma_audio_pull(h, out, 1920);
+    for (unsigned i = 0; i < 1920; ++i) assert(out[i] == 0);
+    plasma_audio_dispose(h);
+}
+
 int main(void) {
     controls();
+    muted_resume();
     stress();
 }
