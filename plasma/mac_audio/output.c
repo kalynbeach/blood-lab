@@ -106,7 +106,10 @@ void plasma_audio_volume(uint64_t h, float volume) {
 
 void plasma_audio_play(uint64_t h, bool play) {
     Output *o = (Output *)h;
-    if (play && !o->started) o->level = RAMP;
+    if (play && !o->started) {
+        o->level = RAMP;
+        o->gain = o->target = o->volume / 1000000.0f;
+    }
     o->playing = play;
     if (play) {
         o->started = true;
@@ -158,7 +161,10 @@ static OSStatus render(void *context, AudioUnitRenderActionFlags *flags, const A
         bool playing = o->playing;
         uint64_t tail = o->tail, head = o->head;
         float target = o->volume / 1000000.0f;
-        if (target != o->target) {
+        if (!o->level && !o->fade) {
+            o->gain = o->target = target;
+            o->remaining = 0;
+        } else if (target != o->target) {
             o->target = target;
             o->remaining = RAMP;
         }

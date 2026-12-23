@@ -320,3 +320,31 @@ test "crossfade advances on the first heard overlap frame and preserves the inco
         assert e.poll() is .Some(.Position { track, ms, heard_ms }) && track.raw == 2 && ms == 100 && heard_ms == 100
     }
 }
+
+test "a muted player stays silent from its first frame and after a pause" {
+    provide { Native, Pull, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("Hush.wav")?
+        std.sys.Fs.write(path, fixture(48000, 1))?
+        let e = Engine.new(.Fast)
+        defer Engine.close(move e)
+        let p = Producer { mixer: sound.Mixer.new() }
+        defer p.release()
+        let out = Vec.filled(1920, 0.0f32)
+        e.send(.Volume(0.0), "")
+        p.apply(e, Request { command: load(1, true), path })
+        while p.fill(e) {}
+        Pull.render(e.output, mut out)
+        for x in out { assert x == 0.0 }
+        e.send(.Volume(1.0), "")
+        Pull.render(e.output, mut out)
+        assert out[1919] != 0.0
+        p.apply(e, Request { command: .Pause, path: "" })
+        Pull.render(e.output, mut out)
+        e.send(.Volume(0.0), "")
+        p.apply(e, Request { command: .Play, path: "" })
+        Pull.render(e.output, mut out)
+        for x in out { assert x == 0.0 }
+    }
+}

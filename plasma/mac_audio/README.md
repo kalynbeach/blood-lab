@@ -17,7 +17,7 @@ provide { mac_audio.Native, std.tasks.PoolTasks } {
 
 Use `.Silent` for real-time tests and `.Fast` for accelerated tests. Both render into memory. Only the shipped app should select `.Device`. A paused load leaves the device closed. Play, including a playing load, enables the first device open.
 
-- `e.send(cmd, path)` borrows a `player.Cmd` and a resolved path for Load and Cue. Pass `""` for other commands. Volume takes effect at the next pull, with zero for mute. The producer reads the other commands from an unbounded Blood channel. Disk access and decoder setup happen on that thread.
+- `e.send(cmd, path)` borrows a `player.Cmd` and a resolved path for Load and Cue. Pass `""` for other commands. Volume takes effect at the next pull, with zero for mute. It ramps while sound is playing and is exact from the first frame when sound starts. The producer reads the other commands from an unbounded Blood channel. Disk access and decoder setup happen on that thread.
 - Drain `e.poll()` each tick and route its events to the reducer. If `e.unplugged()` returns true, send the reducer `Msg.Pause`. Output has already paused. Send, copy and unplug detection need `mac_audio.Native`.
 - `e.copy_heard(mut lr)` takes 4,096 floats. On success, pass them to `Scope.observe`. On failure the previous snapshot is unchanged. The signal includes EQ and limiting, before output volume.
 - `e.limiting()` is true while the limiter has held a peak in the last tenth of a second.
