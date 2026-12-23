@@ -33,7 +33,7 @@ The first five packages are pure Blood and run the same on both hosts. A host ow
 The host runs one producer: a Blood thread on macOS, a Worker on the web. Both wrap the same `sound.Mixer`.
 
 - `Cmd.Load` starts a track now. The producer resets the mixer, opens the file at `at_ms` and reports `Loaded`. A 30 ms ramp hides the cut.
-- `Cmd.Cue` names what follows, or nothing. The producer opens it early and feeds `Slot.Next`. `Cue` may change at any time before the join. The reducer sends a new one whenever the answer changes.
+- `Cmd.Cue` names what follows, or nothing. It never names a video, and nothing is cued while one plays. A video always arrives as a `Load`, because only a load opens the picture. The producer opens it early and feeds `Slot.Next`. `Cue` may change at any time before the join. The reducer sends a new one whenever the answer changes.
 - `Mixer.feed` takes 48 kHz interleaved stereo and returns the frames it accepted. `Mixer.finish` marks the end of a file. `Mixer.join(fade_frames)` sets the overlap, zero for gapless. The fade starts when a finished deck has `fade_frames` left, so a wrong duration in a header cannot break it.
 - `Mixer.render` fills a block and says where the next track took over. With a fade, that is where the overlap starts. The host turns that produced frame into `Advanced` when the listener reaches it, never when it is produced.
 - `Ended` means the last frame was heard and nothing was cued.
@@ -73,10 +73,14 @@ Glass tint belongs in the shader. Metal blends in linear light and the browser i
 ## Between `panel` and the hosts
 
 - `panel.LIGHT`, `panel.ART` and `panel.VIDEO` are texture slots 1, 2 and 3, used as `ui.ExternalSlot { raw }`. On macOS `draw` puts `LIGHT` first, across the whole window. On the web the light is its own canvas under the page, so `draw` leaves it out.
+- On the web the video element also sits under the page. `draw` must leave that area clear, and the host hides the light while `panel.screening(a)` is true.
 - The host sets `App.art` and `App.picture` to the pixel size of the bound cover and video frame, or `.None`.
 - The host sets `App.now`, an `f64` count of seconds since launch, before every `on`, `draw` and `scene`. Easing is worked out from `now` and a stored start time.
 - `panel.moving(a)` is true while the light must be redrawn for something other than sound. The host stops drawing the light when it is false and `Scope.still` is true.
 - Native menu items for things `panel` owns arrive as their Mac key chord. Player actions arrive as `Msg.Player`.
+- A right click arrives as `Msg.Menu { x, y }` in window points. Before a pointer press the web host sets `App.mods`, with `cmd` for Command on a Mac and Control elsewhere.
+- While `panel.listening(a)` is true, the host calls `panel.hear` each frame with the `Scope` and whether the limiter has held a peak in the last tenth of a second, then draws the interface again.
+- The host registers Departure Mono as `ui.FACE_USER`. The font and its license are in `plasma/panel/fonts`.
 
 ## Inside `player`
 

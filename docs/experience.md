@@ -6,7 +6,7 @@ Each rule group is marked **Decided** (settled by `docs/plasma.md`) or **Propose
 
 ---
 
-## Proposals Needing Kalyn's Judgement
+## Five Approved Choices
 
 1. **One shared Play Queue across all three modes (including Compact's playlist panel).** Compact's playlist panel edits the active Play Queue (`Up Next` + active playback `Context`) rather than maintaining a separate Winamp scratch list. Switching between Library, Compact, and Stage never desyncs what is playing or what plays next.
 2. **Manual Next under Repeat One advances instead of looping.** Natural end of track repeats the current track; manual Next advances to the next track (respecting `Up Next` and `Shuffle`) and keeps Repeat One armed on the new track.
