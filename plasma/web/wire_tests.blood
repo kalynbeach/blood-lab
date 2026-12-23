@@ -1,0 +1,25 @@
+namespace web
+
+test "scanner batches preserve paths, unicode tags, file sizes" {
+    let wire = r#"{"type":"Batch","root":8,"seen":1,"folder":"Side A","files":[{"path":"Side A/01.wav","bytes":5000000000,"modified":21,"facts":{"kind":"Wav","video":false,"duration":4300,"title":"L'écho","artist":"Sun Array","album":"Haze","album_artist":"","genre":"","year":2026,"track":1,"disc":2}}]}"#
+    let e = std.json.decode<Event>(wire)?
+    let .Batch { files, .. } = e else { assert false; return }
+    let f = found(player.RootId { raw: 8 }, files.get(0)?)
+    assert f.tags.title == "L'écho" && f.tags.track == 1 && f.tags.disc == 2
+    assert f.bytes == 5000000000 && f.place.path == "Side A/01.wav" && f.place.root.raw == 8
+}
+
+test "draining commands clears them and preserves cue cancellation" {
+    let m = Host { app: panel.App {} }
+    m.commands.push(.Cue(.Some(player.Cue {
+        item: player.Item { track: player.TrackId { raw: 22 } }
+        place: player.Place { root: player.RootId { raw: 3 }, path: "side/one.wav" }
+        join: .Fade { ms: 800 }
+    })))
+    m.commands.push(.Cue(.None))
+    let batch = commands(mut m)
+    assert batch.len() == 2
+    assert batch[0] is .Cue { track: 22, root: 3, fade: 800, .. }
+    assert std.json.encode(batch[1]) == r#"{"type":"Uncue"}"#
+    assert commands(mut m).len() == 0
+}

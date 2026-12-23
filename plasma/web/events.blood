@@ -1,0 +1,90 @@
+namespace web
+
+@derive(std.Json, Copy)
+priv enum Permission { Ready, Ask, Reopen }
+
+@derive(std.Json)
+@std.Json(tag: "type")
+priv enum Event {
+    Loaded { track: u64, duration: u64 }
+    Position { track: u64, ms: u64, heard: u64 }
+    Advanced { track: u64 }
+    Ended { track: u64 }
+    Failed { track: u64, missing: bool }
+    Opened { root: u64, name: str, key: str }
+    Access { root: u64, access: Permission }
+    Batch { root: u64, seen: u64, folder: str, files: Vec<File> }
+    Done { root: u64, unread: u64 }
+    Saved
+    SaveFailed
+    Play
+    Pause
+    Stop
+    Next
+    Previous
+    Seek { ms: u64 }
+    Nudge { ms: i64 }
+    Mode { mode: u32 }
+    Cancel
+}
+
+priv fn deliver(mut s: State, move msg: player.Msg) {
+    let _ = update(mut s.model, .Player(move msg), ui.Cmds.new<panel.Msg>())
+    s.surface.win.invalidate()
+}
+
+priv fn event(mut s: State, move e: Event) {
+    let msg: player.Msg = match move e {
+        .Loaded { track, duration } => .Host(.Loaded { track: player.TrackId { raw: track }, duration_ms: duration })
+        .Position { track, ms, heard } => .Host(.Position { track: player.TrackId { raw: track }, ms, heard_ms: heard })
+        .Advanced { track } => .Host(.Advanced { track: player.TrackId { raw: track } })
+        .Ended { track } => .Host(.Ended { track: player.TrackId { raw: track } })
+        .Failed { track, missing } => .Host(.Failed { track: player.TrackId { raw: track }, fault: if missing { .Missing } else { .Unsupported } })
+        .Opened { root, name, key } => .Host(.RootOpened(player.Root { id: player.RootId { raw: root }, name: move name, key: move key }))
+        .Access { root, access } => .Host(.RootAccess {
+            root: player.RootId { raw: root }
+            access: match access { .Ready => .Ready, .Ask => .Ask, .Reopen => .Reopen }
+        })
+        .Batch { root, seen, folder, files } => {
+            let id = player.RootId { raw: root }
+            deliver(mut s, .Host(.Scanning { root: id, seen, folder: move folder }))
+            let batch: Vec<player.Found> = []
+            files.reverse()
+            while (try files.pop()).ok() is .Some(f) { batch.push(found(id, move f)) }
+            .Host(.Scanned { root: id, files: move batch })
+        }
+        .Done { root, unread } => .Host(.ScanDone { root: player.RootId { raw: root }, unread })
+        .Saved => .Host(.Saved)
+        .SaveFailed => .Host(.SaveFailed)
+        .Play => .Play
+        .Pause => .Pause
+        .Stop => .Stop
+        .Next => .Next
+        .Previous => .Previous
+        .Seek { ms } => .Seek(ms)
+        .Nudge { ms } => .Nudge(ms)
+        .Mode { mode } => .Mode(match mode { 2 => .Compact, 3 => .Stage, _ => .Library })
+        .Cancel => .CancelScan
+    }
+    deliver(mut s, move msg)
+}
+
+@export("plasma_event")
+pub fn receive(handle: u64, now: u64, data: [u8]) -> bool {
+    let e = try { std.json.decode_bytes<Event>(data)? } catch { std.json.Bad => return false }
+    let s = std.hot.box_take<State>(handle)
+    defer { std.hot.box_put<State>(handle, move s) }
+    deliver(mut s, .Host(.Clock { now_ms: now }))
+    event(mut s, move e)
+    true
+}
+
+@export("plasma_environment")
+pub fn environment(handle: u64, flags: u32, now: u64) {
+    let s = std.hot.box_take<State>(handle)
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.system_dark = flags & 1 != 0
+    s.model.app.reduced = flags & 2 != 0
+    s.surface.win.prefer(if s.model.app.reduced { .Reduced } else { .Full })
+    deliver(mut s, .Host(.Clock { now_ms: now }))
+}
