@@ -91,12 +91,12 @@ async function renderer(canvas, code, lost) {
   }
 }
 
-export function lighting({ wasm, handle, read, json, copyHeard, limiting, refresh }) {
+export function lighting({ wasm, handle, read, copyHeard, limiting, refresh }) {
   const canvas = document.querySelector('#light')
   const fallback = document.querySelector('#still')
   const ptr = wasm.blood_alloc(65536 + 256 + 16384, 16) >>> 0
   if (!ptr) throw Error('No memory for light')
-  let gpu, samples, request = 0, scale = 1, last = 0, closed = false, losses = 0
+  let gpu, samples, drawn, request = 0, scale = 1, last = 0, closed = false, losses = 0
   function cancel() {
     cancelAnimationFrame(request)
     request = last = 0
@@ -108,21 +108,26 @@ export function lighting({ wasm, handle, read, json, copyHeard, limiting, refres
     request = 0
     if (document.hidden || closed) return
     const state = wasm.plasma_state(handle)
-    if (!gpu) {
-      still(fallback, scale, !!(state & 2), json(wasm.plasma_still(handle, now / 1000)))
-      return
-    }
     if (samples?.buffer !== wasm.memory.buffer) samples = new Float32Array(wasm.memory.buffer, ptr, 4096)
     copyHeard(samples)
     const dt = last ? Math.max(0, Math.min(.1, (now - last) / 1000)) : 1 / 60
-    const packed = wasm.plasma_light(handle, now / 1000, dt, scale, limiting(), ptr, 4096, ptr + 16384, 65536 + 256)
-    if (!packed) throw Error('Invalid light uniforms')
-    gpu.draw(wasm.memory.buffer, ptr + 16384, packed & 255, (packed >>> 8) & 0x7fffff)
-    canvas.hidden = false
-    fallback.hidden = true
+    const moving = wasm.plasma_hear(handle, now / 1000, dt, limiting(), ptr, 4096)
+    if (gpu) {
+      const packed = wasm.plasma_light(handle, scale, ptr + 16384, 65536 + 256)
+      if (!packed) throw Error('Invalid light uniforms')
+      gpu.draw(wasm.memory.buffer, ptr + 16384, packed & 255, packed >>> 8)
+      canvas.hidden = false
+      fallback.hidden = true
+    } else {
+      const details = read(wasm.plasma_still(handle)), dark = !!(state & 2)
+      const picture = [fallback.width, fallback.height, scale, dark, details].join()
+      if (picture !== drawn) still(fallback, scale, dark, JSON.parse(details))
+      drawn = picture
+    }
     last = now
-    if (packed < 0 && state & 16) refresh()
-    if (packed < 0 && !(state & 4)) redraw()
+    const live = gpu || state & 16 ? moving : moving & 2
+    if (live && state & 16) refresh()
+    if (live && !(state & 4)) redraw()
     else last = 0
   }
   async function connect() {
