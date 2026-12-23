@@ -119,3 +119,56 @@ test "A movie after a 5 GiB mdat only requires the headers" {
     let .Read(b) = p.step(header)? else { fail bad("No movie") }
     assert b == Span { at: 5_368_709_120, len: 16 }
 }
+
+test "VBRI counts audio packets without the header or a trailing ID3v1.1 tag" {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(0xfffb1400)
+    b.resize(36, 0)
+    b.push_str("VBRI")
+    b.resize(50, 0)
+    b.push_u32_be(2)
+    b.resize(96, 0)
+    b.push_u32_be(0xfffb1400)
+    b.resize(192, 0)
+    b.push_u32_be(0xfffb1400)
+    b.resize(288, 0)
+    b.push_str("TAGPrelude")
+    b.resize(414, 0)
+    b.push_bytes([4,8])
+    let info = probe_bytes(b.view_of())?
+    assert info.frames == 2304 && info.tags.title == "Prelude"
+    assert info.tags.track == 4 && info.tags.genre == "Jazz"
+    let d = open_bytes(b.view_of())?
+    let .Packets(batch) = d.pull(b"")? else { fail bad("Missing packets") }
+    assert batch.len() == 2 && batch[0].span.at == 96
+}
+
+test "A FLAC picture reports its full on-disk span without reading the whole image" {
+    let p = Probe.new("Art.flac", 2_000_000)
+    let header = std.bytes.Bytes.new()
+    header.push_str("fLaC")
+    header.push_u32_be(34)
+    header.resize(16, 0)
+    assert p.step(b"")? is .Read(_)
+    assert p.step(header.view_of())? is .Read(_)
+    assert p.step(header.view_of()[4..8])? is .Read(_)
+    let stream = std.bytes.Bytes.new()
+    stream.resize(10, 0)
+    stream.push_u64_be((48000u64 << 44) | 48000)
+    stream.resize(34, 0)
+    assert p.step(stream.view_of())? is .Read(_)
+    let picture_header = std.bytes.Bytes.new()
+    picture_header.push_byte(134)
+    picture_header.push_u24_be(1_000_032)
+    let .Read(span) = p.step(picture_header.view_of())? else { fail bad("Missing picture") }
+    assert span.at == 46 && span.len <= WINDOW
+    let block = std.bytes.Bytes.new()
+    block.push_u32_be(3)
+    block.resize(28, 0)
+    block.push_u32_be(1_000_000)
+    block.push_u16_be(0xffd8)
+    block.resize(span.len, 0)
+    let .Done(info) = p.step(block.view_of())? else { fail bad("Extra image read") }
+    let .Some(cover) = info.cover else { fail bad("Missing cover") }
+    assert cover.span == Span { at: 78, len: 1_000_000 }
+}

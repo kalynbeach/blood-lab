@@ -107,7 +107,7 @@ priv fn id3_picture(mut info: Info, b: [u8], base: u64, version: u8, raw: [u8], 
         start = physical
         if b.len() - pos > raw.len() - start || !std.bytes.eq(b[pos..], raw[start..start + b.len() - pos]) { return }
     }
-    picture(mut info, b[pos..], base + start, front)
+    picture(mut info, b[pos..], Span { at: base + start, len: b.len() - pos }, front)
 }
 
 priv fn id3_v1(mut t: player.Tags, b: [u8]) {

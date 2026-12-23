@@ -12,7 +12,7 @@ priv enum Phase {
     Tail
     Audio
     Chunk
-    Payload { id: u32, next: u64 }
+    Payload { id: Block, next: u64 }
     Box
     Movie
     Done
@@ -138,4 +138,3 @@ priv fn header(mut p: Parser, b: [u8]) fails { Unreadable } {
         request(mut p, .Tail, p.size - count, count)
     }
 }
-

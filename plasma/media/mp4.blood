@@ -82,6 +82,7 @@ priv fn movie(mut p: Parser, b: [u8]) fails { Unreadable } {
     let root = Atom { end: b.len() }
     let clock = timing(body(b, child(b, root, "mvhd")))
     let container = p.info.kind
+    let unedited = 0u64
     let pos = 0u64
     while atom(b, pos, root.end) is .Some(track) {
         pos = track.end
@@ -115,6 +116,7 @@ priv fn movie(mut p: Parser, b: [u8]) fails { Unreadable } {
         }
         let rate = p.info.rate.to_u64()
         p.info.frames = scale(audio.ticks, rate, audio.rate)
+        unedited = p.info.frames
         edit(mut p, body(b, child(b, child(b, track, "edts"), "elst")), clock.rate, audio.rate)
         if p.info.frames == 0 { p.info.frames = scale(clock.ticks, rate, clock.rate) }
         if p.indexing && p.info.kind == .Aac {
@@ -127,7 +129,7 @@ priv fn movie(mut p: Parser, b: [u8]) fails { Unreadable } {
     if meta.end == 0 { meta = child(b, root, "meta") }
     if meta.end >= meta.start + 4 {
         meta.start += 4
-        ilst(mut p, b, child(b, meta, "ilst"))
+        ilst(mut p, b, child(b, meta, "ilst"), unedited)
     }
     if p.info.video {
         p.info.kind = container
@@ -142,7 +144,7 @@ priv fn movie(mut p: Parser, b: [u8]) fails { Unreadable } {
     p.phase = .Done
 }
 
-priv fn ilst(mut p: Parser, b: [u8], list: Atom) {
+priv fn ilst(mut p: Parser, b: [u8], list: Atom, unedited: u64) {
     let pos = list.start
     while atom(b, pos, list.end) is .Some(item) {
         pos = item.end
@@ -150,7 +152,7 @@ priv fn ilst(mut p: Parser, b: [u8], list: Atom) {
         if field.end < field.start + 8 { continue }
         let data = b[field.start + 8..field.end]
         if has(b, item.key, "covr") {
-            picture(mut p.info, data, p.span.at + field.start + 8, false)
+            picture(mut p.info, data, Span { at: p.span.at + field.start + 8, len: data.len() }, false)
         } else if has(b, item.key, "trkn") && data.len() >= 4 {
             p.info.tags.track = short(data, 2).to_u32()
         } else if has(b, item.key, "disk") && data.len() >= 4 {
@@ -159,7 +161,7 @@ priv fn ilst(mut p: Parser, b: [u8], list: Atom) {
             p.info.tags.genre = genre(short(data, 0) - 1)
         } else if has(b, item.key, "----") {
             let name = body(b, child(b, item, "name"))
-            if has(name, 4, "iTunSMPB") { gapless(mut p, text(data, 3)) }
+            if has(name, 4, "iTunSMPB") { gapless(mut p, text(data, 3), unedited) }
         } else {
             let start = if b[item.key] == 169 { item.key + 1 } else { item.key }
             let key = std.text.from_utf8_slice(b[start..item.key + 4]) ?? ""
@@ -169,13 +171,12 @@ priv fn ilst(mut p: Parser, b: [u8], list: Atom) {
     }
 }
 
-priv fn gapless(mut p: Parser, value: str) {
+priv fn gapless(mut p: Parser, value: str, total: u64) {
     let parts = value.split(" ")
     if parts.len() < 3 { return }
     let delay = std.num.parse_u64_radix(parts[1], 16) ?? 0
     let padding = std.num.parse_u64_radix(parts[2], 16) ?? 0
     if delay > 65535 || padding > 65535 || delay + padding == 0 { return }
-    let total = p.info.frames + p.delay
     if total <= delay + padding { return }
     let count = if parts.len() > 3 { std.num.parse_u64_radix(parts[3], 16) ?? 0 } else { 0u64 }
     p.delay = delay

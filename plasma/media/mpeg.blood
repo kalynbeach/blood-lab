@@ -84,7 +84,11 @@ priv fn tail(mut p: Parser, b: [u8]) fails { Unreadable } {
         }
     }
     if p.audio.len < 4 { fail bad("No audio payload") }
-    request(mut p, .Audio, p.audio.at, std.num.min(WINDOW, p.audio.len))
+    if p.audio.at == p.span.at {
+        scan_audio(mut p, b[..p.audio.len])?
+    } else {
+        request(mut p, .Audio, p.audio.at, std.num.min(WINDOW, p.audio.len))
+    }
 }
 
 priv fn ape(mut tags: player.Tags, b: [u8]) {
@@ -140,11 +144,17 @@ priv fn scan_audio(mut p: Parser, b: [u8]) fails { Unreadable } {
             continue
         }
         let at = p.span.at + pos
-        if f.size > end - at { break }
+        if f.size > end - at {
+            pos += 1
+            continue
+        }
         if p.info.rate == 0 {
             if pos + f.size + 7 <= b.len() {
-                let following = frame(b[pos + f.size..])
-                if following.is_none() {
+                let .Some(following) = frame(b[pos + f.size..]) else {
+                    pos += 1
+                    continue
+                }
+                if following.rate != f.rate || (following.header > 0) != (f.header > 0) {
                     pos += 1
                     continue
                 }

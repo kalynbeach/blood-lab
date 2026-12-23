@@ -1,6 +1,6 @@
 namespace media
 
-priv fn flac(mut info: Info, b: [u8], id: u32, base: u64) fails { Unreadable } {
+priv fn flac(mut info: Info, b: [u8], id: u8, base: u64, len: u64) fails { Unreadable } {
     match id {
         0 => {
             if b.len() != 34 { fail bad("Invalid STREAMINFO") }
@@ -34,8 +34,8 @@ priv fn flac(mut info: Info, b: [u8], id: u32, base: u64) fails { Unreadable } {
             let start = description + 24 + be(b, description)
             if start > b.len() { return }
             let n = be(b, start - 4)
-            if n <= b.len() - start {
-                picture(mut info, b[start..start + n], base + start, be(b, 0) == 3)
+            if n > 0 && n <= len - start {
+                picture(mut info, b[start..std.num.min(start + n, b.len())], Span { at: base + start, len: n }, be(b, 0) == 3)
             }
         },
         _ => (),

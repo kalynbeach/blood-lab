@@ -1,5 +1,17 @@
 namespace media
 
+@derive(Copy)
+priv enum Block {
+    Flac(u8, u64)
+    Format
+    DataSize
+    List
+    Id3
+    Common
+    Name
+    Author
+}
+
 priv fn next_chunk(mut p: Parser, next: u64) {
     let n = if p.info.kind == .Flac { 4u64 } else { 8 }
     if next + n <= p.size {
@@ -15,12 +27,13 @@ priv fn next_chunk(mut p: Parser, next: u64) {
 priv fn chunk(mut p: Parser, b: [u8]) fails { Unreadable } {
     let at = p.span.at + b.len()
     if p.info.kind == .Flac {
-        let id = (b[0] & 127).to_u32()
+        let id = b[0] & 127
         let len = std.bytes.load_u24_be(b, 1).to_u64()
         if len > p.size - at { fail bad("Truncated FLAC block") }
         let next = if b[0] & 128 != 0 { p.size } else { at + len }
         if len > 0 && (id == 0 || id == 4 || id == 6) {
-            request(mut p, .Payload { id, next }, at, len)
+            let want = if id == 6 { std.num.min(len, WINDOW) } else { len }
+            request(mut p, .Payload { id: .Flac(id, len), next }, at, want)
         } else {
             next_chunk(mut p, next)
         }
@@ -35,10 +48,20 @@ priv fn chunk(mut p: Parser, b: [u8]) fails { Unreadable } {
     }
     if len > p.size - at { fail bad("Truncated audio chunk") }
     let next = at + len + (len & 1)
-    let id = std.bytes.load_u32_be(b, 0)
-    let want = if has(b, 0, "fmt ") || has(b, 0, "COMM") || has(b, 0, "ds64") { std.num.min(len, 40) }
-        else if has(b, 0, "LIST") || has(b, 0, "ID3 ") || has(b, 0, "id3 ") || has(b, 0, "NAME") || has(b, 0, "AUTH") { len }
-        else { 0 }
+    let id: Block = match std.text.from_utf8_slice(b[..4]) ?? "" {
+        "fmt " if wav => .Format,
+        "ds64" if wav => .DataSize,
+        "LIST" if wav => .List,
+        "id3 " | "ID3 " => .Id3,
+        "COMM" if !wav => .Common,
+        "NAME" if !wav => .Name,
+        "AUTH" if !wav => .Author,
+        _ => return next_chunk(mut p, next),
+    }
+    let want = match id {
+        .Format | .Common | .DataSize => std.num.min(len, 40),
+        _ => len,
+    }
     if want > 0 && want <= MAX_METADATA {
         request(mut p, .Payload { id, next }, at, want)
     } else {
@@ -46,36 +69,31 @@ priv fn chunk(mut p: Parser, b: [u8]) fails { Unreadable } {
     }
 }
 
-priv fn payload(mut p: Parser, b: [u8], id: u32, next: u64) fails { Unreadable } {
-    if p.info.kind == .Flac {
-        flac(mut p.info, b, id, p.span.at)?
-    } else {
-        let key = std.bytes.Bytes.new()
-        key.push_u32_be(id)
-        match key.to_str() ?? "" {
-            "fmt " if b.len() >= 16 => {
-                let format = std.bytes.load_u16_le(b, 0)
-                if format == 0xfffe && b.len() >= 40 { format = std.bytes.load_u16_le(b, 24) }
-                if format != 1 && format != 3 { fail bad("Unsupported WAV format") }
-                p.info.channels = std.bytes.load_u16_le(b, 2).to_u32()
-                p.info.rate = std.bytes.load_u32_le(b, 4)
-                p.stride = std.bytes.load_u16_le(b, 12).to_u64()
-            },
-            "ds64" if b.len() >= 16 => p.data_size = std.bytes.load_u64_le(b, 8),
-            "LIST" if has(b, 0, "INFO") => list_info(mut p.info.tags, b),
-            "id3 " | "ID3 " => read_id3(mut p.info, b, p.span.at),
-            "COMM" if b.len() >= 18 => {
-                p.info.channels = std.bytes.load_u16_be(b, 0).to_u32()
-                p.info.frames = be(b, 2)
-                let exp = short(b, 8)
-                if exp >= 16383 && exp <= 16414 {
-                    p.info.rate = (std.bytes.load_u64_be(b, 10) >> (16446 - exp)).to_u32()
-                }
-            },
-            "NAME" => p.info.tags.title = text(b, 0),
-            "AUTH" => p.info.tags.artist = text(b, 0),
-            _ => (),
-        }
+priv fn payload(mut p: Parser, b: [u8], id: Block, next: u64) fails { Unreadable } {
+    match id {
+        .Flac(kind, len) => flac(mut p.info, b, kind, p.span.at, len)?,
+        .Format if b.len() >= 16 => {
+            let format = std.bytes.load_u16_le(b, 0)
+            if format == 0xfffe && b.len() >= 40 { format = std.bytes.load_u16_le(b, 24) }
+            if format != 1 && format != 3 { fail bad("Unsupported WAV format") }
+            p.info.channels = std.bytes.load_u16_le(b, 2).to_u32()
+            p.info.rate = std.bytes.load_u32_le(b, 4)
+            p.stride = std.bytes.load_u16_le(b, 12).to_u64()
+        },
+        .DataSize if b.len() >= 16 => p.data_size = std.bytes.load_u64_le(b, 8),
+        .List if has(b, 0, "INFO") => list_info(mut p.info.tags, b),
+        .Id3 => read_id3(mut p.info, b, p.span.at),
+        .Common if b.len() >= 18 => {
+            p.info.channels = std.bytes.load_u16_be(b, 0).to_u32()
+            p.info.frames = be(b, 2)
+            let exp = short(b, 8)
+            if exp >= 16383 && exp <= 16414 {
+                p.info.rate = (std.bytes.load_u64_be(b, 10) >> (16446 - exp)).to_u32()
+            }
+        },
+        .Name => p.info.tags.title = text(b, 0),
+        .Author => p.info.tags.artist = text(b, 0),
+        _ => (),
     }
     next_chunk(mut p, next)
 }
