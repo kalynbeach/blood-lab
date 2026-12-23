@@ -13,10 +13,16 @@ fn walk_deck() -> Deck {
     d
 }
 
-fn some_ids(mut rng: std.rand.Rng) -> Vec<TrackId> { [TrackId { raw: rng.range_u64(1, 14) } for _ in 0..rng.below(4)] }
+fn some_track(d: Deck, mut rng: std.rand.Rng) -> TrackId {
+    let tracks: view Vec<Track> = d.m.library.tracks
+    if tracks.is_empty() || rng.below(8) == 0 { return TrackId { raw: rng.range_u64(1, 14) } }
+    tracks[rng.below(tracks.len())].id
+}
+
+fn some_ids(d: Deck, mut rng: std.rand.Rng) -> Vec<TrackId> { [some_track(d, mut rng) for _ in 0..rng.below(4)] }
 
 fn some_event(d: Deck, mut rng: std.rand.Rng) -> Msg {
-    let track = match rng.below(4) { 0 => TrackId { raw: rng.range_u64(1, 14) }, _ => d.loaded ?? TrackId { raw: 1 } }
+    let track = if rng.below(4) == 0 { some_track(d, mut rng) } else { d.loaded ?? TrackId { raw: 1 } }
     match rng.below(3) {
         0 => .Host(.Loaded { track, duration_ms: rng.below(3) * 100000 })
         1 => .Host(.Clock { now_ms: rng.below(1000000) })
@@ -28,20 +34,20 @@ fn some_library_change(d: Deck, mut rng: std.rand.Rng) -> Msg {
     let list = ListId { raw: WALK_LIST }
     let entries = match d.m.library.lists[0].body { .Manual(e) => [x.id for x in e], .Smart(_) => [] }
     match rng.below(7) {
-        0 => .AddTo { list, tracks: some_ids(mut rng), repeats: true }
+        0 => .AddTo { list, tracks: some_ids(d, mut rng), repeats: true }
         1 => .RemoveFrom { list, entries: [x for x in entries if rng.below(5) == 0] }
         2 | 3 => .MoveIn { list, from: rng.below(8), to: rng.below(8) }
-        4 => .Remove([TrackId { raw: rng.range_u64(1, 14) }])
-        5 => .Rate { tracks: some_ids(mut rng), stars: 3 }
+        4 => .Remove([if rng.below(2) == 0 { some_track(d, mut rng) } else { current_track(d.m) ?? TrackId { raw: 1 } }])
+        5 => .Rate { tracks: some_ids(d, mut rng), stars: 3 }
         _ => {
             let n = rng.range_u64(1, 10)
-            let file = Found { place: Place { root: RootId { raw: 1 }, path: "lanterns/0$n.flac" }, kind: .Flac, duration_ms: 90000, bytes: 1, modified_ms: 1 }
+            let file = Found { place: Place { root: RootId { raw: 1 }, path: "lanterns/0$n.flac" }, kind: .Flac, video: rng.below(3) == 0, duration_ms: 90000, bytes: 1, modified_ms: 1 }
             .Host(.Scanned { root: RootId { raw: 1 }, files: [file] })
         }
     }
 }
 
-fn some_control(mut rng: std.rand.Rng) -> Msg {
+fn some_control(d: Deck, mut rng: std.rand.Rng) -> Msg {
     match rng.below(31) {
         0 | 1 => .Toggle
         2 => .Play
@@ -59,8 +65,8 @@ fn some_control(mut rng: std.rand.Rng) -> Msg {
         19 | 20 => .Repeat
         21 => .StartQueued(rng.below(5))
         22 => .StartContext(rng.below(10))
-        23 => .PlayNext(some_ids(mut rng))
-        24 => .Enqueue(some_ids(mut rng))
+        23 => .PlayNext(some_ids(d, mut rng))
+        24 => .Enqueue(some_ids(d, mut rng))
         25 => .Unqueue(rng.below(5))
         26 => .MoveQueued { from: rng.below(5), to: rng.below(5) }
         27 => if rng.below(4) == 0 { .ClearQueue } else { .Dismiss }
@@ -80,15 +86,9 @@ pub fn Deck.start_somewhere(mut d: Deck, mut rng: std.rand.Rng) {
     d.send(.Start { source, rows, at: rng.below(rows.len() + 1) })
 }
 
-pub fn Deck.join_late(mut d: Deck, move msg: Msg) {
-    let promised = d.cue.clone()
-    d.send(move msg)
-    let .Some(cue) = promised else { return }
-    let track = cue.item.track
-    if d.m.live.replaced != .Some(track) || d.cue == .Some(cue) { return }
-    d.loaded = .Some(track)
-    d.cue = .None
-    d.send(.Host(.Advanced { track }))
+pub fn Deck.join_late(mut d: Deck, mut rng: std.rand.Rng) {
+    for _ in 0..rng.below(4) { d.send(some_control(d, mut rng)) }
+    if !d.told.is_empty() { d.joined(d.told[rng.below(d.told.len())]) }
 }
 
 pub fn Deck.relaunch(mut d: Deck) {
@@ -98,10 +98,14 @@ pub fn Deck.relaunch(mut d: Deck) {
             return
         }
     }
+    let had = m.queue.current.is_some()
     d.m = m
     d.loaded = .None
     d.playing = false
+    d.film = false
     d.cue = .None
+    d.told.clear()
+    d.settle_down(had, [])
 }
 
 pub fn Deck.wander(mut d: Deck, mut rng: std.rand.Rng) -> str {
@@ -112,9 +116,9 @@ pub fn Deck.wander(mut d: Deck, mut rng: std.rand.Rng) -> str {
         7 | 8 => { if d.cue is .Some(c) && d.loaded != .Some(c.item.track) { d.fail_cue() }; "fail cue" }
         9 | 10 | 11 | 12 => { d.send(some_event(d, mut rng)); "event" }
         13 | 14 => { d.send(some_library_change(d, mut rng)); "library" }
-        15 => { d.join_late(some_control(mut rng)); "late join" }
-        16 => { if rng.below(6) == 0 { d.relaunch() }; "relaunch" }
-        _ => { d.send(some_control(mut rng)); "control" }
+        15 => { d.join_late(mut rng); "late join" }
+        16 => { d.relaunch(); "relaunch" }
+        _ => { d.send(some_control(d, mut rng)); "control" }
     }
 }
 

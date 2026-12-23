@@ -24,11 +24,21 @@ fn first_playable(items: Vec<Item>, from: u64, failed: Vec<TrackId>) -> Option<u
     .None
 }
 
+fn left_playlist(m: Model, item: Item) -> bool {
+    let .Some(entry) = item.entry else { return false }
+    let .List(id) = m.queue.source else { return false }
+    if list_position(m.library, id).is_none() { return false }
+    for p in m.library.lists {
+        if p.body is .Manual(entries) && entries.any({ e => e.id == entry }) { return false }
+    }
+    true
+}
+
 fn ahead(m: Model, trigger: Trigger) -> Step {
     let q = m.queue
     if trigger != .Next && q.stop_after { return .Stop }
     if trigger == .End && q.repeat == .One {
-        if q.current is .Some(item) && in_library(m, item) { return .Again }
+        if q.current is .Some(item) && in_library(m, item) && !left_playlist(m, item) { return .Again }
     }
     if trigger != .Next && m.live.failed.len() >= FAILURE_LIMIT { return .Stop }
     if first_playable(q.up_next, 0, m.live.failed) is .Some(i) { return .Queued(i) }
@@ -236,14 +246,14 @@ fn reconcile(mut m: Model) {
     if drop_removed(m, m.queue.history) is .Some(kept) { m.queue.history = kept }
     if source_base(m) is .Some(base) { rebase(mut m.queue, move base) }
     if drop_removed(m, m.queue.base) is .Some(base) { rebase(mut m.queue, move base) }
-    if !m.live.loaded { forget_removed(mut m) }
+    if m.live.loaded == .Nothing { forget_removed(mut m) }
 }
 
 fn forget_removed(mut m: Model) {
     if m.queue.current is .Some(item) && !in_library(m, item) {
         m.queue.current = .None
         m.transport = .Stopped
-        m.position_ms = 0
+        restore_progress(mut m, UNHEARD)
         m.duration_ms = 0
     }
 }

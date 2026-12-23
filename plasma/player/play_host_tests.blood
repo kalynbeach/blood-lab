@@ -5,7 +5,9 @@ pub struct Deck {
     pub out: Vec<Cmd> = []
     pub loaded: Option<TrackId> = .None
     pub playing: bool = false
+    pub film: bool = false
     pub cue: Option<Cue> = .None
+    pub told: Vec<TrackId> = []
     pub volume: f32
     pub eq: Equalizer
     pub mode: Mode
@@ -64,12 +66,18 @@ pub fn Deck.obey(mut d: Deck, cmd: Cmd) {
             if !d.known(l.item, l.place) { d.blame("load of a missing track") }
             d.loaded = .Some(l.item.track)
             d.playing = l.play
+            d.film = l.video
             d.cue = .None
+            d.told.clear()
         }
         .Cue(c) => {
             if d.loaded.is_none() { d.blame("cue with nothing loaded") }
             if c == d.cue { d.blame("duplicate cue") }
             if c is .Some(x) && !d.known(x.item, x.place) { d.blame("cue of a missing track") }
+            if c is .Some(x) {
+                if d.film { d.blame("cue behind a video") }
+                d.told.push(x.item.track)
+            }
             d.cue = c.clone()
         }
         .Play => {
@@ -85,6 +93,7 @@ pub fn Deck.obey(mut d: Deck, cmd: Cmd) {
             d.loaded = .None
             d.playing = false
             d.cue = .None
+            d.told.clear()
         }
         .Seek(_) => if d.loaded.is_none() { d.blame("seek with nothing loaded") }
         .Volume(v) => {
@@ -126,7 +135,7 @@ pub fn Deck.settle_down(mut d: Deck, had: bool, move out: Vec<Cmd>) {
     if !is_permutation(q.order, q.base) { d.blame("order is not a permutation of base") }
     if !q.shuffle && q.order != q.base { d.blame("order differs from base with shuffle off") }
     if had && q.current.is_none() && !stopped { d.blame("current vanished without a stop") }
-    if d.m.live.loaded != d.loaded.is_some() || (stopped && d.loaded.is_some()) { d.blame("transport disagrees with the host") }
+    if (d.m.live.loaded != .Nothing) != d.loaded.is_some() || (stopped && d.loaded.is_some()) { d.blame("transport disagrees with the host") }
     if (d.m.transport == .Playing) != d.playing { d.blame("playing disagrees with the host") }
     if d.loaded.is_some() && d.loaded != current_track(d.m) { d.blame("current is not what the host plays") }
     if d.cue != d.m.live.cued { d.blame("cue disagrees with the host") }
@@ -134,12 +143,23 @@ pub fn Deck.settle_down(mut d: Deck, had: bool, move out: Vec<Cmd>) {
     if loudness(d.m.settings) != d.volume || d.m.settings.eq != d.eq || d.m.settings.mode != d.mode {
         d.blame("sound or mode disagrees with the host")
     }
+    if q.current is .Some(item) {
+        if d.loaded.is_none() && !in_library(d.m, item) { d.blame("current cannot be played") }
+        if q.repeat == .One && d.cue is .Some(c) && c.item == item && !q.up_next.contains(item) && q.source is .List(_) && !listed(d.m, item) {
+            d.blame("a track removed from its playlist loops")
+        }
+    }
     if q.history.len() > 500 { d.blame("history too long") }
     for list in [q.up_next.clone(), q.history.clone(), q.base.clone()] {
         for x in list {
             if !in_library(d.m, x) { d.blame("queue holds a removed track") }
         }
     }
+}
+
+fn listed(m: Model, item: Item) -> bool {
+    let .Some(entry) = item.entry else { return true }
+    m.library.lists.any { p => p.body is .Manual(entries) && entries.any({ e => e.id == entry }) }
 }
 
 fn is_permutation(a: Vec<Item>, b: Vec<Item>) -> bool {
@@ -155,12 +175,14 @@ fn is_permutation(a: Vec<Item>, b: Vec<Item>) -> bool {
 
 pub fn Deck.reach_end(mut d: Deck) {
     let .Some(track) = d.loaded else { return }
-    if std.mem.replace(mut d.cue, .None) is .Some(cue) {
-        d.loaded = .Some(cue.item.track)
-        d.send(.Host(.Advanced { track: cue.item.track }))
-    } else {
-        d.send(.Host(.Ended { track }))
-    }
+    if d.cue.clone() is .Some(cue) { d.joined(cue.item.track) } else { d.send(.Host(.Ended { track })) }
+}
+
+pub fn Deck.joined(mut d: Deck, track: TrackId) {
+    d.loaded = .Some(track)
+    d.cue = .None
+    d.told.clear()
+    d.send(.Host(.Advanced { track }))
 }
 
 pub fn Deck.fail_cue(mut d: Deck) {

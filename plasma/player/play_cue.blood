@@ -24,17 +24,14 @@ fn join_of(m: Model, step: Step, a: Track, b: Track) -> Join {
 }
 
 fn next_cue(m: Model) -> Option<Cue> {
-    if !m.live.loaded { return .None }
+    if m.live.loaded != .Sound { return .None }
     let .Some(current) = m.queue.current else { return .None }
     let step = ahead(m, .End)
     let .Some(item) = step_item(m.queue, step) else { return .None }
     let .Some(b) = position(m, item.track) else { return .None }
     if m.library.tracks[b].file.video { return .None }
     let join: Join = match position(m, current.track) {
-        .Some(a) => {
-            if m.library.tracks[a].file.video { return .None }
-            join_of(m, step, m.library.tracks[a], m.library.tracks[b])
-        }
+        .Some(a) => join_of(m, step, m.library.tracks[a], m.library.tracks[b])
         .None => .Gapless
     }
     .Some(Cue { item, place: m.library.tracks[b].file.place.clone(), join })
@@ -43,7 +40,7 @@ fn next_cue(m: Model) -> Option<Cue> {
 fn recue(mut m: Model, mut out: Vec<Cmd>) {
     let want = next_cue(m)
     if want == m.live.cued { return }
-    if m.live.cued is .Some(old) { m.live.replaced = .Some(old.item.track) }
+    if want is .Some(cue) { let _ = m.live.promised.insert(cue.item.track) }
     m.live.cued = want.clone()
     out.push(.Cue(want))
 }

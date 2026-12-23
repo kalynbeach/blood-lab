@@ -54,6 +54,45 @@ test "a restored session loads at its saved position on the first play" {
     assert e.broken == []
 }
 
+test "listening before a restart or a failed pick still earns the play" {
+    let d = demo_deck(4, 0)
+    d.start_loaded()
+    d.hear(100000)
+    d.start(.Music, 2)
+    d.fail_current()
+    d.send(.Play)
+    d.start_loaded()
+    d.hear(40000)
+    let e = deck_of(load(save(d.m))?)
+    e.send(.Play)
+    e.start_loaded()
+    e.hear(19999)
+    assert e.track(1).plays == 0
+    e.hear(20000)
+    assert e.track(1).plays == 1 && e.broken == []
+}
+
+test "leaving a resumed track counts one skip" {
+    let d = demo_deck(4, 0)
+    d.hear(5000)
+    let e = deck_of(load(save(d.m))?)
+    e.send(.Play)
+    e.send(.Next)
+    e.start_loaded()
+    assert e.track(1).skips == 1 && e.broken == []
+}
+
+test "a removed track is let go when the session is restored" {
+    let d = demo_deck(3, 0)
+    d.hear(5000)
+    d.drop_track(1)
+    let e = deck_of(load(save(d.m))?)
+    assert e.now() == 0 && e.m.transport == .Stopped && e.m.position_ms == 0
+    let rows = demo_rows(e.m)
+    e.send(press_play(e.m, .Music, rows, .None))
+    assert e.now() == 2 && e.playing && e.broken == []
+}
+
 test "a restored session can be moved before it plays" {
     let d = demo_deck(4, 1)
     let e = deck_of(load(save(d.m))?)
@@ -101,15 +140,17 @@ test "events for another track are ignored" {
 }
 
 test "a join that beat a late change of plan still ends the track" {
-    let d = demo_deck(5, 0)
-    assert d.cued() == 2
-    d.send(.PlayNext(ids([4])))
-    assert d.cued() == 4
-    d.loaded = .Some(TrackId { raw: 2 })
-    d.cue = .None
-    d.send(.Host(.Advanced { track: TrackId { raw: 2 } }))
-    assert d.now() == 4 && d.loads() == 1 && d.cued() == 2
-    assert d.broken == []
+    for film in [false, true] {
+        let d = demo_deck(5, 0)
+        d.retune(5, 200000, Tags { title: "Pier Film" }, film)
+        assert d.cued() == 2
+        d.send(.PlayNext(ids([4])))
+        d.send(.PlayNext(ids([5])))
+        assert d.cued() == (if film { 0 } else { 5 })
+        d.joined(TrackId { raw: 2 })
+        assert d.now() == 5 && d.loads() == 1 && d.cued() == (if film { 0 } else { 4 })
+        assert d.broken == []
+    }
 }
 
 fn fade_deck(seconds: u32) -> Deck {
@@ -178,6 +219,8 @@ test "a video is loaded on its own, never joined to what comes before or after i
     assert d.cued() == 0
     d.reach_end()
     assert d.now() == 2 && d.loads() == 1 && d.cued() == 0
+    d.drop_track(2)
+    assert d.now() == 2 && d.cued() == 0
     d.reach_end()
     assert d.now() == 3 && d.loads() == 1 && d.playing
     assert d.broken == []
@@ -405,6 +448,25 @@ test "video opens the stage and remembers the way back" {
         assert d.now() == 2 && d.m.settings.mode == .Library
         assert d.broken == []
     }
+}
+
+test "a video reached while paused opens the stage once it plays" {
+    let m = demo_model(3)
+    m.library.tracks[0].file.video = true
+    let d = deck_of(m)
+    d.start(.Music, 0)
+    d.send(.Next)
+    d.send(.Mode(.Library))
+    d.send(.Pause)
+    d.send(.Previous)
+    assert d.now() == 1 && d.m.settings.mode == .Library
+    d.send(.Play)
+    assert d.m.settings.mode == .Stage && d.m.back == .Some(.Library)
+    d.send(.Mode(.Library))
+    d.start(.Music, 1)
+    d.fail_current()
+    d.send(.Play)
+    assert d.now() == 1 && d.playing && d.m.settings.mode == .Library && d.broken == []
 }
 
 test "volume and mute send only what the listener hears" {

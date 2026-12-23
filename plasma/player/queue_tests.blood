@@ -318,6 +318,17 @@ test "removing the current entry lets it finish and moves to the one after" {
     }
 }
 
+test "repeat one lets go of a track removed from its playlist" {
+    let d = listed_deck(0)
+    d.send(.Repeat)
+    d.send(.Repeat)
+    assert d.cued() == 1
+    d.set_entries([(102, 2), (103, 3)])
+    assert d.now() == 1 && d.cued() == 2
+    d.reach_end()
+    assert d.now() == 2 && d.cued() == 2 && d.broken == []
+}
+
 test "a filtered playlist view only loses entries" {
     let d = listed_deck(0)
     let rows: Vec<Item> = [Item { track: TrackId { raw: 2 }, entry: .Some(EntryId { raw: 102 }) }, Item { track: TrackId { raw: 4 }, entry: .Some(EntryId { raw: 104 }) }]

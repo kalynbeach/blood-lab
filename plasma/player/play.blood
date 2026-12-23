@@ -2,12 +2,14 @@ namespace player
 
 const REWIND_MS: u64 = 3000
 const CROSSFADE_LIMIT_S: u32 = 12
+const UNHEARD: Progress = Progress { position_ms: 0, heard_ms: 0, counted: false }
 
 fn play_on(mut m: Model, move msg: Msg, mut out: Vec<Cmd>) {
     let volume = loudness(m.settings)
     let eq = m.settings.eq
     let mode = m.settings.mode
     if !change(mut m, move msg, mut out) { return }
+    show_video(mut m)
     if loudness(m.settings) != volume { out.push(.Volume(loudness(m.settings))) }
     if m.settings.eq != eq { out.push(.Equalize(m.settings.eq)) }
     if m.settings.mode != mode { out.push(.Mode(m.settings.mode)) }
@@ -182,53 +184,61 @@ fn load_current(mut m: Model, transport: Transport, at_ms: u64, move origin: Ori
     let .Some(i) = position(m, item.track) else { return }
     m.live.origin = move origin
     m.transport = transport
-    m.live.loaded = true
     m.live.cued = .None
-    m.live.replaced = .None
+    m.live.promised.clear()
     reset_progress(mut m, item)
     m.position_ms = at_ms
     let file = m.library.tracks[i].file
+    m.live.loaded = if file.video { .Video { shown: false } } else { .Sound }
     out.push(.Load(Load { item, place: file.place.clone(), video: file.video, at_ms, play: transport == .Playing }))
 }
 
 fn reset_progress(mut m: Model, item: Item) {
-    m.position_ms = 0
+    restore_progress(mut m, UNHEARD)
     m.duration_ms = duration_of(m, item)
-    m.heard_ms = 0
-    m.counted = false
+}
+
+fn progress(m: Model) -> Progress { Progress { position_ms: m.position_ms, heard_ms: m.heard_ms, counted: m.counted } }
+
+fn restore_progress(mut m: Model, p: Progress) {
+    m.position_ms = p.position_ms
+    m.heard_ms = p.heard_ms
+    m.live.heard_before_ms = p.heard_ms
+    m.counted = p.counted
 }
 
 fn halt(mut m: Model, mut out: Vec<Cmd>) {
     settle(mut m)
-    if m.live.loaded { out.push(.Halt) }
-    m.live.loaded = false
+    if m.live.loaded != .Nothing { out.push(.Halt) }
+    m.live.loaded = .Nothing
     m.transport = .Stopped
     m.queue.stop_after = false
-    m.position_ms = 0
-    m.heard_ms = 0
-    m.counted = false
+    restore_progress(mut m, UNHEARD)
     m.live.failed.clear()
     m.live.cued = .None
-    m.live.replaced = .None
+    m.live.promised.clear()
     if m.queue.current.is_none() { m.duration_ms = 0 }
     forget_removed(mut m)
 }
 
 fn show_video(mut m: Model) {
-    let .Some(item) = m.queue.current else { return }
-    let .Some(i) = position(m, item.track) else { return }
-    if m.transport != .Playing || !m.library.tracks[i].file.video || m.settings.mode == .Stage { return }
+    if m.transport != .Playing || m.live.loaded != (.Video { shown: false }) { return }
+    m.live.loaded = .Video { shown: true }
+    if m.settings.mode == .Stage { return }
     m.back = .Some(m.settings.mode)
     m.settings.mode = .Stage
+}
+
+fn keep_shown(mut m: Model, before: Loaded) {
+    if m.live.loaded is .Video { .. } && before == (.Video { shown: true }) { m.live.loaded = before }
 }
 
 fn hold(mut m: Model) -> Held {
     if std.mem.replace(mut m.live.origin, .Forward) is .Picked(held) { return held }
     Held {
         queue: m.queue.clone()
-        transport: if m.live.loaded { m.transport } else { .Stopped }
-        position_ms: m.position_ms
-        counted: m.counted
+        loaded: m.live.loaded
+        progress: progress(m)
         skipped: skippable(m)
     }
 }
@@ -239,7 +249,6 @@ fn pick(mut m: Model, item: Item, move held: Held, mut out: Vec<Cmd>) {
     m.live.failed.clear()
     clear_playback_notice(mut m)
     load_current(mut m, .Playing, 0, .Picked(move held), mut out)
-    show_video(mut m)
 }
 
 fn clear_playback_notice(mut m: Model) {
@@ -248,20 +257,22 @@ fn clear_playback_notice(mut m: Model) {
 
 fn play(mut m: Model, mut out: Vec<Cmd>) -> bool {
     if m.transport == .Playing { return false }
-    if m.live.loaded {
+    if m.live.loaded != .Nothing {
         m.transport = .Playing
         out.push(.Play)
         return true
     }
     if m.queue.current.is_none() { return start_queued(mut m, 0, mut out) }
-    let at = m.position_ms
-    let counted = m.counted
     clear_playback_notice(mut m)
-    let held = hold(mut m)
-    load_current(mut m, .Playing, at, .Picked(move held), mut out)
-    m.counted = counted
-    show_video(mut m)
+    resume(mut m, .Playing, mut out)
     true
+}
+
+fn resume(mut m: Model, transport: Transport, mut out: Vec<Cmd>) {
+    let at = progress(m)
+    let held = Held { skipped: .None, ..hold(mut m) }
+    load_current(mut m, transport, at.position_ms, .Picked(move held), mut out)
+    restore_progress(mut m, at)
 }
 
 fn pause(mut m: Model, mut out: Vec<Cmd>) -> bool {
@@ -278,9 +289,8 @@ fn stop(mut m: Model, mut out: Vec<Cmd>) -> bool {
 }
 
 fn restart(mut m: Model, mut out: Vec<Cmd>) -> bool {
-    if !m.live.loaded {
-        m.position_ms = 0
-        m.counted = false
+    if m.live.loaded == .Nothing {
+        restore_progress(mut m, UNHEARD)
         return play(mut m, mut out)
     }
     seek(mut m, 0, mut out)
@@ -291,7 +301,7 @@ fn restart(mut m: Model, mut out: Vec<Cmd>) -> bool {
 fn seek(mut m: Model, ms: u64, mut out: Vec<Cmd>) -> bool {
     if m.queue.current.is_none() { return false }
     m.position_ms = if m.duration_ms > 0 { std.num.min(ms, m.duration_ms) } else { ms }
-    if m.live.loaded { out.push(.Seek(m.position_ms)) }
+    if m.live.loaded != .Nothing { out.push(.Seek(m.position_ms)) }
     true
 }
 
@@ -360,17 +370,16 @@ fn previous(mut m: Model, mut out: Vec<Cmd>) -> bool {
     }
     let transport = m.transport
     load_current(mut m, transport, 0, .Back, mut out)
-    show_video(mut m)
     count_skip(mut m, left)
     true
 }
 
 fn advance(mut m: Model, trigger: Trigger, move step: Step, mut out: Vec<Cmd>) {
     let transport: Transport = if trigger == .Next { .Playing } else { m.transport }
-    let again = step is .Again
+    let same = if step is .Again { m.live.loaded } else { Loaded.Nothing }
     if !arrive(mut m, trigger, move step, mut out) { return }
     load_current(mut m, transport, 0, .Forward, mut out)
-    if !again { show_video(mut m) }
+    keep_shown(mut m, same)
 }
 
 fn arrive(mut m: Model, trigger: Trigger, move step: Step, mut out: Vec<Cmd>) -> bool {
@@ -416,7 +425,7 @@ fn heard_from_host(mut m: Model, move event: Event, mut out: Vec<Cmd>) -> bool {
         .Position { track, ms, heard_ms } => {
             if !is_live(m, track) { return false }
             m.position_ms = ms
-            m.heard_ms = heard_ms
+            m.heard_ms = m.live.heard_before_ms.saturating_add(heard_ms)
             if m.counted || !is_played(m) { return false }
             m.counted = true
             count_play(mut m, .Some(track))
@@ -443,7 +452,7 @@ fn heard_from_host(mut m: Model, move event: Event, mut out: Vec<Cmd>) -> bool {
 }
 
 fn is_live(m: Model, track: TrackId) -> bool {
-    m.live.loaded && m.queue.current is .Some(item) && item.track == track
+    m.live.loaded != .Nothing && m.queue.current is .Some(item) && item.track == track
 }
 
 fn finish(mut m: Model, mut out: Vec<Cmd>) {
@@ -454,21 +463,19 @@ fn finish(mut m: Model, mut out: Vec<Cmd>) {
 }
 
 fn advanced(mut m: Model, track: TrackId, mut out: Vec<Cmd>) -> bool {
+    if !m.live.promised.contains(track) { return false }
     if !(m.live.cued is .Some(cue) && cue.item.track == track) {
-        if m.live.replaced != .Some(track) { return false }
         finish(mut m, mut out)
         return true
     }
     let done = finished(m)
     let step = ahead(m, .End)
-    let again = step is .Again
     if !arrive(mut m, .End, move step, mut out) { return true }
     m.live.origin = .Forward
     m.live.cued = .None
-    m.live.replaced = .None
+    m.live.promised.clear()
     if m.queue.current is .Some(item) { reset_progress(mut m, item) }
     decoded(mut m, track)
-    if !again { show_video(mut m) }
     count_play(mut m, done)
     true
 }
@@ -502,7 +509,6 @@ fn failed(mut m: Model, track: TrackId, fault: Fault, mut out: Vec<Cmd>) -> bool
             if m.live.failed.len() < FAILURE_LIMIT && retreat(mut m, false) {
                 let transport = m.transport
                 load_current(mut m, transport, 0, .Back, mut out)
-                show_video(mut m)
             } else {
                 let step = ahead(m, .Fault)
                 advance(mut m, .Fault, move step, mut out)
@@ -538,21 +544,19 @@ fn restore(mut m: Model, move held: Held, mut out: Vec<Cmd>) {
     m.queue.seed = live.seed
     if m.queue.shuffle != live.shuffle { toggle_shuffle(mut m.queue) }
     reconcile(mut m)
-    if held.transport == .Stopped || !(m.queue.current is .Some(item) && in_library(m, item)) {
+    if held.loaded == .Nothing || !(m.queue.current is .Some(item) && in_library(m, item)) {
         halt(mut m, mut out)
         if m.queue.current is .Some(item) {
             reset_progress(mut m, item)
-            m.position_ms = held.position_ms
+            restore_progress(mut m, held.progress)
         }
         return
     }
     m.live.failed.clear()
-    m.live.loaded = false
-    m.position_ms = held.position_ms
-    m.heard_ms = 0
-    let again = hold(mut m)
-    load_current(mut m, .Paused, held.position_ms, .Picked(move again), mut out)
-    m.counted = held.counted
+    m.live.loaded = .Nothing
+    restore_progress(mut m, held.progress)
+    resume(mut m, .Paused, mut out)
+    keep_shown(mut m, held.loaded)
 }
 
 fn is_played(m: Model) -> bool {

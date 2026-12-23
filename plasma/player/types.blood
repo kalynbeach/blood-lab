@@ -241,21 +241,27 @@ pub enum Notice {
 @derive(bind.Pack)
 pub struct Scan { pub root: RootId, pub seen: u64 = 0, pub added: u64 = 0, pub unread: u64 = 0, pub folder: str = "" }
 
+@derive(Copy, Eq)
+pub enum Loaded { Nothing, Sound, Video { shown: bool } }
+
+@derive(Copy)
+pub struct Progress { pub position_ms: u64, pub heard_ms: u64, pub counted: bool }
+
 pub struct Held {
     pub queue: Queue
-    pub transport: Transport
-    pub position_ms: u64
-    pub counted: bool
+    pub loaded: Loaded
+    pub progress: Progress
     pub skipped: Option<TrackId>
 }
 
 pub enum Origin { Forward, Back, Picked(Held) }
 
 pub struct Live {
-    pub loaded: bool = false
+    pub loaded: Loaded = .Nothing
+    pub heard_before_ms: u64 = 0
     pub origin: Origin = .Forward
     pub cued: Option<Cue> = .None
-    pub replaced: Option<TrackId> = .None
+    pub promised: Set<TrackId> = Set.new()
     pub failed: Vec<TrackId> = []
 }
 
