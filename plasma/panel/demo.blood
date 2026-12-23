@@ -1,0 +1,244 @@
+namespace panel.demo
+
+priv struct Record { artist: str, album: str, genre: str, year: u32, kind: player.Kind, songs: Vec<str> }
+
+priv fn records() -> Vec<Record> {
+    [
+        Record { artist: "Marrow Coast", album: "Low Tide Radio", genre: "Ambient", year: 2019, kind: .Flac
+            songs: ["Slack Water|7:21|4|14", "Buoy Season|5:08|3|6", "Harbor Lamp|6:44|0|3", "The Long Breakwater|9:12|5|31", "Kelp Forest, 5 a.m.|4:36|4|9"] }
+        Record { artist: "Ines Okafor Trio", album: "Night Bus Suite", genre: "Jazz", year: 2021, kind: .Flac
+            songs: ["Third Rail Waltz|6:03|4|16", "Transfer at Union|4:49|4|8", "Last Stop, Garage|8:27|0|2", "Paper Umbrella|3:55|3|5"] }
+        Record { artist: "Halden Reyes", album: "Shortwave", genre: "Electronic", year: 2023, kind: .Mp3
+            songs: ["Carrier Wave|5:17|4|13", "Numbers Station|4:22|5|21", "Dead Air|2:38|2|3", "Sideband|6:51|0|0"] }
+        Record { artist: "Dead Reckoners", album: "Drift Compass", genre: "Rock", year: 2017, kind: .Mp3
+            songs: ["Magnetic North|3:41|4|10", "Half Fathom|4:06|3|7", "Leadline|2:58|0|1", "Soundings|5:33|5|18"] }
+        Record { artist: "Vesper Lindqvist", album: "Rooms Without Clocks", genre: "Classical", year: 2020, kind: .Alac
+            songs: ["Prelude for an Empty Hall|3:12|5|22", "Dust in the Projector|4:44|0|4", "Second Landing|7:09|3|6"] }
+        Record { artist: "Paper Tigers Union", album: "Overtime", genre: "Hip-Hop", year: 2024, kind: .Aac
+            songs: ["Clock Out|2:47|4|19", "Vending Machine Dinner|3:26|3|11", "Badge Number|3:03|0|5", "Night Shift Choir|4:18|4|12"] }
+        Record { artist: "", album: "", genre: "", year: 0, kind: .Wav
+            songs: ["loft sketch 03-14 upright|1:47|3|4", "rain loop 88bpm|0:32|0|0", "voice memo stairwell|0:51|0|1"] }
+    ]
+}
+
+priv fn seconds(text: str) -> u64 { panel.duration(text) ?? 0 }
+
+priv fn whole(text: str) -> u64 { panel.number(text) ?? 0 }
+
+fn tell(mut a: panel.App, move msg: panel.Msg) {
+    let out: Vec<player.Cmd> = []
+    let cmds: ui.Cmds<panel.Msg> = ui.Cmds.new()
+    panel.on(mut a, move msg, mut out, mut cmds)
+}
+
+priv fn found(root: player.RootId, move path: str, kind: player.Kind, length: u64, move tags: player.Tags) -> player.Found {
+    player.Found { place: player.Place { root, path }, kind, duration_ms: length * 1000, bytes: length * 90000, modified_ms: 1760000000000, tags }
+}
+
+pub fn fresh() -> panel.App { panel.App { now: 100.0 } }
+
+pub fn app() -> panel.App {
+    let a = fresh()
+    a.player.now_ms = 1766000000000
+    let root = player.RootId { raw: 1 }
+    tell(mut a, .Player(.Host(.RootOpened(player.Root { id: root, name: "Records", key: "demo" }))))
+    let files: Vec<player.Found> = []
+    let marks: Vec<(u8, u32)> = []
+    for r in records() {
+        for i in 0..r.songs.len() {
+            let p = r.songs[i].split("|")
+            let tagged = !r.artist.is_empty()
+            let tags = if tagged {
+                player.Tags { title: p[0].clone(), artist: r.artist.clone(), album: r.album.clone(), genre: r.genre.clone(), year: r.year, track: (i + 1).to_u32() }
+            } else { player.Tags {} }
+            files.push(found(root, "${r.album}/${p[0]}.dat", r.kind, seconds(p[1]), tags))
+            marks.push((whole(p[2]).to_u8(), whole(p[3]).to_u32()))
+        }
+    }
+    tell(mut a, .Player(.Host(.Scanned { root, files })))
+    tell(mut a, .Player(.Host(.ScanDone { root, unread: 0 })))
+    tell(mut a, .Player(.Dismiss))
+    for i in 0..marks.len() {
+        a.player.library.tracks[i].rating = marks[i].0
+        a.player.library.tracks[i].plays = marks[i].1
+    }
+    let ids = a.player.library.tracks.map { t => t.id }
+    tell(mut a, .Player(.NewList { name: "Night drive", tracks: [ids[10], ids[0], ids[13], ids[9], ids[3], ids[20], ids[5], ids[16], ids[12]] }))
+    tell(mut a, .Player(.NewList { name: "Sunday kitchen", tracks: [ids[5], ids[6], ids[22], ids[8]] }))
+    tell(mut a, .Player(.NewList { name: "Set list, draft", tracks: [] }))
+    let rows = a.rows.clone()
+    tell(mut a, .Player(.Start { source: .Music, rows, at: 15 }))
+    let current = a.rows[15].track
+    tell(mut a, .Player(.Host(.Loaded { track: current, duration_ms: 552000 })))
+    tell(mut a, .Player(.Host(.Position { track: current, ms: 258000, heard_ms: 258000 })))
+    tell(mut a, .Player(.Shuffle))
+    tell(mut a, .Player(.Enqueue([ids[17], ids[10], ids[24]])))
+    let bands: [f32; 10] = [3.0, 5.0, 6.0, 7.0, 5.5, 1.0, -4.0, -5.0, -2.0, 4.5]
+    for i in 0..10u64 { tell(mut a, .Player(.Band { index: i, db: bands[i] })) }
+    tell(mut a, .Player(.Preamp(0.0)))
+    panel.pick_only(mut a, 3)
+    panel.hear(mut a, sounding(), false)
+    a.now = 200.0
+    a
+}
+
+pub fn many(count: u64) -> panel.App {
+    let a = fresh()
+    a.player.now_ms = 1766000000000
+    let root = player.RootId { raw: 1 }
+    tell(mut a, .Player(.Host(.RootOpened(player.Root { id: root, name: "Records", key: "demo" }))))
+    let files: Vec<player.Found> = []
+    let all = records()
+    for i in 0..count {
+        let r = all[i % 6]
+        let p = r.songs[i / 6 % r.songs.len()].split("|")
+        let n = i / 60
+        let tags = player.Tags { title: "${p[0]} $i", artist: "${r.artist} ${n % 300}", album: "${r.album} $n", genre: r.genre.clone(), year: r.year, track: (i % 10 + 1).to_u32() }
+        files.push(found(root, "$n/$i.dat", r.kind, seconds(p[1]), tags))
+    }
+    tell(mut a, .Player(.Host(.Scanned { root, files })))
+    tell(mut a, .Player(.Host(.ScanDone { root, unread: 0 })))
+    tell(mut a, .Player(.Dismiss))
+    a
+}
+
+pub fn sounding() -> sound.Scope {
+    let scope = sound.Scope.new()
+    for r in 0..sound.ROWS { for i in 0..sound.BANDS {
+        let f = i.to_f32() / 15.0
+        scope.bands[r * sound.BANDS + i] = std.f32.max(0.03, 0.72 * std.f32.exp(-f * 2.1) + 0.16 * std.f32.sin(f * 11.0 + 0.8 + r.to_f32() * 0.5) * std.f32.sin(f * 21.0 + 1.0) + 0.05)
+    } }
+    for i in 0..sound.WAVE { scope.wave[i] = 0.5 * std.f32.sin(i.to_f32() * 0.21) + 0.25 * std.f32.sin(i.to_f32() * 0.67) }
+    scope.level = 0.62
+    scope.bass = 0.58
+    scope.mid = 0.42
+    scope.high = 0.3
+    scope.clock = 14.2
+    scope.still = false
+    scope
+}
+
+pub fn views() -> Vec<str> {
+    [
+        "library", "browser", "equalizer", "queue", "library-both", "search", "no-results", "no-match", "playlist", "empty-playlist", "smart-playlist", "drag"
+        "menu", "menu-playlist", "menu-rating", "menu-list", "presets", "info", "info-many", "smart", "smart-loop", "naming", "rename", "save-preset", "settings"
+        "ask-remove", "ask-delete", "ask-repeats", "ask-clear"
+        "first-run", "scanning", "importing", "missing", "damaged", "halted", "reconnect", "reopen", "added", "full", "idle", "paused"
+        "compact", "compact-list", "compact-equalizer", "compact-deck", "compact-first-run", "compact-missing"
+        "stage", "stage-ripple", "stage-phase", "stage-lattice", "stage-trace", "stage-filament", "stage-orb", "stage-artwork", "stage-video", "stage-both", "stage-rest"
+    ]
+}
+
+priv fn notice(mut a: panel.App, move n: player.Notice) { a.player.notice = .Some(n) }
+
+priv fn list(a: panel.App, name: str) -> player.ListId {
+    for l in a.player.library.lists { if l.name == name { return l.id } }
+    player.ListId { raw: 0 }
+}
+
+priv fn stage(mut a: panel.App, visual: player.Visual) {
+    tell(mut a, .Player(.Visual(visual)))
+    tell(mut a, .Player(.Mode(.Stage)))
+}
+
+priv fn compact(mut a: panel.App, eq: bool, rows: bool) {
+    let s = a.player.settings.clone()
+    s.compact_eq = eq
+    s.compact_list = rows
+    tell(mut a, .Player(.Settings(s)))
+    tell(mut a, .Player(.Mode(.Compact)))
+    a.w = 440.0
+    a.h = panel.compact_height(a)
+}
+
+pub fn show(name: str) -> panel.App {
+    let a = if name.contains("first-run") || name == "scanning" { fresh() } else { app() }
+    let root = player.RootId { raw: 1 }
+    let title = "Numbers Station"
+    match name {
+        "browser" | "library" => { if name == "browser" { tell(mut a, .Pick(.Genre, 2)) } }
+        "equalizer" => tell(mut a, .Do(.Equalizer))
+        "queue" => tell(mut a, .Do(.Queue))
+        "library-both" => { tell(mut a, .Do(.Equalizer)); tell(mut a, .Do(.Queue)) }
+        "search" => tell(mut a, .Search("ra"))
+        "no-results" => tell(mut a, .Search("theremin"))
+        "no-match" => { a.filter.search = " "; a.filter.artists = ["Nobody"]; a.rows = []; a.filter.search = "" }
+        "playlist" => tell(mut a, .Pick(.Side, panel.side_index(a, .List(list(a, "Night drive")))))
+        "empty-playlist" => tell(mut a, .Pick(.Side, panel.side_index(a, .List(list(a, "Set list, draft")))))
+        "smart-playlist" => tell(mut a, .Pick(.Side, panel.side_index(a, .List(list(a, "Top Rated")))))
+        "drag" => {
+            tell(mut a, .Grab { pane: .Table, x: 400.0, y: 420.0, clicks: 1, mods: ui.Mods {} })
+            tell(mut a, .Hover { pane: .Table, x: 120.0, y: 444.0 })
+        }
+        "menu" => tell(mut a, .Menu { x: 420.0, y: 420.0 })
+        "menu-playlist" => { tell(mut a, .Menu { x: 420.0, y: 420.0 }); tell(mut a, .Choose(3)) }
+        "menu-rating" => { tell(mut a, .Menu { x: 420.0, y: 420.0 }); tell(mut a, .Choose(4)) }
+        "menu-list" => tell(mut a, .Open(panel.menu_at(.List(list(a, "Night drive")), 90.0, 420.0)))
+        "presets" => { tell(mut a, .Do(.Equalizer)); tell(mut a, .Open(panel.menu_at(.Presets, 330.0, 200.0))) }
+        "info" => tell(mut a, .Track(.Info))
+        "info-many" => { panel.pick_range(mut a, 6); tell(mut a, .Track(.Info)) }
+        "smart" => {
+            tell(mut a, .Draft(.Smart(.Some(list(a, "Top Rated")))))
+            tell(mut a, .Draft(.Limited(true)))
+        }
+        "smart-loop" => {
+            tell(mut a, .Draft(.Smart(.Some(list(a, "Top Rated")))))
+            tell(mut a, .Draft(.Field(0, .List)))
+            tell(mut a, .Draft(.ListValue(0, list(a, "Top Rated"))))
+        }
+        "naming" => { tell(mut a, .Do(.NewList)); tell(mut a, .Draft(.Name("Ferry crossing"))) }
+        "rename" => tell(mut a, .Draft(.Rename(list(a, "Night drive"))))
+        "save-preset" => tell(mut a, .Draft(.Preset))
+        "settings" => { tell(mut a, .Player(.Crossfade(4))); tell(mut a, .Do(.Settings)) }
+        "ask-remove" => tell(mut a, .Track(.Remove))
+        "ask-delete" => tell(mut a, .Ask(.Delete(list(a, "Night drive"))))
+        "ask-repeats" => { let id = a.player.library.tracks[0].id; tell(mut a, .Ask(.Repeats { list: list(a, "Night drive"), tracks: [id], twice: 1 })) }
+        "ask-clear" => tell(mut a, .Ask(.Clear(24)))
+        "scanning" => {
+            tell(mut a, .Player(.Host(.RootOpened(player.Root { id: root, name: "Records", key: "demo" }))))
+            a.player.scan = .Some(player.Scan { root, seen: 1204, folder: "Records" })
+        }
+        "importing" => a.player.scan = .Some(player.Scan { root, seen: 1204, added: 25, folder: "Records" })
+        "missing" | "compact-missing" => {
+            a.player.library.tracks[10].fault = .Missing
+            if name == "compact-missing" { compact(mut a, false, true) }
+            notice(mut a, .Missing { title })
+        }
+        "damaged" => { a.player.library.tracks[10].fault = .Unsupported; notice(mut a, .Damaged { title }) }
+        "halted" => notice(mut a, .Halted)
+        "reconnect" => notice(mut a, .Reconnect { root, name: "Records" })
+        "reopen" => notice(mut a, .Reopen { root, name: "Records" })
+        "added" => notice(mut a, .Added { tracks: 1284, unread: 3 })
+        "full" => notice(mut a, .Full)
+        "idle" => { a.player.queue = player.Queue {}; a.player.transport = .Stopped; a.player.position_ms = 0; a.player.duration_ms = 0; a.lit = panel.Ease {} }
+        "paused" => tell(mut a, .Player(.Toggle))
+        "compact" => compact(mut a, true, true)
+        "compact-list" => compact(mut a, false, true)
+        "compact-equalizer" => compact(mut a, true, false)
+        "compact-deck" => compact(mut a, false, false)
+        "compact-first-run" => compact(mut a, false, true)
+        "stage" => stage(mut a, .Veil)
+        "stage-ripple" => stage(mut a, .Ripple)
+        "stage-phase" => stage(mut a, .Phase)
+        "stage-lattice" => stage(mut a, .Lattice)
+        "stage-trace" => stage(mut a, .Trace)
+        "stage-filament" => stage(mut a, .Filament)
+        "stage-orb" => stage(mut a, .Orb)
+        "stage-artwork" => { a.art = .Some(ui.Size { w: 600.0, h: 600.0 }); stage(mut a, .Artwork) }
+        "stage-video" => {
+            let now = a.player.queue.current
+            for t in mut a.player.library.tracks { if now is .Some(c) && t.id == c.track { t.file.video = true } }
+            a.picture = .Some(ui.Size { w: 1920.0, h: 800.0 })
+            stage(mut a, .Veil)
+        }
+        "stage-both" => { stage(mut a, .Orb); tell(mut a, .Do(.Equalizer)); tell(mut a, .Do(.Queue)) }
+        "stage-rest" => {
+            stage(mut a, .Veil)
+            a.full = true
+            a.hud = panel.Ease { from: 0.0, to: 0.0 }
+        }
+        _ => ()
+    }
+    a.now += 100.0
+    a
+}
