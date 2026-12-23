@@ -226,8 +226,8 @@ fn menu(mut v: ui.View<Msg>, a: App, k: Look) {
                         })
                     }
                 }
-            } } }
-            thumb(mut v, k, w - 14.0, h - 10.0, long - 10.0, roll)
+            } }
+            thumb(mut v, k, w - 14.0, h - 10.0, long - 10.0, roll) }
         }
     }
 }
