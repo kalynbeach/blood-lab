@@ -2,9 +2,15 @@
 
 Kalyn approved the chrome direction in `design/chrome/` ("looking really good and heading in the right direction") and asked for the next step, verbatim: "i do want the overall design to be a bit more minimal, more sharp, and slightly more modern and glass-based overall; and then push the design even further, like a futuristic ethereal/prismatic plasma orb/UAP light/chrome/glass aesthetic."
 
+Kalyn then saw a version with a glass orb as the play button and centerpiece, and corrected it, verbatim: "the literal emphasis of the orb there is way too much; i was just saying orb as part of the design aesthetic here. there should also always be an actual play button and clean, well-designed (while expressive) controls."
+
+Kalyn then saw the version with real controls and set the orb's place, verbatim: "orb stuff should just be one of many visual inspirations, visualizers, and themes here. otherwise, this is starting to look really good for the first version."
+
 ## The idea
 
-A living light sits inside a precise machine. The light is a plasma orb: the sound made visible. It is the only light source in the window. Everything else is thin glass and a little sharp chrome that shows the light by bending it. Color comes from the light, and prismatic color appears only where glass splits it: on edges, rims and caustics.
+A precise instrument made of thin glass and a little sharp chrome, with plasma light moving inside the glass. In the interface the light is a material, never an object. No orb, ball, globe or emblem is a control or a fixture. The Orb is one Stage visualizer beside Veil, Trace and Filament. The sound shows as thin folded sheets of light inside the display. The playhead is the light source: glass edges near it catch its light and split it into color, so the window changes slowly as a track plays and responds when you seek.
+
+The controls come first. Every mode has a real play button with a visible play or pause symbol, and controls you can read at a glance. They are clean at rest and expressive in how they take light, move and respond.
 
 - **Kept from the chrome direction.** The blue, the silver and navy, the three layouts, light and dark chassis, six colors, Departure Mono display text, round transport buttons.
 - **Gone.** Dot grids, decorative rails, thick bezels, heavy gradients on every part, double outlines.
@@ -20,16 +26,9 @@ The real app is written in Blood for macOS and the web. One WGSL file compiles t
 - Hash with integers (pcg style), never `fract(sin(x) * 43758.5)`.
 - No derivatives (`dFdx`, `fwidth`). Antialias from the pixel size argument.
 
-## Orb contract
+## Tools
 
-`parts/<name>/orb.glsl` defines `vec4 orb(vec2 p, float e)` and any helpers, prefixed to avoid clashes.
-
-- `p` is the position in orb radii, centered, y up. The solid body ends at length 1. `e` is one device pixel in the same units.
-- It returns premultiplied color and coverage, drawn as `background * (1 - a) + rgb`. Color with no coverage is emitted light.
-- It can read `TIME` in seconds, `LEVEL`, `BASS`, `MID`, `HIGH` from 0 to 1, `DARK` (1 dark, 0 light) and `INK`, the theme color as sRGB.
-- Nothing outside three radii.
-
-`bun tools/study.ts parts/<name>/orb.glsl` writes a page beside it that shows the orb at eight sizes and colors. `?theme=light&t=3&level=.8&bass=.8&color=flame&size=300&bench=1` are its controls. `bun tools/shoot.ts "OUT.png|PAGE.html?t=3|1200|800"` captures pages on the GPU without a window. It accepts several quoted jobs and runs them together.
+`bun tools/shoot.ts "OUT.png|PAGE.html?t=3|1200|800"` captures pages on the GPU without a window. It accepts several quoted jobs and runs them together. `bun build.ts` builds `index.html` from `src.html` and `window.glsl`. Only the lead edits those two.
 
 ## Rules
 

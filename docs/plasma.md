@@ -14,20 +14,23 @@ Plasma is a media player written in Blood. It runs as a native macOS app and in 
 
 ## Visual direction
 
-`design/chrome/` is the working direction, pending Kalyn's approval. It replaces the Anodized, Vessel and Rack studies as the look, and keeps their layouts: Library from Anodized and Vessel, Compact from Rack, Stage from Vessel.
+`design/light/` is the working direction, pending Kalyn's lock. Its `brief.md` holds the idea and Kalyn's words, `states.md` holds the states, and `index.html` is the live prototype. It grew from `design/chrome/`, which stays as the record of the step before it.
 
-- The starting point is Winamp's Chrome Classic Blue skin: navy title bar, silver body, dark transport deck with a curved edge, blue dot-grid display, white round controls. Artwork, name and logo are original. Copy no skin bitmaps.
-- Interaction reference: https://github.com/rauchg/winamp-ui-sdk
-- Light and dark are two chassis. Color is separate. Chrome blue is the default. Astral, Phosphor, Flame, Magenta and Gold use the hues of the signal colors in Kevelle, at `/Users/kalynbeach/dev/kb/kkb/apps/registry/registry/kevelle`.
-- Kevelle rules in use: Departure Mono at 11 and 22 px for display text and labels, and glow in the dark theme only.
-- `pkg/ui` draws only rounded boxes, so the curved chassis, display and knobs are baked to pixels from the theme palette. Prove this on both hosts before building the interface on it.
+- Layouts: Library from Anodized and Vessel, Compact from Rack, Stage from Vessel.
+- Thin glass and a little sharp chrome, with plasma light inside the glass. The playhead is the light source, and glass edges near it split its light into color.
+- Every mode has a real play button with a visible symbol. The Orb is one visualizer among several, never a control.
+- One shader draws the backdrop, glass, play button, seek beam and visualizers. The interface toolkit draws text, lists, symbols and thin sliders over it.
+- Light and dark are two themes. Color is separate. Chrome blue is the default. Astral, Phosphor, Flame, Magenta and Gold use the hues of the signal colors in Kevelle, at `/Users/kalynbeach/dev/kb/kkb/apps/registry/registry/kevelle`.
+- Departure Mono at 11 and 22 px for display text and labels.
+- Interaction reference: https://github.com/rauchg/winamp-ui-sdk. Artwork, name and logo are original. Copy no skin bitmaps.
 
 ## Architecture
 
 Portable Blood owns the domain model, library, queue, DSP, analysis, visualizers and UI. Hosts are thin and own only what a platform must: decoding compressed audio, the output device, file access, storage, video frames and media keys.
 
 - **Audio.** The engine works on 48 kHz stereo `f32`. EQ, crossfade, gain and analysis are the same Blood functions on both hosts.
-- **Visualizers and album art.** Blood produces RGBA pixel buffers. The native host uploads them to an external texture slot. The web host paints them into a canvas placed by `View.surface`.
+- **Light, glass and visualizers.** One WGSL shader through `pkg/shader`, on Metal and WebGPU, behind the interface. See the GPU light spike.
+- **Album art.** Blood produces RGBA pixel buffers. The native host uploads them to an external texture slot. The web host paints them into a canvas placed by `View.surface`.
 - **UI.** `pkg/ui` on both hosts.
 
 These are hypotheses until the spikes settle them: how audio reaches the device on each host, whether one view renders acceptably on both hosts, and how video frames reach the window.
@@ -115,6 +118,18 @@ Branch `spike/video-rendering-audio-sync`, commit `538da72`. The lead reran the 
 - `plasma_video_audio_open` blocks its caller while the file loads. Call it from the producer thread, never the UI thread.
 
 Unproven: drift against a real audio device, sync on real speakers, Safari and Firefox, HDR, rotated and long files.
+
+### GPU light, accepted
+
+Branch `spike/gpu-light`, commit `6b8eb6d`, folder `spikes/gpu-light`. The timings are the spike's own and have not been repeated by a second agent.
+
+- One WGSL file renders behind `pkg/ui` on both hosts. The web renderer needs no patch. The native host binds a Metal texture with `Window.bind_external`.
+- At 1180 × 780 at 2x the shader's median GPU time was 1.49 ms on Metal and 1.63 ms on WebGPU.
+- Shader pixels match across hosts within 1/255. Translucent interface boxes do not, because Metal blends in linear light and the browser in sRGB. Draw every glass tint in the shader.
+- Render to `RGBA8Unorm` with an `_sRGB` view. Give the shader and the interface the same rectangles.
+- The web can leave the interface undrawn between changes. The native host must resubmit its retained draw data each frame.
+- The CPU fallback took 1,788 ms for one 320 × 200 frame. Without WebGPU, show a cached still.
+- Untested: a visible desktop window, Safari and Firefox.
 
 ### Platform exceptions
 
