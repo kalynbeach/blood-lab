@@ -15,6 +15,7 @@ export const GIVEN = 6
 export const PLAY = 7
 export const OWNER = 8
 const VOLUME = 9
+export const STILL = 10
 const HOLD = 4800
 const WORDS = 16
 const CELL = 128
@@ -70,11 +71,16 @@ export class Ring {
     return written
   }
 
+  clears(at, blocks) {
+    const margin = this.get(STILL) ? 0 : blocks * QUANTUM
+    return since(at, this.get(READ)) >= margin
+  }
+
   retract(at) {
     const written = this.get(WRITTEN)
-    if (since(at, this.get(READ)) < 2 * QUANTUM) return false
+    if (!this.clears(at, 2)) return false
     this.set(WRITTEN, at)
-    if (since(at, this.get(READ)) >= QUANTUM) {
+    if (this.clears(at, 1)) {
       this.forget(at)
       return true
     }

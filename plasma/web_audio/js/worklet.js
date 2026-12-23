@@ -1,5 +1,5 @@
 import { Blood, SETTINGS } from "./blood.js"
-import { ASKED, CAPACITY, CUT, ENDED, GIVEN, MISSES, OWNER, PLAY, RAMP, READ, Ring, WRITTEN, since } from "./ring.js"
+import { ASKED, CAPACITY, CUT, ENDED, GIVEN, MISSES, OWNER, PLAY, RAMP, READ, Ring, STILL, WRITTEN, since } from "./ring.js"
 
 const PRIME = 2048
 const STEP = 1 / RAMP
@@ -52,10 +52,11 @@ class Drain extends AudioWorkletProcessor {
       this.ready = false
       this.level = playing ? 1 : 0
     }
+    const target = playing ? 1 : 0
+    ring.set(STILL, target || this.level > 0 ? 0 : 1)
     const ended = ring.get(ENDED) === 1
     let unread = since(ring.get(WRITTEN), read)
     if (!this.ready && (unread >= PRIME || ended)) this.ready = true
-    const target = playing ? 1 : 0
     const volume = ring.volume
     for (let i = 0; i < left.length; i++) {
       this.volume = slew(this.volume, volume)

@@ -203,6 +203,26 @@ window.proof = {
     return { order: order(), endedAtMs: last(1).ms }
   },
 
+  async lastBlock(a, b, c, split, ahead) {
+    await ready()
+    load(1, a)
+    cue(2, b)
+    await until("Position", 1)
+    const join = Atomics.load(ring, CUT) + split | 0
+    while ((join - read() | 0) > 6000) await wait(1)
+    run("Pause")
+    await wait(200)
+    while (read() !== (join - ahead | 0)) {
+      Atomics.store(ring, READ, join - ahead)
+      await wait(20)
+    }
+    cue(3, c)
+    await wait(300)
+    run("Play")
+    await until("Ended", 3, 8000)
+    return { order: order(), misses: misses() }
+  },
+
   async limiter(name) {
     await ready(true)
     const before = player.limiting()
@@ -385,6 +405,16 @@ window.proof = {
     const position = last(4).ms
     await wait(200)
     return { cueFailedWhilePlaying: !endedFirst, sameTrackHeldToMs: position, sameTrackOrder: order() }
+  },
+
+  async silent(bad, good) {
+    await ready()
+    load(1, bad)
+    cue(2, good)
+    await until("Failed", 1, 5000)
+    load(2, good)
+    await until("Ended", 2)
+    return { order: order() }
   },
 
   async crossfade(a, b, fade) {

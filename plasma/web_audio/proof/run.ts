@@ -101,6 +101,7 @@ const trimmed: Pass = r => [r.early, r.beforeJoin, r.acrossJoin, r.afterJoin, r.
 const fresh: Pass = r => r.stale === 0 && r.landed && r.misses === 0
 const inPlace: Pass = r => r.lag === 0 && r.match > 0.9999
 const withdrawn: Pass = r => r.order.join() === "Loaded 1,Ended 1" && r.endedAtMs === Math.floor(SPLIT / 48)
+const replaced: Pass = r => r.order.join() === "Loaded 1,Advanced 3,Ended 3" && r.misses === 0
 const refused: Pass = r => r.cueFailedWhilePlaying && r.sameTrackHeldToMs >= Math.floor(SPLIT / 48) && r.sameTrackOrder.join() === "Loaded 4,Failed 4"
 const near = (x: number, db: number) => Math.abs(x - db) < 0.05
 const shaped: Pass = r => near(r.flatDb, -20) && near(r.copyHeardDb, -20) && near(r.boostedDb, -14) && r.limitedPeak < 1 && r.silentAtZeroVolume
@@ -127,6 +128,8 @@ const scenarios: Record<string, Scenario> = {
   "cue after the join is rendered": { call: `lateCue("a.wav", "b.wav", "c.wav", "late.wav", ${Math.round(SPLIT / 48)}, ${FRAMES}, 150, 3)`, pass: r => exact(r) && !r.order.includes("Advanced 2") },
   "withdrawn join": { call: `withdrawn("a.wav", "b.wav", ${Math.floor(SPLIT / 48)}, 0)`, pass: withdrawn },
   "withdrawn fade": { call: `withdrawn("a.wav", "b.wav", ${Math.floor(SPLIT / 48)}, 1000)`, pass: withdrawn },
+  "withdrawn in the last block": { call: `lastBlock("a.wav", "b.wav", "c.wav", ${SPLIT}, 128)`, pass: replaced },
+  "withdrawn on the last frame": { call: `lastBlock("a.wav", "b.wav", "c.wav", ${SPLIT}, 1)`, pass: replaced },
   storm: { call: `storm("index.wav", ${48000 * 60})`, pass: fresh },
   "storm past 2^31": { call: `storm("index.wav", ${48000 * 60})`, pass: fresh, origin: WRAP },
   "seek wav": { call: 'seekExact("whole.wav", "whole.wav", 1234)', pass: exact },
@@ -139,6 +142,7 @@ const scenarios: Record<string, Scenario> = {
   controls: { call: 'controls("tone.wav")', pass: r => r.waited === 1000 && r.stillPaused && r.sought === 3000 && r.moved > 3300 && r.recovered === "running" && r.quietAfterHalt },
   broken: { call: 'broken("a.wav", "broken.wav")', pass: refused },
   "broken sound": { call: 'broken("a.wav", "hollow.flac")', pass: refused },
+  "broken sound before a cue": { call: 'silent("hollow.flac", "a.wav")', pass: r => r.order.join() === "Loaded 1,Failed 1,Loaded 2,Ended 2" },
   limiter: { call: 'limiter("loud.wav")', pass: r => !r.before && r.litAt >= 48000 - 2048 && r.litAt < 48000 + 9600 && r.held && !r.afterCut },
   flood: { call: 'flood("a.wav", "tone.webm")', pass: r => r.most <= 2 && r.started < 10 && r.order.join() === "Loaded 1,Advanced 2" },
   crossfade: { call: 'crossfade("a.wav", "b.wav", 1000)', pass: r => Math.abs(r.frames - (FRAMES - 48000)) <= 1 && r.misses === 0 },

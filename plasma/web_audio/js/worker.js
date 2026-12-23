@@ -256,7 +256,7 @@ function render() {
       next = null
     }
     ring.push(pcm, frames, limited)
-    if (ended && now.closing && !next) {
+    if (ended && now.closing && (now.broken || !next)) {
       ending = { at: (at + frames) | 0 }
       ring.set(ENDED, 1)
     }
