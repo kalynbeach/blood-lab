@@ -7,6 +7,7 @@ Plasma is a media player written in Blood. It runs as a native macOS app and in 
 - One product with three modes. **Library** comes from iTunes: source list, column browser, search, smart playlists, ratings, play counts and an LCD-style display. **Compact** comes from Winamp: small stacked player, 10-band EQ and playlist panels, spectrum, keyboard-first. **Stage** comes from Windows Media Player: full-window visualizers, album art and local video.
 - The look is a tasteful hybrid of modern design and early-2000s material that leans early-2000s overall. It is original. Do not copy trade dress, logos or skins from the three references. Kevelle informs control behavior only.
 - Native and web are both first-class. A feature is done when it works on both, or when this file records why it cannot.
+- Behavior, shortcuts and interface copy live in `docs/experience.md`.
 - Playback covers gapless, crossfade, shuffle, repeat, queue and media keys.
 - User media files are read-only. Never write, move, rename or retag them. Ratings, playlists and edits belong to Plasma's own storage.
 - Out of the first version: Winamp `.wsz` skins (next after it), CD ripping, a store, device sync, streaming, Windows and Linux.
@@ -78,6 +79,26 @@ Rules for the product:
 A 60 Hz frame is 16.7 ms, so Retina size does not fit on one thread. More complex visualizers cost more.
 
 Unproven: Retina capture, Safari and Firefox rendering, real Finder drops, hardware media keys, visible windows.
+
+### Native audio, accepted
+
+Branch `feat/native-audio-spike`, commit `fc34812`. The lead reran the checks and the unpaced measurements and got the same results. The five 30-second real-time trials are the agent's own.
+
+- Blood's producer thread owns decoding, mixing, EQ, spectrum and the queue. C owns an 8,192-frame ring with 64-bit cursors and a callback that only drains it. No Blood runs in the callback.
+- `ExtAudioFile` decodes to 48 kHz stereo `f32`. Files with more than two channels need the explicit downmix.
+- Use this spike's `dsp.blood` on both hosts. It keeps filter history through gain changes, allocates its spectrum buffers once and gave byte-identical output as wasm.
+- Never subtract a fixed MP3 delay. Files with Xing metadata start at the right sample. Files without it can start 576 frames late.
+
+Still to build: real crossfade curves, since `mix` only averages two sources; smoothing for large EQ moves; a limiter; volume that does not wait behind the 171 ms ring; output device changes.
+
+Unproven: real speakers, hardware deadlines, true latency.
+
+### Platform exceptions
+
+- Safari and Firefox cannot keep access to a music folder between visits. The library, ratings and playlists stay. The user opens the folder again.
+- A web page cannot resize its browser window, so Compact renders inside the page.
+- Reveal in Finder is native only.
+- Compressed formats vary by browser. ALAC and AIFF are the main gaps.
 
 ## Working rules
 
