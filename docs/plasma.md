@@ -20,7 +20,7 @@ Plasma is a media player written in Blood. It runs as a native macOS app and in 
 - Layouts: Library from Anodized and Vessel, Compact from Rack, Stage from Vessel.
 - Thin glass and a little sharp chrome, with plasma light inside the glass. The playhead is the light source, and glass edges near it split its light into color.
 - Every mode has a real play button with a visible symbol. The Orb is one visualizer among several, never a control.
-- One shader draws the backdrop, glass, play button, seek beam and visualizers. The interface toolkit draws text, lists, symbols and thin sliders over it.
+- One shader draws the backdrop, glass, buttons and their symbols, the seek beam and visualizers. The interface toolkit draws text, lists and thin sliders over it.
 - Light and dark are two themes. Color is separate. Chrome blue is the default. Astral, Phosphor, Flame, Magenta and Gold use the hues of the signal colors in Kevelle.
 - The app icon is a glass play triangle. Its sources are in `plasma/brand/`.
 - Departure Mono at 11 and 22 px for display text and labels.
@@ -31,18 +31,18 @@ Plasma is a media player written in Blood. It runs as a native macOS app and in 
 Portable Blood owns the domain model, library, queue, DSP, analysis, visualizers and UI. Hosts are thin and own only what a platform must: decoding compressed audio, the output device, file access, storage, video frames and media keys.
 
 - **Audio.** The engine works on 48 kHz stereo `f32`. EQ, crossfade, gain and analysis are the same Blood functions on both hosts.
-- **Light, glass and visualizers.** One WGSL shader through `pkg/shader`, on Metal and WebGPU, behind the interface. See the GPU light spike.
+- **Light, glass and visualizers.** One WGSL shader through `pkg/shader`, on Metal and WebGPU, behind the interface.
 - **Sound for the visualizers.** A shader's `Params` holds up to 4,096 bytes, about 1,000 numbers a frame. Use it for the spectrum, the waveform and about two seconds of history, so visualizers follow the real sound. `design/light/sound.glsl` holds the layout: 32 rows of 16 bands, where row 0 is now and the rest sit on a fixed 15 Hz grid, so history scrolls without shimmer. Bands run 20 Hz to 20 kHz on a log scale.
 - **Paused is still.** The visualizer clock stops with the sound, so the app can stop drawing.
 - **Stage visualizers for the first version.** Veil, Ripple, Phase, Lattice, Trace, Filament and Orb. Smooth `LEVEL` over about 100 ms, because Phase opens with it.
-- **Album art.** Blood produces RGBA pixel buffers. The native host uploads them to an external texture slot. The web host paints them into a canvas placed by `View.surface`.
+- **Album art.** Blood finds the picture inside the file. Each host decodes it. The Mac uploads it to an external texture slot, and the web paints it into a canvas placed by `View.surface`.
 - **UI.** `pkg/ui` on both hosts.
 
 `docs/architecture.md` holds the packages, the contracts between them and the threads.
 
 ## What the spikes taught
 
-Six spikes tested the risky parts first. Their branches stay local. These findings still bind the code.
+Five spikes tested the risky parts first. Their branches stay local. These findings still bind the code.
 
 - **Blood.** Version `0.0.19` on macOS 27.2, arm64, with command-line tools and no full Xcode. Web builds need `BLOOD_WASM_LD` to point at LLVM 22's `wasm-ld`. Never run two `blood` builds in one checkout at the same time.
 - **Text.** Keep a single-line text box no taller than 2.2 times its font size, or set `text_trim: .Cap`. Taller boxes switch to multi-line layout, which aligns differently on each host.

@@ -20,7 +20,7 @@ Playback is gapless or crossfaded, with a limiter. Your files are only ever read
 
 ### Run it
 
-You need Blood 0.0.19, [Bun](https://bun.sh) and, for the web, LLVM 22's `wasm-ld`.
+You need macOS 15 or later with the Xcode command-line tools, Blood 0.0.19 and [Bun](https://bun.sh). The web build also needs LLVM 22's `wasm-ld`, from `brew install lld@22`. If yours is somewhere else, set `BLOOD_WASM_LD` to its path.
 
 ```sh
 bun plasma/mac/bundle.ts && open plasma/mac/build/Plasma.app
