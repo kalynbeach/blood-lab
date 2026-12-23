@@ -128,6 +128,16 @@ test "load rejects damaged truncated unknown and hostile data even with a valid 
     assert rejected_save(save(m))
 }
 
+test "absurdly long tags are cut at a whole character when a file enters the library" {
+    let m = Model {}
+    let root = sample_root().id
+    let long = "a${"燈".repeat(9000)}"
+    library_msg(mut m, .Host(.RootOpened(sample_root())))
+    library_msg(mut m, .Host(.Scanned { root, files: [found_file("Arc/Void.flac", Tags { title: long.clone(), genre: "Glow" })] }))
+    let kept = m.library.tracks[0].file.tags
+    assert kept.title.len() == 1024 && long.starts_with(kept.title) && kept.genre == "Glow"
+}
+
 test "large playlist chains load without recursion and corrupt cycles fail" {
     let m = Model {}
     for i in 1..2049 {

@@ -68,7 +68,6 @@ impl bind.Pack for Preset {
 }
 
 priv const SAVE_PREFIX: str = "Plasma/1:"
-priv const MAX_PAYLOAD: u64 = 268435456
 
 pub fn save(m: Model) -> str {
     let data = Vec.with_capacity<u8>(m.library.tracks.len() * 128 + 512)
@@ -82,8 +81,8 @@ pub fn save(m: Model) -> str {
 }
 
 priv fn unpack_model(data: [u8]) -> Model fails { Corrupt } {
-    let r = bind.reader_with_limit(data, MAX_PAYLOAD) catch {
-        bind.TooLarge { .. } => fail Corrupt { reason: "Library exceeds the restore size limit" }
+    let r = bind.reader_with_limit(data, data.len()) catch {
+        bind.TooLarge { .. } => fail Corrupt { reason: "Invalid library length" }
     }
     let model: Model = bind.Pack.unpack(data, mut r) catch {
         std.Malformed { at } => fail Corrupt { reason: "Invalid library data at byte $at" }
@@ -94,7 +93,6 @@ priv fn unpack_model(data: [u8]) -> Model fails { Corrupt } {
 
 pub fn load(text: str) -> Model fails { Corrupt } {
     if !text.starts_with(SAVE_PREFIX) { fail Corrupt { reason: "Unknown Plasma library version" } }
-    if text.len() > SAVE_PREFIX.len() + std.enc.base64_encoded_len(MAX_PAYLOAD + 4, .Standard) { fail Corrupt { reason: "Library exceeds the restore size limit" } }
     let bytes = std.enc.base64_decode_vec_with(text[SAVE_PREFIX.len()..], .Standard, .Strict) catch {
         std.Malformed { .. } => fail Corrupt { reason: "Invalid library encoding" }
     }
@@ -111,6 +109,7 @@ pub fn load(text: str) -> Model fails { Corrupt } {
         fail Corrupt { reason: "Duplicate track or file" }
     }
     if m.transport == .Playing { m.transport = .Paused }
+    forget_removed(mut m)
     m
 }
 

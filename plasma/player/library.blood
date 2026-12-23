@@ -102,11 +102,26 @@ fn fresh(mut lib: Library) -> u64 {
     id
 }
 
+priv const TAG_LIMIT: u64 = 1024
+
+priv fn shorten(mut s: str) {
+    if s.len() > TAG_LIMIT { s = s[..s.floor_char_boundary(TAG_LIMIT)].clone() }
+}
+
+priv fn shorten_tags(mut t: Tags) {
+    shorten(mut t.title)
+    shorten(mut t.artist)
+    shorten(mut t.album)
+    shorten(mut t.album_artist)
+    shorten(mut t.genre)
+}
+
 priv fn import_files(mut lib: Library, root: RootId, move files: Vec<Found>, now: u64) -> u64 {
     let before = lib.tracks.len()
     lib.artist_order.clear()
     for file in move files {
         if file.place.root != root { continue }
+        shorten_tags(mut file.tags)
         let key = place_key(file.place)
         if lib.places.lookup(key) is .Some(id) && lib.index.lookup(id) is .Some(i) {
             let _ = lib.pending.remove(id)
