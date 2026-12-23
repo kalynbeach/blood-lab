@@ -113,11 +113,13 @@ async function capture(port: string, query: string, size: number, outPath: strin
     await call('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } })
   }
   await call('Page.navigate', { url: `${sourceUrl}?${query}` })
-  for (let i = 0; i < 80; i++) {
+  let drawn = false
+  for (let i = 0; i < 80 && !drawn; i++) {
     const ready = await call('Runtime.evaluate', { expression: 'Boolean(window.__DONE__)' })
-    if (ready?.result?.value) break
-    await Bun.sleep(40)
+    drawn = Boolean(ready?.result?.value)
+    if (!drawn) await Bun.sleep(40)
   }
+  if (!drawn) throw new Error(`icon.html never finished drawing: ${query}`)
   await Bun.sleep(50)
   const { data } = await call('Page.captureScreenshot', { format: 'png' })
   await Bun.write(outPath, Buffer.from(data, 'base64'))
