@@ -101,7 +101,7 @@ async function open({ wasm, handle }, send, resize) {
     snapshot: () => read(wasm.plasma_save(handle)), notify, warning,
   })
   const files = library({ roots: json(wasm.plasma_roots(handle)), ...store, notify, warning })
-  const audio = playback({ wasm, resolve: files.resolve, notify, video })
+  const audio = playback({ resolve: files.resolve, notify, warning, video })
   const display = media({
     video, notify, resolve: files.resolve,
     size(slot, w, h) {

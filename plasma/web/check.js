@@ -96,7 +96,7 @@ function instrument() {
     const end = 44 + audioBytes
     const data = new Uint8Array(end + 8 + id3.length + id3.length % 2)
     const view = new DataView(data.buffer)
-    data.set(new TextEncoder().encode('RIFF    WAVEfmt                 data'))
+    data.set(new TextEncoder().encode('RIFF    WAVEfmt                     data'))
     for (const [offset, value] of [[4, data.length-8], [16, 16], [24, 48000], [28, 192000], [40, audioBytes]]) view.setUint32(offset, value, true)
     for (const [offset, value] of [[20, 1], [22, 2], [32, 4], [34, 16]]) view.setUint16(offset, value, true)
     data.set(utf8('id3 '), end)

@@ -1,53 +1,6 @@
-function openAudio({ emit }) {
-  let track, ms, heard, started, duration, timer, cue
-  function pause() {
-    if (!timer) return
-    clearInterval(timer)
-    timer = 0
-    const elapsed = performance.now() - started
-    ms += elapsed
-    heard += elapsed
-  }
-  function play() {
-    if (!track || timer) return
-    started = performance.now()
-    timer = setInterval(() => {
-      const now = performance.now()
-      ms += now - started
-      heard += now - started
-      started = now
-      emit({ type: 'Position', track, ms: Math.round(ms), heard: Math.round(heard) })
-      if (duration && ms >= duration) {
-        pause()
-        if (!cue) emit({ type: 'Ended', track })
-        else {
-          const next = cue
-          load({ ...next, at: 0, play: true })
-          emit({ type: 'Advanced', track })
-        }
-      }
-    }, 200)
-  }
-  function load(command) {
-    pause()
-    cue = null
-    track = command.track
-    ms = command.at
-    heard = 0
-    duration = command.duration
-    emit({ type: 'Loaded', track, duration })
-    if (command.play) play()
-  }
-  return {
-    load, play, pause,
-    halt() { pause(); track = null; cue = null },
-    cue(command) { cue = command },
-    seek(at) { ms = at; started = performance.now() },
-    volume() {}, equalize() {}, copyHeard(out) { out.fill(0) },
-  }
-}
+import { openAudio, unavailable } from './audio/audio.js'
 
-export function playback({ wasm, resolve, notify, video }) {
+export function playback({ resolve, notify, warning, video }) {
   let epoch = 0, queued = 0, current, deferred, level = 1, playing = false, at = 0
   const emit = event => {
     if (event.type === 'Ended' && deferred) {
@@ -57,7 +10,7 @@ export function playback({ wasm, resolve, notify, video }) {
     if (event.type === 'Advanced') current = event.track
     notify(event)
   }
-  const audio = openAudio({ wasm, emit })
+  const audio = unavailable() ? null : openAudio({ emit, video })
   let elapsed = 0, last = 0, loading
   function time() {
     if (!video.src || !current) return
@@ -74,7 +27,8 @@ export function playback({ wasm, resolve, notify, video }) {
   }
   function startVideo() {
     const token = epoch
-    video.play().catch(error => {
+    const started = audio ? audio.playVideo() : video.play()
+    started.catch(error => {
       if (epoch === token && error.name !== 'AbortError') emit({ type: 'Failed', track: current, missing: false })
     })
   }
@@ -82,7 +36,7 @@ export function playback({ wasm, resolve, notify, video }) {
     epoch++
     queued++
     current = deferred = loading = null
-    audio.halt()
+    audio?.halt()
     if (video.src) {
       video.pause()
       URL.revokeObjectURL(video.src)
@@ -100,12 +54,12 @@ export function playback({ wasm, resolve, notify, video }) {
     } else {
       queued++
       deferred = null
-      audio.cue(null)
+      audio?.cue(null)
     }
     const token = epoch, request = queued
     const live = () => token === epoch && (!cue || request === queued)
     let file
-    if (cue && (command.video || video.src)) return
+    if (cue && (command.video || video.src || !audio)) return
     try {
       file = await resolve(command, !cue)
       if (!live()) return
@@ -113,11 +67,11 @@ export function playback({ wasm, resolve, notify, video }) {
         await loading
         if (live() && !video.src) await audio.cue({ ...command, file })
       }
-      else if (!command.video) await audio.load({ ...command, file, at, play: playing })
+      else if (audio && !command.video) await audio.load({ ...command, file, at, play: playing })
       else {
         elapsed = 0
         last = at
-        video.volume = level
+        if (!audio) video.volume = level
         video.onloadedmetadata = () => {
           if (!live()) return
           video.currentTime = at / 1000
@@ -137,18 +91,28 @@ export function playback({ wasm, resolve, notify, video }) {
     switch (command.type) {
       case 'Load': return loading = open(command)
       case 'Cue': return open(command)
-      case 'Uncue': queued++; deferred = null; return audio.cue(null)
-      case 'Play': playing = true; return video.src ? startVideo() : audio.play()
-      case 'Pause': playing = false; return video.src ? video.pause() : audio.pause()
+      case 'Uncue': queued++; deferred = null; return audio?.cue(null)
+      case 'Play': playing = true; return video.src ? startVideo() : audio?.play()
+      case 'Pause':
+        playing = false
+        if (!audio) return video.pause()
+        return video.src ? audio.pauseVideo() : audio.pause()
       case 'Halt': return halt()
       case 'Seek':
         at = command.ms
         if (video.src) video.currentTime = at / 1000
-        else audio.seek(at)
+        else audio?.seek(at)
         return
-      case 'Volume': level = video.volume = command.value; return audio.volume(level)
-      case 'Equalize': return audio.equalize(command)
+      case 'Volume':
+        level = command.value
+        if (audio) audio.volume(level)
+        else video.volume = level
+        return
+      case 'Equalize':
+        if (audio) audio.equalize(command)
+        else if (command.on) warning('The equalizer and gapless playback need a cross-origin isolated page.')
+        return
     }
   }
-  return { run, copyHeard: out => audio.copyHeard(out) }
+  return { run, copyHeard: out => audio ? audio.copyHeard(out) : out.fill(0) }
 }

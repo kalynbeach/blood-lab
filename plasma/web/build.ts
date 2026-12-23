@@ -41,6 +41,7 @@ try {
   for (const file of ["abi.js", "editor.js", "trap.js"]) await Bun.write(resolve(out, file), Bun.file(resolve(ui, file)))
   const site = resolve(import.meta.dir, "site")
   for (const file of await readdir(site)) await Bun.write(resolve(out, file), Bun.file(resolve(site, file)))
+  await $`bun ${resolve(import.meta.dir, "../web_audio/build.ts")} ${resolve(out, "audio")}`.cwd(root)
   const icons = resolve(import.meta.dir, "../brand")
   if (await Bun.file(resolve(icons, "icon-192.png")).exists()) {
     await mkdir(resolve(out, "icons"))

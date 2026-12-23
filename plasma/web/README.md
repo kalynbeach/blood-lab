@@ -4,7 +4,7 @@ From the workspace root run `bun plasma/web/build.ts`, then `bun plasma/web/serv
 
 Serve `plasma/web/dist/` over HTTPS with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, and serve wasm as `application/wasm`.
 
-The worker caches only the built shell. A new release activates after the last tab using the previous version closes. Keep the origin and port stable to retain the library and directory handles. Playback in this checkout uses the silent clock in `site/playback.js` until the audio package is integrated. Local video uses the media element's own clock and audio.
+The worker caches only the built shell. A new release activates after the last tab using the previous version closes. Keep the origin and port stable to retain the library and directory handles. Music plays through `plasma/web_audio`. Local video keeps the media element's clock and sends its sound through the same equalizer and limiter. Without cross-origin isolation the media element plays everything, with no equalizer, gapless joins or visualizer input.
 
 ## Verification
 
