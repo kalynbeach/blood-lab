@@ -53,6 +53,32 @@ The product must fix these before it reuses the spike:
 
 Unproven: Safari, Firefox, background tabs, real speakers.
 
+### Shared UI, accepted
+
+Branch `spike/plasma-cross-platform-ui`, commit `e03d6e3`. The lead reran `blood check` and its four tests, inspected both captures and measured text positions separately.
+
+- One package owns the model, messages, `on`, `draw` and RGBA generators. `native/` and `web/` are thin hosts. The only branch in the view is the media leaf: `ImageId.external` on native, `View.surface` on the web.
+- `ui.app.Runner` stays. `Runner.with_window` reaches external texture uploads.
+- Draw small icons from integer-width quads. Rasterize complex art into a pixel buffer.
+- The published browser host needs small patches to expose wasm exports and mount canvases. Recheck them on every Blood upgrade.
+- Finder drops, a Playback menu and media keys attach through a small Objective-C bridge.
+
+Rules for the product:
+
+- Keep a single-line text box no taller than 2.2 times its font size, or set `text_trim: .Cap`. Taller boxes switch to multi-line layout, which top-aligns on native but not on the web. The spike's row numbers, `#`, `1 kHz` and `+3 dB` sat 6 to 7 pixels high because of this. The spike's own comparison missed it. The lead's copy with 24-point boxes moved them into place.
+- Render visualizers at no more than 1x window size and scale up. One thread needs these times to generate the spike's simple plasma pattern, before upload:
+
+| Pixels | Native | Wasm in Node |
+|---|---:|---:|
+| 320 by 200 | 0.7 ms | 1.0 ms |
+| 590 by 304 | 1.6 ms | 2.6 ms |
+| 1180 by 608 | 6.6 ms | 10.5 ms |
+| 2360 by 1216 | 25.3 ms | 42.0 ms |
+
+A 60 Hz frame is 16.7 ms, so Retina size does not fit on one thread. More complex visualizers cost more.
+
+Unproven: Retina capture, Safari and Firefox rendering, real Finder drops, hardware media keys, visible windows.
+
 ## Working rules
 
 - Read `AGENTS.md`, then `blood guide` and the topics your task needs. Blood is newer than your training data, so check signatures with `blood map --sig` and `blood show` before you write a call.
