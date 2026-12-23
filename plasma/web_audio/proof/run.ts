@@ -1,0 +1,224 @@
+import { $ } from "bun"
+import { mkdtemp, rm, readdir } from "node:fs/promises"
+import { homedir, tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+
+const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell")
+if (!await Bun.file(shell).exists()) throw new Error("Set CHROMIUM_HEADLESS_SHELL to chrome-headless-shell")
+const wanted = process.argv.slice(2)
+const work = await mkdtemp(join(tmpdir(), "plasma-audio-"))
+const media = join(work, "media")
+const site = join(work, "site")
+
+function wav(rate: number, bits: 16 | 32, frames: number, sample: (i: number, channel: number) => number) {
+  const size = frames * bits / 4
+  const bytes = new Uint8Array(44 + size)
+  const view = new DataView(bytes.buffer)
+  bytes.set(new TextEncoder().encode("RIFF    WAVEfmt                     data"))
+  view.setUint32(4, 36 + size, true)
+  view.setUint32(16, 16, true)
+  view.setUint16(20, bits === 32 ? 3 : 1, true)
+  view.setUint16(22, 2, true)
+  view.setUint32(24, rate, true)
+  view.setUint32(28, rate * bits / 4, true)
+  view.setUint16(32, bits / 4, true)
+  view.setUint16(34, bits, true)
+  view.setUint32(40, size, true)
+  const samples = bits === 32 ? new Float32Array(bytes.buffer, 44) : new Int16Array(bytes.buffer, 44)
+  for (let i = 0; i < frames * 2; i++) {
+    const x = sample(i >> 1, i & 1)
+    samples[i] = bits === 32 ? x : Math.round(x * 32767)
+  }
+  return bytes
+}
+
+const music = (rate: number, shift = 0) => (i: number, channel: number) => {
+  const t = i / rate + shift
+  return 0.2 * Math.sin(2 * Math.PI * (180 + 60 * channel + 45 * t) * t) + 0.12 * Math.sin(2 * Math.PI * (900 + 310 * Math.sin(t * 1.7)) * t) + 0.05 * Math.sin(2 * Math.PI * 3170 * t * (1 + t / 90))
+}
+const tone = (i: number) => 0.1 * Math.sin(2 * Math.PI * 1000 * i / 48000)
+
+const SPLIT = 96123, FRAMES = 200321
+const later = music(48000, 40)
+
+async function prepare() {
+  await $`mkdir -p ${media} ${site}`.quiet()
+  const save = (name: string, bytes: Uint8Array) => Bun.write(join(media, name), bytes)
+  const whole = music(48000)
+  await save("whole.wav", wav(48000, 32, FRAMES, whole))
+  await save("a.wav", wav(48000, 32, SPLIT, whole))
+  await save("b.wav", wav(48000, 32, FRAMES - SPLIT, (i, c) => whole(i + SPLIT, c)))
+  await save("c.wav", wav(48000, 32, FRAMES - SPLIT, later))
+  await save("late.wav", wav(48000, 32, FRAMES, (i, c) => i < SPLIT ? whole(i, c) : later(i - SPLIT, c)))
+  const cd = music(44100)
+  await save("whole44.wav", wav(44100, 16, FRAMES, cd))
+  await save("a44.wav", wav(44100, 16, SPLIT, cd))
+  await save("b44.wav", wav(44100, 16, FRAMES - SPLIT, (i, c) => cd(i + SPLIT, c)))
+  await save("index.wav", wav(48000, 32, 48000 * 60, (i, c) => c ? 0.25 : i * 2 ** -22 * 0.25))
+  await save("tone.wav", wav(48000, 32, 48000 * 12, tone))
+  await save("broken.wav", new TextEncoder().encode("not a sound file ".repeat(400)))
+  for (const name of ["whole44", "a44", "b44"]) await $`flac -s -f ${name}.wav`.cwd(media).quiet()
+  for (const name of ["a", "b"]) {
+    await $`ffmpeg -v error -y -i ${name}.wav -c:a pcm_s16le ${name}16.wav`.cwd(media).quiet()
+    await $`lame --quiet -b 256 ${name}16.wav ${name}.mp3`.cwd(media).quiet()
+    await $`lame --quiet -V 2 ${name}44.wav ${name}44.mp3`.cwd(media).quiet()
+    await $`afconvert -f m4af -d aac -b 256000 ${name}44.wav ${name}44.m4a`.cwd(media).quiet()
+  }
+  await $`ffmpeg -v error -y -i whole.wav -af ${"pan=5.1|c2=c0"} -c:a flac center.flac`.cwd(media).quiet()
+  await $`ffmpeg -v error -y -f lavfi -i testsrc=size=320x180:rate=30:duration=12 -i tone.wav -c:v libvpx -b:v 400k -c:a libopus -b:a 192k tone.webm`.cwd(media).quiet()
+  const long = ["wav", "flac", "mp3"].filter(kind => chosen.includes(`stream ${kind}`))
+  if (long.length) {
+    await $`ffmpeg -v error -y -f lavfi -i ${"aevalsrc=0.2*sin(2*PI*t*(200+t/9))|0.2*sin(2*PI*330*t):s=44100:d=2700"} -c:a pcm_s16le long.wav`.cwd(media).quiet()
+    if (long.includes("flac")) await $`flac -s -f -1 long.wav`.cwd(media).quiet()
+    if (long.includes("mp3")) await $`lame --quiet -b 192 -q 9 long.wav long.mp3`.cwd(media).quiet()
+  }
+  await $`bun ${resolve(import.meta.dir, "../build.ts")} ${join(site, "audio")}`.quiet()
+  for (const name of ["page.js", "recorder.js", "index.html"]) await Bun.write(join(site, name), Bun.file(join(import.meta.dir, name)))
+  await Bun.write(join(site, "playback.js"), Bun.file(resolve(import.meta.dir, "../../web/site/playback.js")))
+}
+
+const serve = (isolated: boolean) => Bun.serve({
+  hostname: "127.0.0.1", port: 0,
+  async fetch(request) {
+    const path = new URL(request.url).pathname
+    const file = Bun.file(join(site, path === "/" ? "index.html" : path))
+    if (!await file.exists()) return new Response(null, { status: 404 })
+    return new Response(file, { headers: isolated ? { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" } : {} })
+  },
+})
+
+type Pass = (result: any) => boolean
+type Scenario = { call: string, pass: Pass, origin?: number, isolated?: false, gesture?: { call: string, pass: Pass } }
+const exact: Pass = r => r.aligned && r.compared > 0 && r.wrong === 0 && r.after === 0 && r.misses === 0
+const trimmed: Pass = r => [r.early, r.beforeJoin, r.acrossJoin, r.afterJoin, r.end].every(x => x.lag === 0 && x.match > 0.9999) && r.firstFrame <= 1 && Math.abs(r.framesPastEnd) <= 1 && r.misses === 0
+const fresh: Pass = r => r.stale === 0 && r.landed && r.misses === 0
+const inPlace: Pass = r => r.lag === 0 && r.match > 0.9999
+const near = (x: number, db: number) => Math.abs(x - db) < 0.05
+const shaped: Pass = r => near(r.flatDb, -20) && near(r.copyHeardDb, -20) && near(r.boostedDb, -14) && r.limitedPeak < 1 && r.silentAtZeroVolume
+const steady: Pass = r => r.misses === 0 && r.heardMs > 6000
+const streamed: Pass = r => r.minutesStreamed > 2
+let render = ""
+const sameRender: Pass = r => r.misses === 0 && r.sha === (render ||= r.sha)
+
+const WRAP = 2 ** 31 - 60000
+const SPLIT48 = Math.round(SPLIT * 160 / 147), FRAMES48 = Math.round(FRAMES * 160 / 147)
+const scenarios: Record<string, Scenario> = {
+  codecs: { call: "codecs()", pass: r => r.mp3 && r["mp4a.40.2"] },
+  gapless: { call: `gapless("a.wav", "b.wav", "whole.wav", ${FRAMES})`, pass: exact },
+  "gapless past 2^31": { call: `gapless("a.wav", "b.wav", "whole.wav", ${FRAMES})`, pass: exact, origin: WRAP },
+  "gapless past 2^32": { call: `gapless("a.wav", "b.wav", "whole.wav", ${FRAMES})`, pass: exact, origin: -60000 },
+  "render 44.1 wav whole": { call: 'render(["whole44.wav"])', pass: sameRender },
+  "render 44.1 wav split": { call: 'render(["a44.wav", "b44.wav"])', pass: sameRender },
+  "render 44.1 flac whole": { call: 'render(["whole44.flac"])', pass: sameRender },
+  "render 44.1 flac split": { call: 'render(["a44.flac", "b44.flac"])', pass: sameRender },
+  "mp3 48": { call: `compressed("a.mp3", "b.mp3", "whole.wav", ${SPLIT}, ${FRAMES})`, pass: trimmed },
+  "mp3 44.1": { call: `compressed("a44.mp3", "b44.mp3", "whole44.wav", ${SPLIT48}, ${FRAMES48})`, pass: trimmed },
+  "aac 44.1": { call: `compressed("a44.m4a", "b44.m4a", "whole44.wav", ${SPLIT48}, ${FRAMES48})`, pass: trimmed },
+  "late cue": { call: `lateCue("a.wav", "b.wav", "c.wav", "late.wav", ${Math.round(SPLIT / 48)}, ${FRAMES}, 420, 3)`, pass: exact },
+  "cue after the join is rendered": { call: `lateCue("a.wav", "b.wav", "c.wav", "whole.wav", ${Math.round(SPLIT / 48)}, ${FRAMES}, 150, 2)`, pass: exact },
+  storm: { call: `storm("index.wav", ${48000 * 60})`, pass: fresh },
+  "storm past 2^31": { call: `storm("index.wav", ${48000 * 60})`, pass: fresh, origin: WRAP },
+  "seek wav": { call: 'seekExact("whole.wav", "whole.wav", 1234)', pass: exact },
+  "seek mp3": { call: 'seekCompressed("a.mp3", "whole.wav", 700)', pass: inPlace },
+  "surround flac": { call: 'seekCompressed("center.flac", "whole.wav", 1500)', pass: inPlace },
+  "equalizer audio": { call: 'equalizer("tone.wav", false)', pass: shaped },
+  "equalizer video": { call: 'equalizer("tone.webm", true)', pass: r => shaped(r) && r.picture[0] === 320 },
+  busy: { call: 'busy("tone.wav")', pass: steady },
+  "busy past 2^31": { call: 'busy("tone.wav")', pass: steady, origin: WRAP },
+  controls: { call: 'controls("tone.wav")', pass: r => r.waited === 1000 && r.stillPaused && r.sought === 3000 && r.moved > 3300 && r.recovered === "running" && r.quietAfterHalt },
+  broken: { call: 'broken("a.wav", "broken.wav")', pass: r => r.cueFailedWhilePlaying && r.sameTrackHeldToMs >= Math.floor(SPLIT / 48) && r.sameTrackOrder.join() === "Loaded 4,Failed 4" },
+  crossfade: { call: 'crossfade("a.wav", "b.wav", 1000)', pass: r => Math.abs(r.frames - (FRAMES - 48000)) <= 1 && r.misses === 0 },
+  rebuild: { call: 'rebuild("tone.wav")', pass: r => r.replaced && r.oldState === "closed" && r.playing && r.soundAfter },
+  locked: { call: 'lockedStart("tone.wav")', pass: r => r.contexts === 0 && r.position === 0, gesture: { call: "lockedEnd()", pass: r => r.contexts === 1 && r.position > 0 } },
+  "no isolation": { call: 'plain("tone.wav")', pass: r => !r.isolated && r.position > 0 && r.warnings.length === 1 && r.copyHeardSilent, isolated: false },
+  "stream wav": { call: 'stream("long.wav", 25)', pass: streamed },
+  "stream flac": { call: 'stream("long.flac", 25)', pass: streamed },
+  "stream mp3": { call: 'stream("long.mp3", 25)', pass: streamed },
+}
+
+const chosen = Object.keys(scenarios).filter(name => !wanted.length || wanted.some(part => name.startsWith(part)))
+const servers = [serve(true), serve(false)]
+let browser: Bun.Subprocess<"ignore", "ignore", "pipe"> | undefined
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => browser?.kill())
+try {
+  await prepare()
+  browser = Bun.spawn([shell, "--remote-debugging-port=0", "--mute-audio", "--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist",
+    "--autoplay-policy=user-gesture-required", `--user-data-dir=${join(work, "profile")}`, "about:blank"], { stdin: "ignore", stdout: "ignore", stderr: "pipe" })
+  let banner = ""
+  for await (const bytes of browser.stderr) {
+    banner += new TextDecoder().decode(bytes)
+    if (/ws:\/\/\S+/.test(banner)) break
+  }
+  const port = new URL(banner.match(/ws:\/\/\S+/)![0]).port
+  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as { type: string, webSocketDebuggerUrl: string }[]
+  const socket = new WebSocket(pages.find(page => page.type === "page")!.webSocketDebuggerUrl)
+  await new Promise(done => { socket.onopen = done })
+  socket.onclose = () => { for (const { reject } of pending.values()) reject(new Error("the browser closed")) }
+  let serial = 0
+  const pending = new Map<number, { resolve: (value: any) => void, reject: (error: Error) => void }>()
+  socket.onmessage = ({ data }) => {
+    const { id, result, error, method, params } = JSON.parse(data)
+    if (method === "Target.attachedToTarget" && params.targetInfo.type === "worker") worker = params.sessionId
+    if (method === "Runtime.exceptionThrown") console.error("page error:", params.exceptionDetails.exception?.description ?? params.exceptionDetails.text)
+    if (method === "Runtime.consoleAPICalled") console.error("console:", ...params.args.map((x: any) => x.value ?? x.description))
+    if (error) pending.get(id)?.reject(new Error(error.message))
+    else pending.get(id)?.resolve(result)
+    pending.delete(id)
+  }
+  let worker = ""
+  const call = (method: string, params = {}, sessionId?: string) => new Promise<any>((resolve, reject) => {
+    pending.set(++serial, { resolve, reject })
+    socket.send(JSON.stringify({ id: serial, method, params, sessionId }))
+  })
+  const evaluate = async (expression: string, userGesture = true) => {
+    const { result, exceptionDetails } = await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture })
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
+    return result.value
+  }
+  const memory = async () => {
+    for (const session of [undefined, worker]) await call("HeapProfiler.collectGarbage", {}, session)
+    const list = await $`ps -axo pid=,ppid=,rss=,command=`.text()
+    const renderers = list.split("\n").map(line => line.trim().split(/\s+/)).filter(([, parent, , ...rest]) => Number(parent) === browser!.pid && rest.includes("--type=renderer"))
+    return Math.round(renderers.reduce((sum, row) => sum + Number(row[2]), 0) / 1024)
+  }
+  await call("Page.enable")
+  await call("Runtime.enable")
+  await call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true })
+  const files = (await readdir(media)).map(name => join(media, name))
+  for (const name of chosen) {
+    const scenario = scenarios[name]!
+    const base = servers[scenario.isolated === false ? 1 : 0]!.url.href
+    const url = `${base}?origin=${scenario.origin ?? 0}&run=${encodeURIComponent(name)}`
+    await call("Page.navigate", { url })
+    while (!await evaluate(`location.href === ${JSON.stringify(url)} && !!window.proof`, false).catch(() => false)) await Bun.sleep(20)
+    const { root } = await call("DOM.getDocument")
+    const { nodeId } = await call("DOM.querySelector", { nodeId: root.nodeId, selector: "input" })
+    await call("DOM.setFileInputFiles", { nodeId, files })
+    const sizes: number[] = []
+    const sampling = name.startsWith("stream") && setInterval(async () => sizes.push(await memory()), 5000)
+    const judge = (label: string, result: unknown, passed: boolean) => {
+      console.log(passed ? "ok  " : "FAIL", label, JSON.stringify(result))
+      if (!passed) process.exitCode = 1
+    }
+    try {
+      const result = await evaluate(`proof.${scenario.call}`, !scenario.gesture)
+      if (sampling) clearInterval(sampling)
+      const grown = sizes.length ? sizes.at(-1)! - sizes[0]! : 0
+      judge(name, sampling ? { ...result, residentMiB: sizes } : result, scenario.pass(result) && grown < 8 && (!sampling || sizes.length > 2))
+      if (scenario.gesture) {
+        for (const type of ["mousePressed", "mouseReleased"]) await call("Input.dispatchMouseEvent", { type, x: 200, y: 200, button: "left", clickCount: 1 })
+        const after = await evaluate(`proof.${scenario.gesture.call}`, false)
+        judge(name + " after a gesture", after, scenario.gesture.pass(after))
+      }
+    } catch (error) {
+      if (sampling) clearInterval(sampling)
+      judge(name, (error as Error).message, false)
+    }
+  }
+  socket.close()
+} finally {
+  browser?.kill()
+  await browser?.exited
+  for (const server of servers) server.stop(true)
+  await rm(work, { recursive: true, force: true })
+}
