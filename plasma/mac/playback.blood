@@ -1,0 +1,116 @@
+namespace mac
+
+@derive(Copy, Eq)
+enum Output { Silent, Fast, Device }
+
+struct Playback {
+    priv orders: std.sync.Channel<Order>
+    priv events: std.sync.Channel<player.Event>
+    priv fast: bool
+}
+
+priv struct Order { cmd: player.Cmd, path: str }
+
+priv struct Deck {
+    track: Option<player.TrackId> = .None
+    next: Option<(player.TrackId, str)> = .None
+    playing: bool = false
+    ms: u64 = 0
+    heard_ms: u64 = 0
+    duration_ms: u64 = 0
+}
+
+fn Playback.new(output: Output) -> Playback {
+    Playback { orders: std.sync.Channel.unbounded(), events: std.sync.Channel.unbounded(), fast: output is .Fast }
+}
+
+fn Playback.close(move p: Playback) {
+    let Playback { orders, events, fast: _ } = move p
+    std.sync.Channel.release(move orders)
+    std.sync.Channel.release(move events)
+}
+
+fn Playback.shutdown(p: Playback) { p.orders.close() }
+
+fn Playback.send(p: Playback, cmd: player.Cmd, path: str) { let _ = p.orders.try_send(Order { cmd: cmd.clone(), path: path.clone() }) }
+
+fn Playback.poll(p: Playback) -> Option<player.Event> { p.events.try_recv().ok() }
+
+fn Playback.copy_heard(_p: Playback, mut _lr: [f32]) -> bool { false }
+
+fn Playback.unplugged(_p: Playback) -> bool { false }
+
+priv fn Playback.emit(p: Playback, move event: player.Event) needs { Bell } {
+    let _ = p.events.try_send(move event)
+    Bell.ring()
+}
+
+fn Playback.run(p: view Playback) needs { std.sys.Fs, std.sys.Clock, Bell } {
+    let deck = Deck {}
+    let last = std.sys.Clock.now()
+    while !p.orders.is_closed() {
+        let wait = if deck.playing { 10000000u64 } else { 100000000u64 }
+        if p.orders.recv_timeout(wait).ok() is .Some(order) { deck.obey(p, order) }
+        let now = std.sys.Clock.now()
+        let step = (now - last) / 1000000
+        if step == 0 { continue }
+        last += step * 1000000
+        if deck.playing { deck.advance(p, if p.fast { step * 64 } else { step }) }
+    }
+}
+
+priv fn length_ms(path: str) -> Option<u64> needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        .Some(probe(fd, path, std.sys.Fs.size(fd)?)?.duration_ms)
+    } catch { _ => .None }
+}
+
+priv fn Deck.start(mut d: Deck, p: Playback, track: player.TrackId, path: str, at_ms: u64) needs { std.sys.Fs, Bell } {
+    d.next = .None
+    d.ms = at_ms
+    d.heard_ms = 0
+    let .Some(duration_ms) = length_ms(path) else {
+        d.track = .None
+        d.playing = false
+        p.emit(.Failed { track, fault: if (std.sys.Fs.exists(path) ?? false) { .Unsupported } else { .Missing } })
+        return
+    }
+    d.track = .Some(track)
+    d.duration_ms = duration_ms
+    p.emit(.Loaded { track, duration_ms })
+}
+
+priv fn Deck.obey(mut d: Deck, p: Playback, order: Order) needs { std.sys.Fs, Bell } {
+    match order.cmd {
+        .Load(l) => { d.playing = l.play; d.start(p, l.item.track, order.path, l.at_ms) }
+        .Cue(c) => d.next = if c is .Some(x) { .Some((x.item.track, order.path.clone())) } else { .None }
+        .Play => d.playing = d.track.is_some()
+        .Pause => d.playing = false
+        .Halt => d = Deck {}
+        .Seek(ms) => { d.ms = std.num.min(ms, d.duration_ms); d.report(p) }
+        _ => ()
+    }
+}
+
+priv fn Deck.report(d: Deck, p: Playback) needs { Bell } {
+    if d.track is .Some(track) { p.emit(.Position { track, ms: d.ms, heard_ms: d.heard_ms }) }
+}
+
+priv fn Deck.advance(mut d: Deck, p: Playback, step: u64) needs { std.sys.Fs, Bell } {
+    let .Some(track) = d.track else { return }
+    d.ms += step
+    d.heard_ms += step
+    if d.ms < d.duration_ms { d.report(p); return }
+    d.ms = d.duration_ms
+    d.report(p)
+    if d.next is .Some(next) {
+        let (id, path) = next.clone()
+        p.emit(.Advanced { track: id })
+        d.start(p, id, path, 0)
+        return
+    }
+    d.playing = false
+    p.emit(.Ended { track })
+}

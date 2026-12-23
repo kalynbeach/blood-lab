@@ -1,0 +1,59 @@
+namespace mac
+
+priv const DRIFT_NS: i64 = 80000000
+
+@derive(Copy, Eq)
+priv enum Reel { Loading, Ready, Seeking, Failed }
+
+@derive(Copy)
+struct Film {
+    handle: u64
+    track: player.TrackId
+    playing: bool = false
+    seek_ms: Option<u64> = .None
+}
+
+fn Film.open(track: player.TrackId, path: str, at_ms: u64, play: bool) -> Option<Film> needs { FilmHost } {
+    let handle = FilmHost.open(std.bytes.of_str(path))
+    if handle == 0 { return .None }
+    .Some(Film { handle, track, playing: play, seek_ms: .Some(at_ms) })
+}
+
+fn Film.close(mut f: Film) needs { FilmHost } {
+    FilmHost.close(f.handle)
+    f.handle = 0
+}
+
+priv fn Film.state(f: Film) -> Reel needs { FilmHost } {
+    match FilmHost.state(f.handle) { 0 => .Loading, 1 => .Ready, 2 => .Seeking, _ => .Failed }
+}
+
+fn Film.play(mut f: Film, on: bool) needs { FilmHost } {
+    f.playing = on
+    if !on { let _ = FilmHost.pause(f.handle) }
+}
+
+fn Film.seek(mut f: Film, ms: u64) { f.seek_ms = .Some(ms) }
+
+fn Film.follow(mut f: Film, heard_ms: u64) needs { FilmHost } {
+    if !(f.state() is .Ready) { return }
+    if f.seek_ms is .Some(ms) {
+        f.seek_ms = .None
+        if !f.playing {
+            let _ = FilmHost.seek(f.handle, ms.to_i64() * 1000000, 0)
+            return
+        }
+    }
+    if !f.playing { return }
+    let want = heard_ms.to_i64() * 1000000
+    let drift = FilmHost.position_ns(f.handle, FilmHost.now_ns()) - want
+    if drift.abs() > DRIFT_NS { let _ = FilmHost.play(f.handle, want, FilmHost.now_ns()) }
+}
+
+fn Film.show(f: Film, mut window: ui.Window) -> Option<ui.Size> needs { FilmHost, ui.WindowHost, ui.MacUnsafeHost } {
+    let shown: [i64; 1] = [-1]
+    let buffer = FilmHost.frame(f.handle, FilmHost.now_ns(), mut shown)
+    if buffer == 0 || !window.bind_external(ui.ExternalSlot { raw: panel.VIDEO }, .PixelBuffer, buffer, true) { return .None }
+    let size = ui.PixelSize.unpack(FilmHost.size(f.handle))
+    .Some(ui.Size { w: size.w.to_f32(), h: size.h.to_f32() })
+}

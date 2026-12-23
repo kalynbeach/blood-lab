@@ -1,0 +1,451 @@
+namespace mac
+
+priv const WIDE: Frame = Frame { x: 0.0, y: 0.0, w: 1180.0, h: 760.0 }
+priv const COMPACT: Frame = Frame { x: 0.0, y: 0.0, w: 440.0, h: 720.0 }
+priv const WIDE_MIN: ui.Size = ui.Size { w: 760.0, h: 520.0 }
+priv const COMPACT_MIN: ui.Size = ui.Size { w: 440.0, h: 240.0 }
+priv const NODES: u64 = 4096
+priv const POSITION_NS: u64 = 50000000
+priv const SAVE_NS: u64 = 1000000000
+
+struct Face {
+    app: panel.App
+    out: Vec<player.Cmd> = []
+    touched: bool = true
+}
+
+impl ui.App<panel.Msg> for Face {
+    fn draw(s: Face, mut v: ui.View<panel.Msg>) { panel.draw(s.app, mut v) }
+    fn on(mut s: Face, msg: panel.Msg, mut cmds: ui.Cmds<panel.Msg>) {
+        s.touched = true
+        panel.on(mut s.app, msg.clone(), mut s.out, mut cmds)
+    }
+}
+
+@derive(Copy, Eq)
+enum Presence { Screen, Offscreen }
+
+@derive(Copy, Eq)
+struct Heard { track: player.TrackId, ms: u64, heard_ms: u64, at_ns: u64 }
+
+@derive(Copy, Eq)
+struct Tally { ui: u64 = 0, light: u64 = 0, presents: u64 = 0 }
+
+struct Desk {
+    face: Face
+    window: ui.Window
+    scene: ui.Scene<panel.Msg>
+    glow: Glow
+    scope: sound.Scope
+    heard: Vec<f32>
+    presence: Presence
+    dir: str
+    born_ns: u64
+    now_ns: u64
+    scope_ns: u64
+    shown: bool = true
+    look: Look = Look {}
+    lit: Look = Look {}
+    frames: Frames = Frames {}
+    compact: bool = false
+    leaving_full: bool = false
+    homes: Map<player.RootId, str> = Map.new()
+    sweeps: Vec<Sweep> = []
+    sweeping: Option<player.RootId> = .None
+    opening: Vec<player.Place> = []
+    unsaved_ns: Option<u64> = .None
+    saving: bool = false
+    saved_ns: u64 = 0
+    art: Option<player.TrackId> = .None
+    menu: Option<u64> = .None
+    playing: Option<NowPlaying> = .None
+    position: Option<Heard> = .None
+    told_ns: u64 = 0
+    film: Option<Film> = .None
+    settle_ns: u64 = 0
+    quit: bool = false
+    drawn: Tally = Tally {}
+}
+
+@derive(Copy)
+struct Crew { playback: view Playback, scanner: view Scanner, clerk: view Clerk }
+
+struct NoWindow { reason: str }
+
+fn Desk.open(presence: Presence, dir: str, move model: player.Model, frames: Frames, scale: ui.BackingScale) -> Desk needs { Hosts } fails { NoWindow, Dark } {
+    let compact = model.settings.mode is .Compact
+    let size = if compact { frames.compact ?? COMPACT } else { frames.wide ?? WIDE }
+    let mode: ui.SurfaceMode = match presence {
+        .Screen => .Standard { start_hidden: true }
+        .Offscreen => .Headless { scale }
+    }
+    if presence is .Screen { let _ = Shell.prepare() }
+    let window = ui.Window.open(size.w, size.h, "Plasma", .Dark, mode)
+    if !window.is_open() { fail NoWindow { reason: "macOS did not open a window" } }
+    let glow = try { Glow.open(window.host_handle())? } catch { Dark { reason } => { window.close(); fail Dark { reason } } }
+    let now = ui.WindowHost.now_ns()
+    let d = Desk {
+        face: Face { app: panel.App { player: model, platform: .Mac, w: size.w, h: size.h } }
+        window, glow, presence, dir: dir.clone(), frames, compact
+        scene: ui.Scene.open<panel.Msg>(NODES, size.w, size.h)
+        scope: sound.Scope.new()
+        heard: Vec.filled(sound.WINDOW * 2, 0.0f32)
+        born_ns: now, now_ns: now, scope_ns: now
+    }
+    if presence is .Screen {
+        Bell.bell(d.window.host_handle())
+        d.look = Look.read(Shell.attach(d.window.host_handle()))
+        Shell.media()
+        d.place(if compact { frames.compact } else { frames.wide })
+        d.shown = false
+    } else {
+        d.limit()
+    }
+    d.dress()
+    d
+}
+
+fn Desk.close(mut d: Desk) needs { Hosts } {
+    if d.film is .Some(_) { d.drop_film() }
+    if d.presence is .Screen {
+        Shell.detach()
+        Bell.bell(0)
+    }
+    d.glow.close()
+    d.window.close()
+}
+
+fn Desk.say(mut d: Desk, move msg: player.Msg) {
+    ui.dispatch(mut d.scene, mut d.face, panel.Msg.Player(move msg))
+}
+
+fn Desk.hear(mut d: Desk, move event: player.Event) { d.say(.Host(move event)) }
+
+priv fn Desk.settings(d: Desk) -> view player.Settings { d.face.app.player.settings }
+
+priv fn Desk.dress(mut d: Desk) needs { Hosts } {
+    let dark = match d.settings().theme { .System => d.look.dark, .Dark => true, .Light => false }
+    let next = Look { dark, reduced: d.look.reduced }
+    if next == d.lit && d.face.app.dark == dark && d.face.app.reduced == next.reduced { return }
+    d.lit = next
+    d.face.app.dark = dark
+    d.face.app.reduced = next.reduced
+    d.face.touched = true
+    d.scene.prefer(if next.reduced { .Reduced } else { .Full })
+    let _ = d.window.set_theme(if dark { .Dark } else { .Light })
+    d.scene.invalidate()
+}
+
+priv fn Desk.limit(mut d: Desk) needs { Hosts } {
+    let least = if d.compact { COMPACT_MIN } else { WIDE_MIN }
+    let _ = d.window.set_min_size(least.w, least.h)
+    if d.presence is .Screen { Shell.limit(d.window.host_handle(), if d.compact { COMPACT.w } else { 0.0 }) }
+}
+
+priv fn Desk.place(mut d: Desk, saved: Option<Frame>) needs { Hosts } {
+    let want = saved ?? if d.compact { COMPACT } else { WIDE }
+    let at: [f32; 4] = [want.x, want.y, if d.compact { COMPACT.w } else { want.w }, want.h]
+    d.limit()
+    if d.presence is .Screen { Shell.fit(d.window.host_handle(), mut at, saved.is_some()) }
+    d.window.set_logical_size(at[2].to_u32(), at[3].to_u32())
+    if d.presence is .Screen { Shell.origin(d.window.host_handle(), at[0], at[1]) }
+    d.resize(at[2], at[3])
+}
+
+fn Desk.resize(mut d: Desk, w: f32, h: f32) {
+    d.face.app.w = w
+    d.face.app.h = h
+    d.face.touched = true
+    d.scene.input(mut d.face, .Resize { width: w, height: h })
+}
+
+fn Desk.remember(mut d: Desk) needs { Hosts } {
+    let at: [f32; 4] = [0.0; 4]
+    if d.presence is .Offscreen || !Shell.frame(d.window.host_handle(), mut at) { return }
+    let frame = Frame { x: at[0], y: at[1], w: at[2], h: at[3] }
+    if d.compact { d.frames.compact = .Some(frame) } else { d.frames.wide = .Some(frame) }
+}
+
+fn Desk.fit(mut d: Desk) needs { Hosts } {
+    let compact = d.settings().mode is .Compact
+    if compact == d.compact { return }
+    if compact && d.presence is .Screen && Shell.full(d.window.host_handle()) {
+        if !d.leaving_full { let _ = ui.WindowHost.toggle_fullscreen(d.window.host_handle()) }
+        d.leaving_full = true
+        return
+    }
+    d.remember()
+    d.compact = compact
+    d.place(if compact { d.frames.compact } else { d.frames.wide })
+}
+
+fn Desk.show(mut d: Desk) needs { Hosts } {
+    d.shown = true
+    d.scene.invalidate()
+    d.frame()
+    d.window.set_visible(true)
+}
+
+fn Desk.wait_ms(d: Desk) -> u64 {
+    if d.drawing() { return 100 }
+    if d.now_ns < d.settle_ns { return 20 }
+    if d.playing_now() { return 100 }
+    if d.unsaved_ns.is_some() || d.saving || d.sweeping.is_some() { return 200 }
+    5000
+}
+
+fn Desk.playing_now(d: Desk) -> bool { d.face.app.player.transport is .Playing }
+
+priv fn Desk.lively(d: Desk) -> bool { d.playing_now() || !d.scope.still || panel.moving(d.face.app) }
+
+priv fn Desk.drawing(d: Desk) -> bool { d.shown && (d.lively() || d.scene.wants_frame()) }
+
+fn Desk.meet(mut d: Desk, ev: ui.engine.HostEvent) needs { Hosts } {
+    match ev.kind {
+        ui.engine.EV_QUIT => if ev.mods & 1 != 0 || d.presence is .Offscreen { d.quit = true } else { d.hide() }
+        ui.EV_REOPEN => if !d.shown { d.show() }
+        ui.engine.EV_HOTKEY => ()
+        ui.engine.EV_RESIZE => d.resize(ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+        _ => {
+            if nudge(ev) is .Some(ms) { d.say(.Nudge(ms)); return }
+            if ev.kind != ui.engine.EV_TICK { d.face.touched = true }
+            if !ui.engine.route_event_step(mut d.window, ev, mut d.scene, mut d.face) { d.quit = true }
+        }
+    }
+}
+
+fn nudge(ev: ui.engine.HostEvent) -> Option<i64> {
+    if ev.kind != ui.engine.EV_KEY || ev.mods & 15 != 5 { return .None }
+    match ui.engine.mac_key(ev.a) { .Left => .Some(-5000), .Right => .Some(5000), _ => .None }
+}
+
+priv fn Desk.hide(mut d: Desk) needs { Hosts } {
+    d.remember()
+    d.window.set_visible(false)
+    d.shown = false
+    d.rest()
+}
+
+priv fn Desk.rest(mut d: Desk) needs { ui.WindowHost } {
+    if d.window.needs_active_disarm(false) { let _ = d.window.present(mut d.scene, .Idle, false) }
+}
+
+fn Desk.work(mut d: Desk, crew: Crew) needs { Hosts } {
+    d.tick()
+    if d.presence is .Screen {
+        for m in mail() { d.open_mail(m) }
+    }
+    d.listen(crew.playback)
+    while crew.scanner.poll() is .Some(event) { d.found(event) }
+    while crew.clerk.poll() is .Some(done) { d.received(done) }
+    d.obey(crew)
+    d.start_sweep(crew.scanner)
+    d.save_soon(crew.clerk)
+    d.want_art(crew.clerk)
+    d.dress()
+    d.fit()
+    if d.presence is .Screen { d.tell_mac() }
+}
+
+fn Desk.clock(mut d: Desk) needs { std.sys.Clock } {
+    let wall = wall_ms()
+    if wall >= d.face.app.player.now_ms + 1000 { d.hear(.Clock { now_ms: wall }) }
+}
+
+priv fn Desk.listen(mut d: Desk, p: Playback) needs { Hosts } {
+    let late: Option<Heard> = .None
+    while p.poll() is .Some(event) {
+        d.clock()
+        match event {
+            .Position { track, ms, heard_ms } => {
+                late = .Some(Heard { track, ms, heard_ms, at_ns: d.now_ns })
+                d.position = late
+            }
+            other => {
+                if late is .Some(h) { d.hear(.Position { track: h.track, ms: h.ms, heard_ms: h.heard_ms }) }
+                late = .None
+                d.hear(other.clone())
+            }
+        }
+    }
+    if late is .Some(h) {
+        if d.now_ns - d.told_ns >= POSITION_NS || !d.playing_now() {
+            d.told_ns = d.now_ns
+            d.hear(.Position { track: h.track, ms: h.ms, heard_ms: h.heard_ms })
+        }
+    }
+    if p.unplugged() { d.say(.Pause) }
+}
+
+fn Desk.obey(mut d: Desk, crew: Crew) needs { Hosts } {
+    while !d.face.out.is_empty() {
+        for cmd in std.mem.take(mut d.face.out) { d.run(cmd, crew) }
+    }
+}
+
+priv fn Desk.path_of(d: Desk, place: player.Place) -> Option<str> {
+    if d.homes.get_view(place.root) is .Some(home) { .Some(under(home.to_owned(), place.path)) } else { .None }
+}
+
+priv fn Desk.run(mut d: Desk, cmd: player.Cmd, crew: Crew) needs { Hosts } {
+    d.settle_ns = d.now_ns + 2000000000
+    match cmd {
+        .Load(l) => {
+            d.drop_film()
+            d.position = .None
+            let .Some(path) = d.path_of(l.place) else {
+                crew.playback.send(.Halt, "")
+                d.hear(.Failed { track: l.item.track, fault: .Missing })
+                return
+            }
+            if l.video { d.film = Film.open(l.item.track, path, l.at_ms, l.play) }
+            crew.playback.send(cmd, path)
+        }
+        .Cue(c) => {
+            let next = if c is .Some(x) { x.clone() } else { crew.playback.send(cmd, ""); return }
+            if d.path_of(next.place) is .Some(path) { crew.playback.send(cmd, path) } else {
+                crew.playback.send(.Cue(.None), "")
+                d.hear(.Failed { track: next.item.track, fault: .Missing })
+            }
+        }
+        .Play | .Pause | .Seek(_) | .Halt => {
+            crew.playback.send(cmd, "")
+            d.direct_film(cmd)
+        }
+        .Volume(_) | .Equalize(_) => crew.playback.send(cmd, "")
+        .Save => if d.unsaved_ns.is_none() { d.unsaved_ns = .Some(d.now_ns) }
+        .ChooseFolder => if d.presence is .Screen { Shell.pick(d.window.host_handle(), true, 0) }
+        .ChooseFiles => if d.presence is .Screen { Shell.pick(d.window.host_handle(), false, 0) }
+        .Reconnect(id) => d.reconnect(id)
+        .CancelScan => {
+            crew.scanner.cancel()
+            d.sweeping = .None
+            d.sweeps.clear()
+            d.opening.clear()
+        }
+        .Reveal(place) => if d.presence is .Screen && d.path_of(place) is .Some(path) { Shell.reveal(std.bytes.of_str(path)) }
+        .Mode(_) => ()
+    }
+}
+
+priv fn Desk.direct_film(mut d: Desk, cmd: player.Cmd) needs { Hosts } {
+    if cmd is .Halt { d.drop_film(); return }
+    if d.film is .Some(f) {
+        match cmd {
+            .Play => f.play(true)
+            .Pause => f.play(false)
+            .Seek(ms) => f.seek(ms)
+            _ => ()
+        }
+        d.film = .Some(f)
+    }
+}
+
+priv fn Desk.drop_film(mut d: Desk) needs { Hosts } {
+    if d.film is .Some(f) { f.close() }
+    d.film = .None
+    if d.face.app.picture.is_some() {
+        d.face.app.picture = .None
+        d.window.clear_external(ui.ExternalSlot { raw: panel.VIDEO })
+        d.scene.invalidate()
+    }
+}
+
+priv fn Desk.heard_ms(d: Desk) -> u64 {
+    let .Some(h) = d.position else { return d.face.app.player.position_ms }
+    if d.playing_now() { h.ms + (d.now_ns - h.at_ns) / 1000000 } else { h.ms }
+}
+
+priv fn Desk.roll_film(mut d: Desk) -> bool needs { Paint } {
+    let heard = d.heard_ms()
+    if d.film is .Some(f) {
+        f.follow(heard)
+        let size = f.show(mut d.window)
+        d.film = .Some(f)
+        if size is .Some(s) {
+            if d.face.app.picture.is_none() { d.scene.invalidate() }
+            d.face.app.picture = .Some(s)
+            return true
+        }
+    }
+    false
+}
+
+fn Desk.observe(mut d: Desk, heard: bool) {
+    let dt = std.num.min(d.now_ns - d.scope_ns, 100000000).to_f32() / 1000000000.0
+    d.scope_ns = d.now_ns
+    if d.playing_now() || !d.scope.still { d.scope.observe(d.heard, d.playing_now() && heard, dt) }
+}
+
+fn Desk.tick(mut d: Desk) needs { ui.WindowHost } {
+    d.now_ns = ui.WindowHost.now_ns()
+    d.face.app.now = (d.now_ns - d.born_ns).to_f64() / 1000000000.0
+}
+
+fn Desk.frame(mut d: Desk) needs { Paint } {
+    if !d.shown { d.rest(); return }
+    let rolled = d.roll_film()
+    let kind = d.scene.step_host(d.face, mut d.window)
+    let lit = d.face.touched || d.lively() || !(kind is .Idle | .Paint)
+    d.face.touched = false
+    if !(kind is .Idle) { d.drawn.ui += 1 }
+    if lit && d.glow.draw(mut d.window, panel.scene(d.face.app), d.scope) { d.drawn.light += 1 }
+    if kind is .Idle && (lit || rolled) { kind = .Paint }
+    let active = d.drawing()
+    if kind is .Idle && !d.window.has_pending_submit() && !d.window.needs_active_disarm(active) { return }
+    d.drawn.presents += 1
+    match d.presence {
+        .Screen => { let _ = d.window.present(mut d.scene, kind, active) }
+        .Offscreen => { let _ = d.window.present_offscreen(mut d.scene, kind, active) }
+    }
+}
+
+priv fn Desk.save_soon(mut d: Desk, clerk: Clerk) needs { Hosts } {
+    let .Some(since) = d.unsaved_ns else { return }
+    if d.saving || d.now_ns - since < SAVE_NS || d.now_ns - d.saved_ns < SAVE_NS { return }
+    d.save_now(clerk)
+}
+
+fn Desk.save_now(mut d: Desk, clerk: Clerk) needs { Hosts } {
+    d.remember()
+    d.unsaved_ns = .None
+    d.saving = true
+    d.saved_ns = d.now_ns
+    clerk.ask(.Keep { dir: d.dir.clone(), model: d.face.app.player.clone(), frames: d.frames })
+}
+
+priv fn Desk.want_art(mut d: Desk, clerk: Clerk) needs { Hosts } {
+    let m = d.face.app.player
+    let track: Option<player.TrackId> = if m.queue.current is .Some(item) { Option<player.TrackId>.Some(item.track) } else { .None }
+    if track == d.art { return }
+    d.art = track
+    d.show_art(.None)
+    let .Some(id) = track else { return }
+    if player.position(m, id) is .Some(i) && d.path_of(m.library.tracks[i].file.place) is .Some(path) { clerk.ask(.Art { track: id, path }) }
+}
+
+priv fn Desk.show_art(mut d: Desk, picture: Option<Picture>) needs { Hosts } {
+    let slot = ui.ExternalSlot { raw: panel.ART }
+    let had = d.face.app.art.is_some()
+    d.face.app.art = .None
+    if picture is .Some(p) {
+        if d.window.upload_external(slot, p.rgba, p.w.to_u64(), p.h.to_u64(), .Rgba8) {
+            d.face.app.art = .Some(ui.Size { w: p.w.to_f32(), h: p.h.to_f32() })
+        }
+        if d.presence is .Screen { Shell.playing_art(p.rgba, p.w, p.h) }
+    } else if had {
+        d.window.clear_external(slot)
+        if d.presence is .Screen { Shell.playing_art(b"", 0, 0) }
+    }
+    if had || d.face.app.art.is_some() { d.scene.invalidate() }
+}
+
+priv fn Desk.received(mut d: Desk, done: Done) needs { Hosts } {
+    match done {
+        .Kept(ok) => {
+            d.saving = false
+            if !ok { d.hear(.SaveFailed) } else if d.unsaved_ns.is_none() { d.hear(.Saved) }
+        }
+        .Art { track, picture } => if d.art == Option<player.TrackId>.Some(track) { d.show_art(picture) }
+    }
+}

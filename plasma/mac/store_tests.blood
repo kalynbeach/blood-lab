@@ -1,0 +1,81 @@
+namespace mac
+
+priv fn model(volume: f32) -> player.Model {
+    let m = player.Model {}
+    m.settings.volume = volume
+    m
+}
+
+priv fn volume_of(r: Restored) -> f32 {
+    match r {
+        .Whole(m) => m.settings.volume
+        .Older { model, .. } => model.settings.volume
+        .Fresh | .Lost { .. } => -1.0
+    }
+}
+
+test "A saved library comes back, and an empty folder starts fresh" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("plasma-store")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/Plasma"
+        assert restore(dir) is .Fresh
+        keep(dir, player.save(model(0.25)))?
+        let r = restore(dir)
+        assert r is .Whole(_) && volume_of(r) == 0.25
+    }
+}
+
+test "A damaged library is set aside and the previous one is restored" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("plasma-store")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/Plasma"
+        keep(dir, player.save(model(0.25)))?
+        keep(dir, player.save(model(0.5)))?
+        std.sys.write_text("$dir/library", "Plasma/1:half a file")?
+        let r = restore(dir)
+        assert volume_of(r) == 0.25
+        let aside = match r { .Older { aside, .. } => aside.clone() ?? "", _ => "" }
+        assert std.sys.Fs.read_text(aside)? == "Plasma/1:half a file"
+        keep(dir, player.save(model(0.75)))?
+        assert volume_of(restore(dir)) == 0.75
+        assert std.sys.Fs.read_text(aside)? == "Plasma/1:half a file"
+    }
+}
+
+test "When both copies are damaged, both are kept" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("plasma-store")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path().clone()
+        std.sys.write_text("$dir/library", "one")?
+        std.sys.write_text("$dir/library-backup", "two")?
+        assert restore(dir) is .Lost { .. }
+        let kept = [e.name.clone() for e in std.sys.Fs.list(dir)?]
+        assert kept.len() == 2 && all_damaged(kept)
+    }
+}
+
+priv fn all_damaged(v: Vec<str>) -> bool {
+    for name in v { if !name.contains("-damaged-") { return false } }
+    true
+}
+
+test "A crash between the two renames still finds the previous library" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("plasma-store")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path().clone()
+        keep(dir, player.save(model(0.25)))?
+        std.sys.Fs.rename("$dir/library", "$dir/library-backup")?
+        let r = restore(dir)
+        assert volume_of(r) == 0.25 && r is .Older { aside: .None, .. }
+    }
+}
+
+test "Window frames survive a round trip and nonsense is ignored" {
+    let f = Frames { wide: .Some(Frame { x: -1200.0, y: 40.0, w: 1180.0, h: 760.0 }), compact: .Some(Frame { x: 10.0, y: 20.0, w: 440.0, h: 700.0 }) }
+    assert Frames.read(f.write()) == f
+    assert Frames.read("wide 1 2 3\ncompact 0 0 99999 700\nother") == Frames {}
+}

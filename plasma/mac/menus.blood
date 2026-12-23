@@ -1,0 +1,124 @@
+namespace mac
+
+@derive(Copy, Eq)
+struct NowPlaying { track: player.TrackId, state: player.Transport, duration_ms: u64, at_ms: u64, at_ns: u64 }
+
+priv fn bit(on: bool, at: u64) -> u64 { if on { 1u64 << at } else { 0 } }
+
+fn menu_bits(m: player.Model) -> u64 {
+    let s = m.settings
+    let repeat: u64 = match m.queue.repeat { .Off => 0, .All => 1, .One => 2 }
+    let mode: u64 = match s.mode { .Library => 0, .Compact => 1, .Stage => 2 }
+    let queue = match s.mode { .Library => s.library_queue, .Compact => s.compact_list, .Stage => s.stage_queue }
+    let equalizer = match s.mode { .Library => s.library_eq, .Compact => s.compact_eq, .Stage => s.stage_eq }
+    bit(m.transport is .Playing, 0) | bit(m.queue.current.is_some(), 1) | bit(m.queue.stop_after, 2) | bit(m.queue.shuffle, 3)
+        | repeat << 4 | mode << 6 | bit(s.browser, 8) | bit(queue, 9) | bit(equalizer, 10) | bit(s.crossfade_s > 0, 11) | bit(s.muted, 12)
+}
+
+priv enum Ask { Player(player.Msg), Key { ch: u32, opt: bool }, FullScreen, RepeatTo(player.Repeat) }
+
+priv fn key(ch: u32, opt: bool) -> Ask { .Key { ch, opt } }
+
+priv fn ask(item: Item, m: player.Model) -> Ask {
+    match item {
+        .AddFolder => .Player(.ChooseFolder)
+        .AddFiles => .Player(.ChooseFiles)
+        .NewPlaylist => key('n', false)
+        .NewSmart => key('n', true)
+        .TrackInfo => key('i', false)
+        .Find => key('f', false)
+        .Play => .Player(.Toggle)
+        .Stop => .Player(.Stop)
+        .StopAfter => .Player(.StopAfter)
+        .Next => .Player(.Next)
+        .Previous => .Player(.Previous)
+        .Shuffle => .Player(.Shuffle)
+        .RepeatOff => .RepeatTo(.Off)
+        .RepeatAll => .RepeatTo(.All)
+        .RepeatOne => .RepeatTo(.One)
+        .Crossfade => .Player(.Crossfade(if m.settings.crossfade_s > 0 { 0 } else { 6 }))
+        .Louder => .Player(.Volume(std.num.min(m.settings.volume + 0.05, 1.0)))
+        .Quieter => .Player(.Volume(std.num.max(m.settings.volume - 0.05, 0.0)))
+        .Mute => .Player(.Mute)
+        .Library => .Player(.Mode(.Library))
+        .Compact => .Player(.Mode(.Compact))
+        .Stage => .Player(.Mode(.Stage))
+        .Browser => key('b', false)
+        .Queue => key('u', true)
+        .Equalizer => key('e', true)
+        .Playing => key('l', false)
+        .FullScreen => .FullScreen
+    }
+}
+
+fn Desk.choose(mut d: Desk, item: Item) needs { Hosts } {
+    match ask(item, d.face.app.player) {
+        .Player(m) => d.say(m.clone())
+        .Key { ch, opt } => {
+            d.face.touched = true
+            d.scene.input(mut d.face, .Key { key: .Char { ch }, mods: ui.Mods { cmd: true, opt } })
+        }
+        .RepeatTo(want) => for _i in 0..2 {
+            if d.face.app.player.queue.repeat != want { d.say(.Repeat) }
+        }
+        .FullScreen => d.full_screen()
+    }
+}
+
+priv fn Desk.full_screen(mut d: Desk) needs { Hosts } {
+    if d.compact { d.say(.Mode(.Stage)); d.fit() }
+    let _ = ui.WindowHost.toggle_fullscreen(d.window.host_handle())
+}
+
+fn Desk.open_mail(mut d: Desk, m: Mail) needs { Hosts } {
+    d.clock()
+    match m {
+        .Menu(item) => d.choose(item)
+        .Picked { root, paths } => match root {
+            .Some(id) => if paths.len() > 0 { d.relink(id, paths[0]) }
+            .None => d.add(paths, false)
+        }
+        .Dropped(paths) => d.add(paths, false)
+        .Opened(paths) => d.add(paths, true)
+        .Look(look) => d.look = look
+        .Shown(on) => {
+            if on && !d.shown { d.scene.invalidate() }
+            d.shown = on
+        }
+        .Player(msg) => d.say(msg.clone())
+        .Volumes => d.settle_roots()
+        .Full(on) => {
+            d.menu = .None
+            if !on { d.leaving_full = false }
+        }
+    }
+}
+
+fn Desk.tell_mac(mut d: Desk) needs { Hosts } {
+    let m = d.face.app.player
+    let bits = menu_bits(m)
+    if d.menu != Option<u64>.Some(bits) {
+        d.menu = .Some(bits)
+        Shell.menu(bits)
+    }
+    let next: Option<NowPlaying> = if m.queue.current is .Some(item) {
+        Option<NowPlaying>.Some(NowPlaying { track: item.track, state: m.transport, duration_ms: m.duration_ms, at_ms: m.position_ms, at_ns: d.now_ns })
+    } else { .None }
+    if !changed(d.playing, next) { return }
+    d.playing = next
+    let .Some(p) = next else { Shell.playing(b"", 0, 0, 0, false); return }
+    let .Some(i) = player.position(m, p.track) else { return }
+    let t = m.library.tracks[i]
+    let text = "${player.title(t)}\0${player.artist(t)}\0${player.album(t)}"
+    let state = match p.state { .Playing => 1i32, .Paused => 2i32, .Stopped => 2i32 }
+    Shell.playing(std.bytes.of_str(text), p.at_ms, p.duration_ms, state, t.file.video)
+}
+
+fn changed(old: Option<NowPlaying>, next: Option<NowPlaying>) -> bool {
+    let .Some(a) = old else { return next.is_some() }
+    let .Some(b) = next else { return true }
+    if a.track != b.track || a.state != b.state || a.duration_ms != b.duration_ms { return true }
+    let want = if a.state is .Playing { a.at_ms + (b.at_ns - a.at_ns) / 1000000 } else { a.at_ms }
+    let gap = if want > b.at_ms { want - b.at_ms } else { b.at_ms - want }
+    gap > 1500
+}

@@ -1,0 +1,166 @@
+namespace mac
+
+const BATCH: u64 = 48
+const BATCH_NS: u64 = 250000000
+
+enum Extent { Folder, Files(Vec<str>) }
+
+struct Sweep {
+    root: player.Root
+    home: str
+    extent: Extent
+    first: Vec<str> = []
+    known: Vec<player.Found> = []
+    taken: Vec<str> = []
+}
+
+priv struct Turn { sweep: Sweep, epoch: u64 }
+
+struct Scanner {
+    priv turns: std.sync.Channel<Turn>
+    priv events: std.sync.Channel<player.Event>
+    priv epoch: Atomic<u64>
+}
+
+priv struct Walk {
+    root: player.RootId
+    home: str
+    epoch: u64
+    known: Map<str, player.Found>
+    taken: Set<str>
+    batch: Vec<player.Found> = []
+    seen: u64 = 0
+    unread: u64 = 0
+    folder: str = ""
+    sent_ns: u64 = 0
+}
+
+fn Scanner.new() -> Scanner {
+    Scanner { turns: std.sync.Channel.unbounded(), events: std.sync.Channel.unbounded(), epoch: Atomic.new(0u64) }
+}
+
+fn Scanner.close(move s: Scanner) {
+    let Scanner { turns, events, epoch: _ } = move s
+    std.sync.Channel.release(move turns)
+    std.sync.Channel.release(move events)
+}
+
+fn Scanner.sweep(s: Scanner, move sweep: Sweep) {
+    let _ = s.turns.try_send(Turn { sweep, epoch: s.epoch.load(.Acquire) })
+}
+
+fn Scanner.cancel(s: Scanner) { let _ = s.epoch.fetch_add(1, .AcqRel) }
+
+fn Scanner.shutdown(s: Scanner) {
+    s.cancel()
+    s.turns.close()
+}
+
+fn Scanner.poll(s: Scanner) -> Option<player.Event> { s.events.try_recv().ok() }
+
+fn Scanner.run(s: view Scanner) needs { std.sys.Fs, std.sys.Clock, Bell } {
+    while (try s.turns.recv()).ok() is .Some(turn) { s.walk_root(turn) }
+}
+
+priv fn Scanner.emit(s: Scanner, move event: player.Event) needs { Bell } {
+    let _ = s.events.try_send(move event)
+    Bell.ring()
+}
+
+priv fn Scanner.stopped(s: Scanner, w: Walk) -> bool { s.epoch.load(.Acquire) != w.epoch }
+
+priv fn Scanner.walk_root(s: Scanner, turn: Turn) needs { std.sys.Fs, std.sys.Clock, Bell } {
+    let sweep = turn.sweep
+    let known: Map<str, player.Found> = Map.new()
+    for f in sweep.known { known.insert(f.place.path.clone(), f.clone()) }
+    let taken: Set<str> = Set.new()
+    for path in sweep.taken { let _ = taken.insert(path.clone()) }
+    let w = Walk { root: sweep.root.id, home: sweep.home.clone(), epoch: turn.epoch, known, taken, sent_ns: std.sys.Clock.now() }
+    if s.stopped(w) { return }
+    if (try std.sys.Fs.list(sweep.home)).is_err() {
+        s.emit(.RootAccess { root: w.root, access: .Reopen })
+        return
+    }
+    s.emit(.RootOpened(sweep.root.clone()))
+    let done: Set<str> = Set.new()
+    for path in sweep.first {
+        if done.insert(path.clone()) { s.visit(mut w, path) }
+    }
+    if !done.is_empty() { s.flush(mut w) }
+    match sweep.extent {
+        .Files(paths) => for path in paths {
+            if s.stopped(w) { return }
+            if done.insert(path.clone()) { s.visit(mut w, path) }
+        }
+        .Folder => s.walk_folder(mut w, done)
+    }
+    if s.stopped(w) { return }
+    s.flush(mut w)
+    s.emit(.ScanDone { root: w.root, unread: w.unread })
+}
+
+priv fn Scanner.walk_folder(s: Scanner, mut w: Walk, done: Set<str>) needs { std.sys.Fs, std.sys.Clock, Bell } {
+    let folders: Vec<str> = [""]
+    while (try folders.pop()).ok() is .Some(folder) {
+        w.folder = folder.clone()
+        let entries = std.sys.Fs.list(under(w.home, folder)) catch {
+            std.sys.IoError { .. } => { w.unread += 1; continue }
+        }
+        let inner: Vec<str> = []
+        for e in entries {
+            if s.stopped(w) { return }
+            if e.name.starts_with(".") { continue }
+            let path = if folder.is_empty() { e.name.clone() } else { "$folder/${e.name}" }
+            if w.taken.contains(under(w.home, path)) { continue }
+            match e.kind {
+                .Dir => inner.push(path)
+                .File | .Symlink => if media.supported(e.name) && !done.contains(path) { s.visit(mut w, path) }
+                .Other => ()
+            }
+        }
+        while (try inner.pop()).ok() is .Some(next) { folders.push(next) }
+    }
+}
+
+priv fn Scanner.visit(s: Scanner, mut w: Walk, path: str) needs { std.sys.Fs, std.sys.Clock, Bell } {
+    w.seen += 1
+    try { w.batch.push(look_at(w, path)?) } catch {
+        std.sys.IoError { .. } => w.unread += 1
+        media.Unreadable { .. } => w.unread += 1
+    }
+    if w.batch.len() >= BATCH || std.sys.Clock.now() - w.sent_ns >= BATCH_NS { s.flush(mut w) }
+}
+
+priv fn Scanner.flush(s: Scanner, mut w: Walk) needs { std.sys.Clock, Bell } {
+    w.sent_ns = std.sys.Clock.now()
+    s.emit(.Scanning { root: w.root, seen: w.seen, folder: w.folder.clone() })
+    if !w.batch.is_empty() { s.emit(.Scanned { root: w.root, files: std.mem.take(mut w.batch) }) }
+}
+
+priv fn look_at(w: Walk, path: str) -> player.Found needs { std.sys.Fs } fails { std.sys.IoError, media.Unreadable } {
+    let fd = std.sys.Fs.open(under(w.home, path), .ReadNonBlock)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let st = std.sys.Fs.stat_fd(fd)?
+    if !(st.kind is .File) { fail media.Unreadable { reason: "not a file" } }
+    let modified_ms = (st.modified.ns / 1000000).to_u64()
+    if w.known.get_view(path) is .Some(old) && old.bytes == st.len && old.modified_ms == modified_ms { return old.to_owned() }
+    let info = probe(fd, path, st.len)?
+    player.Found {
+        place: player.Place { root: w.root, path: path.clone() }
+        kind: info.kind, video: info.video, duration_ms: info.duration_ms
+        bytes: st.len, modified_ms, tags: info.tags.clone()
+    }
+}
+
+fn probe(fd: std.os.Fd, name: str, size: u64) -> media.Info needs { std.sys.Fs } fails { std.sys.IoError, media.Unreadable } {
+    let p = media.Probe.new(name, size)
+    let bytes: Vec<u8> = []
+    loop {
+        match p.step(bytes)? {
+            .Read(span) => bytes = std.sys.Fs.read_exact_at(fd, span.at, span.len)?
+            .Done(info) => break info.clone()
+        }
+    }
+}
+
+fn under(home: str, path: str) -> str { if path.is_empty() { home.clone() } else { "$home/$path" } }

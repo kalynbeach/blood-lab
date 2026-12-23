@@ -1,0 +1,38 @@
+namespace mac
+
+struct Glow {
+    handle: u64
+    w: u32 = 0
+    h: u32 = 0
+    frames: u64 = 0
+}
+
+struct Dark { reason: str }
+
+fn Glow.open(host: u64) -> Glow needs { Metal } fails { Dark } {
+    let program = try { shader.load_source("light", light.wgsl())? } catch { shader.Error { line, msg } => fail Dark { reason: "light.wgsl:$line: $msg" } }
+    let msl = try { program.msl()? } catch { shader.Error { line, msg } => fail Dark { reason: "light.wgsl:$line: $msg" } }
+    let handle = Metal.open(std.bytes.of_str(msl))
+    if handle == 0 { fail Dark { reason: "Metal could not build the light" } }
+    Metal.watch(handle, host)
+    Glow { handle }
+}
+
+fn Glow.close(mut g: Glow) needs { Metal } {
+    Metal.close(g.handle)
+    g.handle = 0
+}
+
+fn Glow.draw(mut g: Glow, mut window: ui.Window, scene: light.Scene, scope: sound.Scope) -> bool needs { Metal, ui.WindowHost, ui.MacUnsafeHost } {
+    let size = window.pixel_size()
+    if size.w == 0 || size.h == 0 { return false }
+    if size.w != g.w || size.h != g.h {
+        let image = Metal.size(g.handle, size.w, size.h)
+        if image == 0 || !window.bind_external(ui.ExternalSlot { raw: panel.LIGHT }, .MetalTexture, image, true) { return false }
+        g.w = size.w
+        g.h = size.h
+    }
+    let scale = size.w.to_f32() / scene.w
+    g.frames += 1
+    Metal.draw(g.handle, light.frame(scene, scope, scale), light.params(scene, scope))
+}
