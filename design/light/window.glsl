@@ -1,7 +1,6 @@
 float w_box(vec2 p,vec4 b,float r){vec2 h=b.zw*.5;vec2 q=abs(p-b.xy-h)-h+r;return min(max(q.x,q.y),0.)+length(max(q,vec2(0.)))-r;}
 vec2 w_nrm(vec2 p,vec4 b,float r){vec2 h=b.zw*.5;vec2 c=p-b.xy-h;vec2 q=abs(c)-h+r;vec2 s=vec2(c.x<0.?-1.:1.,c.y<0.?-1.:1.);if(q.x>0.&&q.y>0.)return normalize(q)*s;return q.x>q.y?vec2(s.x,0.):vec2(0.,s.y);}
 vec3 w_spectrum(float x){return clamp(.55+.55*cos(6.2832*(x+vec3(0.,.33,.67))),0.,1.);}
-vec3 w_env(vec3 r){float y=r.y+.16*r.x;float up=smoothstep(-.10,.10,y);vec3 sky=mix(vec3(1.),vec3(.26,.31,.42),smoothstep(.05,.80,y));vec3 low=mix(vec3(.02,.025,.045),vec3(.52,.57,.68),smoothstep(.10,1.,-y));return mix(low,sky,up);}
 vec3 w_back(vec2 p){
   float y=smoothstep(0.,1.,p.y*DPR/RES.y);float d=length(p-GLINT.xy)/GLINT.z;
   vec3 dark=mix(vec3(.056,.064,.094),vec3(.020,.023,.037),y)+INK*(.05+.05*LEVEL)*exp(-d*.9);
@@ -35,7 +34,17 @@ vec3 w_field(vec2 p,vec3 bg){
 float w_live(){return mix(.30,1.,smoothstep(0.,.25,LEVEL));}
 float w_keep(vec2 p,vec2 c,vec2 h,float r){return smoothstep(0.,r,length(max(abs(p-c)-h,vec2(0.))));}
 float w_clear(vec2 p){vec2 s=RES/DPR;return smoothstep(26.,120.,p.y)*w_keep(p,vec2(150.,66.),vec2(130.,24.),130.)*w_keep(p,s-vec2(78.,56.),vec2(56.,8.),70.);}
-vec3 w_scene(vec2 p){vec3 c=w_back(p);if(VIZ>.5&&VIZ<1.5)c=v_stage(p,RES/DPR,1./DPR,c);if(VIZ>2.5&&VIZ<3.5)c=mix(c,w_field(p,c),w_live()*w_clear(p));if(VIZ>3.5){vec2 q=(p-ORB.xy)/ORB.z;if(dot(q,q)<9.){vec4 o=orb(vec2(q.x,-q.y),1./(ORB.z*DPR));c=c*(1.-o.a)+o.rgb;}}return c;}
+uint g_pcg(uint v){uint s=v*747796405u+2891336453u;uint k=((s>>((s>>28u)+4u))^s)*277803737u;return (k>>22u)^k;}
+float g_hash(vec2 q){return float(g_pcg(uint(int(q.x)+4096)+g_pcg(uint(int(q.y)+4096))))/4294967295.;}
+vec3 w_grain(vec2 p,vec3 bg,vec3 c){
+  vec3 d=mix(bg-c,c-bg,DARK);float m=max(d.r,max(d.g,d.b));if(m<.002)return c;
+  float u=abs(fract(g_hash(floor(p*DPR))+TIME*.22)*2.-1.);float q=1.-exp(-m*mix(5.5,3.4,DARK));
+  float dust=1.-smoothstep(.30,.86,m);float hit=(1.-smoothstep(q-.06,q+.06,u))/max(q,.24);
+  float far=(1.-smoothstep(.03,.34,m))*(1.-smoothstep(.16,.72,p.y*DPR/RES.y));
+  vec3 hue=mix((1.-INK2)*1.05,INK2*1.1,DARK);d=mix(d,hue*m*1.5,far*.85);
+  d*=mix(1.,hit,dust*.80)*mix(1.,w_clear(p),dust);return mix(bg-d,bg+d,DARK);
+}
+vec3 w_scene(vec2 p){vec3 c=w_back(p);if(VIZ>.5&&VIZ<1.5)c=w_grain(p,c,v_stage(p,RES/DPR,1./DPR,c));if(VIZ>2.5&&VIZ<3.5)c=mix(c,w_field(p,c),w_live()*w_clear(p));if(VIZ>3.5){vec2 q=(p-ORB.xy)/ORB.z;if(dot(q,q)<9.){vec4 o=orb(vec2(q.x,-q.y),1./(ORB.z*DPR));c=c*(1.-o.a)+o.rgb;}}return c;}
 vec3 w_view(vec2 p){vec3 c=w_scene(p);if(VIZ>1.5&&VIZ<2.5)c=mix(c,w_trace(p,c),w_live());return c;}
 vec3 w_glint(vec2 p,vec2 n){vec2 v=GLINT.xy-p;float d=length(v);v/=max(d,1.);float f=dot(n,v);float fall=1./(1.+pow(d/(GLINT.z*5.5),2.));
   float face=pow(max(f,0.),1.5);float back=pow(max(-f,0.),4.)*.5;float split=smoothstep(.10,.35,abs(f))*(1.-smoothstep(.55,.95,abs(f)));
@@ -52,10 +61,8 @@ vec3 w_glass(vec2 p,vec3 col,vec4 b,vec4 k){
   if(k.y<.5){c=mix(mix(c,vec3(1.),.42),c*.46+vec3(.018,.022,.036),DARK);c+=vec3(1.)*(t*t*.05)*mix(1.,.6,DARK);}
   else if(k.y<1.5){float y=(p.y-b.y)/b.w;vec3 q=mix(LENS0,LENS1,y);vec3 s=c*mix(.10,.55,DARK);c=q+s*.5;if(k.w>0.)c=mix(c,v_strip(p-b.xy,b.zw,e,c),smoothstep(k.w,k.w+.16,(p.x-b.x)/b.z));c+=vec3(.55,.65,.9)*t*t*t*.10*top;}
   else if(k.y<2.5){c=mix(mix(c,vec3(1.),.80),c*.36+vec3(.004,.005,.010),DARK);}
-  else{float y=(p.y-b.y)/b.w;c=mix(mix(col,vec3(1.)*(1.-.16*y),.85),col+vec3(.13,.15,.20)*(1.-.75*y),DARK);c+=vec3(1.)*pow(t,6.)*.10;}
   float line=(1.-smoothstep(e*.5,e*1.5,abs(d+e)));
   vec3 base=k.y<1.5&&k.y>.5?mix(vec3(.16,.22,.40),vec3(.10,.12,.17),DARK):mix(vec3(1.),vec3(.13,.15,.20),DARK);
-  if(k.y>2.5)base=mix(vec3(.34,.39,.50),vec3(.42,.47,.58),DARK);
   float dk=k.y>.5&&k.y<1.5?1.:DARK;
   vec3 lit=mix(mix(base,base*mix(vec3(.55),INK,.8),clamp(g.b+g.g,0.,1.)),base*(.7+.9*top)+g*1.25,dk);
   c=mix(c,lit,line*mix(.95,1.,DARK));
@@ -63,19 +70,46 @@ vec3 w_glass(vec2 p,vec3 col,vec4 b,vec4 k){
   if(DARK<.5&&k.y<2.5){float out_=(1.-smoothstep(e*.5,e*1.5,abs(d-e*.5)));col=mix(col,vec3(.40,.45,.56),out_*.55*(1.-in_));}
   return col;
 }
-vec3 w_play(vec2 p,vec3 col,vec4 b){
-  if(b.z<1.)return col;vec2 q=(p-b.xy)/b.z;float r=length(q);float e=1./(b.z*DPR);if(r>1.7)return col;
-  float w=max(.050,1.7/b.z);float a=1.-w;float lit=.30+.70*b.w;float y=q.y*.5+.5;
-  col*=1.-mix(.34,.60,DARK)*exp(-max(r-1.,0.)*9.)*smoothstep(-.9,.6,q.y);
-  vec3 g=mix(LENS0*1.25+INK*.05,LENS1*.62,smoothstep(.0,.75,y));
-  g+=INK*lit*pow(clamp(length(q-vec2(0.,-.62))/1.62,0.,1.),5.)*1.15*smoothstep(.2,.95,y);
-  g+=mix(INK,vec3(1.),.6)*lit*(1.-smoothstep(.0,.050,abs(r-(1.-w*2.7))))*pow(clamp(q.y/max(r,.01),0.,1.),5.)*.75;
-  g+=w_spectrum(q.x*.75+.12)*lit*(1.-smoothstep(.0,.030,abs(r-(1.-w*2.2))))*pow(clamp(q.y/max(r,.01),0.,1.),2.5)*.42;
-  float cres=(1.-smoothstep(.87-e,.87+e,r))*smoothstep(.885-e*2.,.885+.10,length(q-vec2(0.,.13)));g+=vec3(.80,.87,1.)*cres*(.30-.22*q.y);
-  col=mix(col,g,1.-smoothstep(a-e,a+e,r));
-  float t=clamp((r-a)/w,-.999,.999);float z=sqrt(1.-t*t);vec2 u=q/max(r,.001);vec3 n=vec3(u.x*t,-u.y*t,z);vec3 c=w_env(2.*z*n-vec3(0.,0.,1.));
-  c=mix(c,vec3(.92,.95,1.),.18)+INK*lit*pow(max(-t,0.),2.)*.35;
-  return mix(col,c,smoothstep(a-w-e,a-w+e,r)*(1.-smoothstep(1.-e,1.+e,r)));
+float d_cv(float e){return clamp(.5-e*DPR,0.,1.);}
+float d_bump(float x,float c,float w){float k=(x-c)/w;return exp(-k*k);}
+vec3 d_split(float x){return vec3(.10,.10,.16)+vec3(d_bump(x,.14,.27)+.42*d_bump(x,1.,.16),.88*d_bump(x,.44,.25),d_bump(x,.80,.28))*.95;}
+float d_turn(vec2 n,vec2 v){float s=n.x*v.y-n.y*v.x<0.?-1.:1.;return s*acos(clamp(dot(n,v),-1.,1.));}
+vec3 d_catch(vec3 c,vec2 n,float band,vec2 v,float amount){
+  float a=d_turn(n,v);float k=(1.-smoothstep(.45,1.02,abs(a)))*band*amount;vec3 s=d_split(.5+a/1.9);float white=exp(-a*a*34.);
+  return mix(c,mix(mix(clamp(s*1.05,0.,1.)*vec3(.98,.80,1.),vec3(1.),white*.7),mix(s*1.12,vec3(1.),white),DARK),k);
+}
+vec3 w_dial(vec2 at,vec3 bg,vec4 b,vec4 s){
+  float r=b.z;vec2 p=at-b.xy;float d=length(p);if(r<1.||d>r+8.)return bg;
+  float hot=s.x;float press=s.y;float lit=s.z;float off=s.w;vec2 n=p/max(d,.001);
+  vec2 sun=GLINT.xy-b.xy;sun/=max(length(sun),.001);vec2 ptr=PTR-b.xy+vec2(0.,-r*.2);ptr/=max(length(ptr),.001);
+  float prime=step(2.5,b.w);float clearly=step(1.5,b.w)*(1.-prime);
+  float w=1.;vec3 c=bg;
+  float drop=length(p-vec2(0.,1.5-press))-r;c*=1.-(1.-off)*mix(.16,.34,DARK)*(1.-.5*press)*exp(-max(drop,0.)*.75)*(1.-smoothstep(1.,4.,drop));
+  float up=-n.y*.90+n.x*.28;
+  vec3 ring=mix(mix(vec3(.50,.55,.66),vec3(.72,.76,.84),smoothstep(-1.,1.,up)),mix(vec3(.13,.15,.20),vec3(.62,.67,.78),pow(clamp(up*.5+.5,0.,1.),2.2)),DARK);
+  ring=mix(ring,mix(INK*.42,mix(INK,vec3(1.),.35)*(.30+.60*clamp(up*.5+.5,0.,1.)),DARK),prime*.75);
+  c=mix(c,mix(ring,mix(bg,ring,.35),off),d_cv(d-r));
+  float f=r-w;float y=clamp(p.y/f*.5+.5,0.,1.);
+  vec3 silver=mix(mix(vec3(1.),vec3(.925,.935,.958),y),mix(vec3(.700,.722,.780),vec3(.835,.850,.888),y),press);
+  vec3 graphite=mix(mix(vec3(.125,.134,.168),vec3(.082,.090,.120),y),mix(vec3(.050,.056,.080),vec3(.085,.092,.120),y),press);
+  vec3 metal=mix(silver,graphite,DARK)*(1.+hot*(1.-press)*mix(.02,.30,DARK));
+  vec3 glass=bg*mix(1.,.62,press)+vec3(.86,.92,1.)*(mix(.15,.035,y)*(1.-press)+.07*hot);
+  vec3 rest=mix(LENS0*1.15+INK*.03,LENS1*.70,y);vec3 wake=mix(LENS0*1.20+INK*.05,LENS0*1.15+INK*.20,y*y);
+  vec3 face=mix(mix(metal,glass,clearly),mix(rest,wake,lit)*(1.+.16*hot)*(1.-.20*press),prime);
+  float crest=(1.-d_cv(length(p-vec2(0.,1.5))-f+.9))*d_cv(d-f+.75)*smoothstep(.1,.95,-n.y);
+  face+=vec3(.80,.88,1.)*crest*(prime*.30+clearly*.16)*(1.-.75*press);
+  float foot=d_cv(abs(d-f+.75)-.25)*smoothstep(.2,1.,n.y);
+  face=mix(face,vec3(1.),foot*mix(mix(.6,.08,DARK),.16,max(prime,clearly))*(1.-prime*lit));
+  float in1=f-d;float ang=atan(p.y,p.x+.0001);float wander=.62+.38*sin(ang*2.+TIME*.9)*sin(ang*3.-TIME*.55);
+  float amp=prime*lit*(.38+.62*smoothstep(-.6,1.,dot(n,sun)))*wander*(.72+.28*LEVEL)*(1.-.35*press);
+  face+=INK*exp(-max(in1,0.)/2.6)*amp*.60;face=mix(face,mix(INK,vec3(1.),.80),d_cv(abs(in1-.85)-.35)*amp);
+  float turn=d_turn(n,sun);float span=(1.-smoothstep(.30,1.25,abs(turn)))*prime*lit*(.70+.30*LEVEL)*(1.-.5*press);
+  vec3 split=mix(d_split(.5+turn/2.2),vec3(1.),exp(-turn*turn*18.));
+  face=mix(face,split,d_cv(abs(in1-1.15)-.75)*span);face+=split*exp(-max(in1-1.6,0.)/1.5)*span*.30*step(1.6,in1);
+  float sink=smoothstep(-2.6,.4,length(p-vec2(0.,2.4*press))-f)*press*(1.-smoothstep(-.6,.55,n.y));face*=1.-.52*sink;
+  c=mix(c,mix(face,mix(bg,face,.30),off),d_cv(d-f));
+  c=mix(c,vec3(.02,.025,.05),d_cv(abs(d-f)-.25)*mix(.10,.55,DARK)*(1.-.6*off));
+  return d_catch(c,n,d_cv(abs(d-r+.55)-.6),ptr,hot*(1.-off)*(1.-.35*press));
 }
 vec3 w_beam(vec2 p,vec3 col){
   if(SEEK.z<1.)return col;float e=1./DPR;float x=clamp(p.x,SEEK.x,SEEK.x+SEEK.z);float h=SEEK.x+SEEK.z*SEEK.w;vec2 u=p-vec2(x,SEEK.y);float d=length(u);
@@ -97,7 +131,9 @@ void main(){
   vec3 bare=c;
   @PANELS@
   c=mix(bare,c,SHOW);
-  c=mix(c,w_play(p,c,PLAY),SHOW);
+  vec3 plain=c;
+  @DIALS@
+  c=mix(plain,c,SHOW);
   c=mix(c,w_beam(p,c),SHOW);
   c+=(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5)/255.;
   O=vec4(clamp(c,0.,1.),1.);

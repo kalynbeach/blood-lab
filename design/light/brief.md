@@ -17,6 +17,28 @@ The controls come first. Every mode has a real play button with a visible play o
 - **Sharp.** Hairlines one device pixel wide, crisp speculars, tight radii, black that is black. Soft falloff belongs to the light, never to the hardware.
 - **Early 2000s, seen from further ahead.** Think of the optimism of that era's chrome and glass, machined today. It must not read as generic dark glassmorphism, a purple gradient, a lens-flare stock image, or a siri-style blob.
 
+## From Kalyn's Paper files
+
+Kalyn pointed to the `Inspirations` page of the `Kevelle` file and the `Concepts` page of `Kahakai` for mood and visualizers. What Plasma takes from them:
+
+- Light made of grain. Veil's soft light breaks into fine dust while its bright folds stay sharp.
+- One companion hue for each color, only in the faint light above the crest. Chrome blue pairs with amber.
+- Dense ruled lines, symmetric fields with dark holes, and a few instrument marks. `parts/visualizers.md` briefs three visualizers built on these: Ripple, Phase and Lattice.
+- Flat hardware. The material interest belongs to the light.
+
+The images on those pages are references. None of them goes in this repo.
+
+## Controls
+
+`parts/controls/` is the control study, with every state. The window takes its round buttons and leaves its tiled toggles, square handles and mode plate, which are heavier than this direction wants.
+
+- Unlit metal or clear glass is off. Lit glass is on. Play is the only round button with a colored face, so it reads as primary even when paused.
+- While playing, a glint on the inner rim of Play points at the playhead and splits into color.
+- Round buttons are flat discs with one lit hairline. Kalyn, on a version with a chrome ring: "the chrome around the buttons is a bit too much for me".
+- Hover splits that hairline into a spectrum that follows the pointer. Press sinks the face and drops the symbol 0.75 pt.
+- Shuffle, repeat, equalizer, queue and browser stay bare symbols that light up when on. Slider handles stay small and round.
+- Reduced motion holds the light still. The playhead steps once a second.
+
 ## What it must run on
 
 The real app is written in Blood for macOS and the web. One WGSL file compiles to Metal and WebGPU. So a shader here must port to that subset line for line:

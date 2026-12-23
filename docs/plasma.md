@@ -9,6 +9,7 @@ Plasma is a media player written in Blood. It runs as a native macOS app and in 
 - Native and web are both first-class. A feature is done when it works on both, or when this file records why it cannot.
 - Behavior, shortcuts and interface copy live in `docs/experience.md`.
 - Playback covers gapless, crossfade, shuffle, repeat, queue and media keys.
+- Kalyn approved five behaviors for the first version. The three modes share one queue. Next moves on even under repeat-one. A play counts at 80% of a track, and a skip counts between 2 and 20 seconds. The limiter is on by default. Safari and Firefox reopen the music folder on each visit.
 - User media files are read-only. Never write, move, rename or retag them. Ratings, playlists and edits belong to Plasma's own storage.
 - Out of the first version: Winamp `.wsz` skins (next after it), CD ripping, a store, device sync, streaming, Windows and Linux.
 
@@ -30,6 +31,7 @@ Portable Blood owns the domain model, library, queue, DSP, analysis, visualizers
 
 - **Audio.** The engine works on 48 kHz stereo `f32`. EQ, crossfade, gain and analysis are the same Blood functions on both hosts.
 - **Light, glass and visualizers.** One WGSL shader through `pkg/shader`, on Metal and WebGPU, behind the interface. See the GPU light spike.
+- **Sound for the visualizers.** A shader's `Params` holds up to 4,096 bytes, about 1,000 numbers a frame. Use it for the spectrum, the waveform and about two seconds of history, so visualizers follow the real sound.
 - **Album art.** Blood produces RGBA pixel buffers. The native host uploads them to an external texture slot. The web host paints them into a canvas placed by `View.surface`.
 - **UI.** `pkg/ui` on both hosts.
 
