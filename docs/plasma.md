@@ -12,6 +12,16 @@ Plasma is a media player written in Blood. It runs as a native macOS app and in 
 - User media files are read-only. Never write, move, rename or retag them. Ratings, playlists and edits belong to Plasma's own storage.
 - Out of the first version: Winamp `.wsz` skins (next after it), CD ripping, a store, device sync, streaming, Windows and Linux.
 
+## Visual direction
+
+`design/chrome/` is the working direction, pending Kalyn's approval. It replaces the Anodized, Vessel and Rack studies as the look, and keeps their layouts: Library from Anodized and Vessel, Compact from Rack, Stage from Vessel.
+
+- The starting point is Winamp's Chrome Classic Blue skin: navy title bar, silver body, dark transport deck with a curved edge, blue dot-grid display, white round controls. Artwork, name and logo are original. Copy no skin bitmaps.
+- Interaction reference: https://github.com/rauchg/winamp-ui-sdk
+- Light and dark are two chassis. Color is separate. Chrome blue is the default. Astral, Phosphor, Flame, Magenta and Gold use the hues of the signal colors in Kevelle, at `/Users/kalynbeach/dev/kb/kkb/apps/registry/registry/kevelle`.
+- Kevelle rules in use: Departure Mono at 11 and 22 px for display text and labels, and glow in the dark theme only.
+- `pkg/ui` draws only rounded boxes, so the curved chassis, display and knobs are baked to pixels from the theme palette. Prove this on both hosts before building the interface on it.
+
 ## Architecture
 
 Portable Blood owns the domain model, library, queue, DSP, analysis, visualizers and UI. Hosts are thin and own only what a platform must: decoding compressed audio, the output device, file access, storage, video frames and media keys.
