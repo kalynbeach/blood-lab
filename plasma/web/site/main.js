@@ -1,0 +1,152 @@
+import { start } from './host.js'
+import { EV } from './abi.js'
+import { bridge } from './bridge.js'
+import { lighting } from './light.js'
+import { library } from './files.js'
+import { media } from './media.js'
+import { playback } from './playback.js'
+import { storage } from './storage.js'
+
+const dark = matchMedia('(prefers-color-scheme: dark)')
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+const video = document.querySelector('video')
+const error = document.querySelector('#error')
+const surface = document.querySelector('#surface')
+
+function warning(text, retry) {
+  error.hidden = !text
+  error.textContent = text
+  if (retry) {
+    const button = document.createElement('button')
+    button.textContent = 'Retry Save'
+    button.onclick = retry
+    error.append(button)
+  }
+}
+
+function keys(send, notify) {
+  const special = { ArrowUp: 63232, ArrowDown: 63233, ArrowLeft: 63234, ArrowRight: 63235, Delete: 63272, Backspace: 127, Enter: 13 }
+  window.addEventListener('keydown', e => {
+    if (e.defaultPrevented || e.isComposing || e.altKey || e.target.isContentEditable) return
+    const edit = e.target.matches?.('input,textarea,select')
+    if (e.ctrlKey || e.metaKey) {
+      if (!edit && !e.shiftKey && e.key.toLowerCase() === 'a' && surface.contains(e.target) && e.target.hasAttribute('aria-pressed')) {
+        e.preventDefault()
+        send(EV.key, 1, 97)
+      }
+      return
+    }
+    if (edit) {
+      if (!e.target.isComposing?.() && (e.key === 'Enter' || (e.key === 'ArrowDown' && /search/i.test(e.target.ariaLabel)))) {
+        e.preventDefault()
+        send(EV.key, 0, special[e.key])
+      }
+      return
+    }
+    if (e.shiftKey && /^Digit[123]$/.test(e.code)) {
+      e.preventDefault()
+      if (!e.repeat) notify({ type: 'Mode', mode: Number(e.code.at(-1)) })
+    } else if (e.key === '/' && !e.shiftKey) {
+      e.preventDefault()
+      surface.focus({ preventScroll: true })
+      send(EV.key, 0, 47)
+      document.querySelector('#access input[aria-label*="search" i]')?.focus()
+    } else if (e.key.toLowerCase() === 'f' && !e.shiftKey && surface.dataset.mode === 'Stage') {
+      e.preventDefault()
+      if (!e.repeat) {
+        const action = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()
+        action?.catch(() => warning('Full screen is unavailable in this browser.'))
+      }
+    } else if (e.key in special) {
+      e.preventDefault()
+      send(EV.key, e.shiftKey ? 2 : 0, special[e.key])
+    } else if (e.key === ' ' && !e.target.matches?.('button,[role="slider"]')) {
+      e.preventDefault()
+      if (!e.repeat) send(EV.key, 0, 32)
+    }
+  }, true)
+}
+
+let paint
+async function open({ wasm, handle }, send, resize) {
+  const { write, read, json } = bridge(wasm)
+  let ready = false, pending = false, closed = false
+  window.addEventListener('pagehide', e => { if (!e.persisted) closed = true })
+  function invalidate() {
+    if (!ready || pending || document.hidden) return
+    pending = true
+    queueMicrotask(() => {
+      pending = false
+      if (!closed) send()
+    })
+  }
+  function notify(event) {
+    if (closed) return
+    if (!wasm.plasma_event(handle, performance.now() / 1000, BigInt(Date.now()), ...write(JSON.stringify(event)))) {
+      throw Error('Invalid player event ' + event.type)
+    }
+    if (ready) drain()
+    invalidate()
+  }
+  const store = await storage({
+    restore: text => !!wasm.plasma_restore(handle, ...write(text)),
+    snapshot: () => read(wasm.plasma_save(handle)), notify, warning,
+  })
+  const files = library({ roots: json(wasm.plasma_roots(handle)), ...store, notify, warning })
+  const audio = playback({ wasm, resolve: files.resolve, notify, video })
+  const display = media({
+    video, notify, resolve: files.resolve,
+    size(slot, w, h) {
+      if (closed) return
+      wasm.plasma_size(handle, slot, w, h)
+      invalidate()
+    },
+  })
+  const light = lighting({ wasm, handle, read, json, copyHeard: audio.copyHeard })
+  function drain() {
+    const batch = wasm.plasma_commands(handle)
+    if (!batch) return
+    for (const command of json(batch)) {
+      switch (command.type) {
+        case 'ChooseFolder': files.choose(); break
+        case 'ChooseFiles': files.files(); break
+        case 'Reconnect': files.reconnect(command.root); break
+        case 'CancelScan': files.cancel(); break
+        case 'Save': store.save(); break
+        case 'Metadata': display.metadata(command); break
+        case 'Clear': display.metadata(null); break
+        case 'Mode': surface.dataset.mode = command.mode; break
+        default: audio.run(command)
+      }
+    }
+  }
+  function preferences() {
+    wasm.plasma_environment(handle, Number(dark.matches) + 2 * Number(reduced.matches), performance.now() / 1000, BigInt(Date.now()))
+    invalidate()
+  }
+  function watchScale() {
+    matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => {
+      resize()
+      watchScale()
+    }, { once: true })
+  }
+  paint = (frame, scale) => {
+    drain()
+    const flags = wasm.plasma_state(handle)
+    document.body.dataset.theme = flags & 2 ? 'dark' : 'light'
+    document.body.dataset.motion = flags & 4 ? 'reduced' : 'full'
+    display.paint(frame.surfaces, flags)
+    light(scale)
+  }
+  surface.dataset.mode = 'Library'
+  preferences()
+  dark.onchange = reduced.onchange = preferences
+  watchScale()
+  keys(send, notify)
+  ready = true
+  drain()
+  files.check()
+}
+
+start({ open, paint: (frame, scale) => paint(frame, scale) }).catch(err => warning(err.message))
+navigator.serviceWorker?.register('./offline.js').catch(() => warning('Offline playback will be available after a successful online visit.'))

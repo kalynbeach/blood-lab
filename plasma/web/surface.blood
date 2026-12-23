@@ -24,6 +24,7 @@ pub fn step_surface(
 ) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
+    s.model.app.now = now_ns.to_f64() / 1000000000.0
     if kind == ui.engine.EV_RESIZE { s.model.app.w = a.to_f32() / 16.0; s.model.app.h = b.to_f32() / 16.0 }
     let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, draw, update)
     ui.web.write_header(h, mut header)
@@ -35,6 +36,7 @@ pub fn edit_surface(
 ) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
+    s.model.app.now = time_ns.to_f64() / 1000000000.0
     s.surface.edit_with(mut s.model, id, time_ns, basis, command, anchor, caret, data, draw, update)
 }
 

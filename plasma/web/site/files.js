@@ -1,0 +1,158 @@
+const read = { mode: 'read' }
+
+async function* children(entry, prefix = '') {
+  if (entry.isFile) {
+    yield [prefix + entry.name, await new Promise((ok, fail) => entry.file(ok, fail))]
+    return
+  }
+  const reader = entry.createReader()
+  for (;;) {
+    const batch = await new Promise((ok, fail) => reader.readEntries(ok, fail))
+    if (!batch.length) break
+    for (const child of batch) yield* children(child, prefix + (child.isDirectory ? child.name + '/' : ''))
+  }
+}
+
+export function library({ roots, handles, notify, warning, save }) {
+  const folders = new Map(roots.map(folder => [folder.root, folder]))
+  const session = new Map()
+  const queue = []
+  let worker, next = 1
+  for (const id of folders.keys()) next = Math.max(next, id + 1)
+
+  function access(root, state) {
+    notify({ type: 'Access', root, access: state === 'granted' ? 'Ready' : state === 'prompt' ? 'Ask' : 'Reopen' })
+  }
+  async function check() {
+    for (const { root, key } of roots) {
+      try {
+        access(root, await handles.get(key)?.queryPermission(read))
+      } catch {
+        access(root, 'denied')
+      }
+    }
+  }
+
+  function cancel() {
+    worker?.terminate()
+    worker = null
+    queue.length = 0
+  }
+  function start() {
+    if (worker || !queue.length) return
+    const { folder, entries, handle } = queue.shift()
+    const { root, key } = folder
+    folders.set(root, folder)
+    if (handle) handles.set(key, handle)
+    else handles.delete(key)
+    if (entries) session.set(root, entries)
+    else session.delete(root)
+    worker = new Worker('./scan.js', { type: 'module' })
+    worker.onmessage = ({ data }) => {
+      notify({ ...data, root })
+      if (data.type === 'Done') {
+        worker.terminate()
+        worker = null
+        start()
+      }
+    }
+    worker.onerror = () => {
+      cancel()
+      notify({ type: 'Cancel' })
+      warning('The folder scan stopped. Reopen the folder to try again.')
+    }
+    notify({ type: 'Opened', ...folder })
+    save()
+    worker.postMessage({ handle, entries })
+  }
+
+  function add(name, entries, handle, known) {
+    const folder = known ?? { name, root: next++, key: crypto.randomUUID() }
+    queue.push({ folder, entries, handle })
+    start()
+  }
+  function input(directory, known) {
+    const picker = document.createElement('input')
+    picker.type = 'file'
+    picker.multiple = true
+    picker.webkitdirectory = directory
+    picker.onchange = () => {
+      const files = [...picker.files]
+      if (!files.length) return
+      const name = directory ? files[0].webkitRelativePath.split('/')[0] : 'Files'
+      add(name, new Map(files.map(file => [directory ? file.webkitRelativePath.slice(name.length + 1) : file.name, file])), null, known)
+    }
+    picker.click()
+  }
+  async function choose(known) {
+    if (!window.showDirectoryPicker) return input(true, known)
+    try {
+      const handle = await window.showDirectoryPicker(read)
+      if (!known) {
+        for (const folder of folders.values()) {
+          if (await handles.get(folder.key)?.isSameEntry(handle)) { known = folder; break }
+        }
+      }
+      add(handle.name, null, handle, known)
+    } catch (error) {
+      if (error.name !== 'AbortError') input(true, known)
+    }
+  }
+  async function reconnect(root) {
+    const folder = folders.get(root)
+    if (!folder) return
+    const handle = handles.get(folder.key)
+    if (!handle) return folder.name === 'Files' ? input(false, folder) : choose(folder)
+    try {
+      if (await handle.requestPermission(read) === 'granted') return add(folder.name, null, handle, folder)
+    } catch {}
+    access(root, 'denied')
+    handles.delete(folder.key)
+    return choose(folder)
+  }
+
+  async function resolve({ root, path }, prompt = false) {
+    const file = session.get(root)?.get(path)
+    if (file) return file
+    let dir = handles.get(folders.get(root)?.key)
+    if (!dir) throw Error('Reopen folder')
+    if (prompt) {
+      const state = await dir.requestPermission(read)
+      access(root, state)
+      if (state !== 'granted') throw Error('Permission required')
+    }
+    const parts = path.split('/')
+    const name = parts.pop()
+    for (const part of parts) dir = await dir.getDirectoryHandle(part)
+    return (await dir.getFileHandle(name)).getFile()
+  }
+
+  window.addEventListener('dragover', e => {
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+  })
+  window.addEventListener('drop', async e => {
+    e.preventDefault()
+    const items = [...e.dataTransfer.items].filter(item => item.kind === 'file').map(item => ({
+      handle: item.getAsFileSystemHandle?.().catch(() => null),
+      entry: item.webkitGetAsEntry?.(),
+      file: item.getAsFile(),
+    }))
+    const loose = new Map()
+    for (const item of items) {
+      const handle = await item.handle
+      if (handle?.kind === 'directory') add(handle.name, null, handle)
+      else if (item.entry?.isDirectory) {
+        const files = new Map()
+        try {
+          for await (const [path, file] of children(item.entry)) files.set(path, file)
+          add(item.entry.name, files, null)
+        } catch {
+          warning('This folder could not be read. Try choosing it again.')
+        }
+      } else if (item.file) loose.set(item.file.name, item.file)
+    }
+    if (loose.size) add('Files', loose, null)
+  })
+  return { check, resolve, cancel, reconnect, choose, files: () => input(false) }
+}

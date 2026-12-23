@@ -66,25 +66,42 @@ priv fn event(mut s: State, move e: Event) {
         .Mode { mode } => .Mode(match mode { 2 => .Compact, 3 => .Stage, _ => .Library })
         .Cancel => .CancelScan
     }
+    let access = msg is .Host(.RootAccess { .. })
+    let count = s.model.commands.len()
     deliver(mut s, move msg)
+    if access && s.model.commands.len() > count && s.model.commands[s.model.commands.len() - 1] is .Save {
+        s.model.commands.truncate(s.model.commands.len() - 1)
+    }
 }
 
 @export("plasma_event")
-pub fn receive(handle: u64, now: u64, data: [u8]) -> bool {
+pub fn receive(handle: u64, seconds: f64, now: u64, data: [u8]) -> bool {
     let e = try { std.json.decode_bytes<Event>(data)? } catch { std.json.Bad => return false }
     let s = std.hot.box_take<State>(handle)
     defer { std.hot.box_put<State>(handle, move s) }
+    s.model.app.now = seconds
     deliver(mut s, .Host(.Clock { now_ms: now }))
     event(mut s, move e)
     true
 }
 
 @export("plasma_environment")
-pub fn environment(handle: u64, flags: u32, now: u64) {
+pub fn environment(handle: u64, flags: u32, seconds: f64, now: u64) {
     let s = std.hot.box_take<State>(handle)
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.system_dark = flags & 1 != 0
     s.model.app.reduced = flags & 2 != 0
     s.surface.win.prefer(if s.model.app.reduced { .Reduced } else { .Full })
+    s.model.app.now = seconds
     deliver(mut s, .Host(.Clock { now_ms: now }))
+}
+
+@export("plasma_size")
+pub fn size(handle: u64, slot: u32, w: f32, h: f32) {
+    let s = std.hot.box_take<State>(handle)
+    defer { std.hot.box_put<State>(handle, move s) }
+    let value: Option<ui.Size> = if w > 0.0 && h > 0.0 { .Some(ui.Size { w, h }) } else { .None }
+    if slot == panel.ART { s.model.app.art = value }
+    if slot == panel.VIDEO { s.model.app.picture = value }
+    s.surface.win.invalidate()
 }

@@ -4,7 +4,7 @@ namespace web
 @std.Json(tag: "type")
 priv enum Command {
     Load { track: u64, root: u64, path: str, video: bool, at: u64, play: bool, duration: u64 }
-    Cue { track: u64, root: u64, path: str, fade: u32 }
+    Cue { track: u64, root: u64, path: str, fade: u32, duration: u64, video: bool }
     Uncue
     Play
     Pause
@@ -18,7 +18,7 @@ priv enum Command {
     Reconnect { root: u64 }
     CancelScan
     Mode { mode: str }
-    Metadata { track: u64, root: u64, path: str, title: str, artist: str, album: str, video: bool }
+    Metadata { at: u64, duration: u64, track: u64, root: u64, path: str, title: str, artist: str, album: str, video: bool }
     Clear
 }
 
@@ -37,7 +37,10 @@ priv fn commands(mut host: Host) -> Vec<Command> {
             }
             .Cue(.Some(x)) => {
                 let fade = match x.join { .Gapless => 0u32, .Fade { ms } => ms }
-                out.push(.Cue { track: x.item.track.raw, root: x.place.root.raw, path: x.place.path.clone(), fade })
+                if player.position(m, x.item.track) is .Some(i) {
+                    let file: view player.Found = m.library.tracks[i].file
+                    out.push(.Cue { track: x.item.track.raw, root: x.place.root.raw, path: x.place.path.clone(), fade, duration: file.duration_ms, video: file.video })
+                } else { out.push(.Uncue) }
             }
             .Cue(.None) => out.push(.Uncue)
             .Play => out.push(.Play)
@@ -64,7 +67,7 @@ priv fn commands(mut host: Host) -> Vec<Command> {
         let t: view player.Track = m.library.tracks[i]
         let place: view player.Place = t.file.place
         if host.current != .Some(item.track) || host.refresh {
-            out.push(.Metadata { track: item.track.raw, root: place.root.raw, path: place.path.clone(),
+            out.push(.Metadata { at: m.position_ms, duration: m.duration_ms, track: item.track.raw, root: place.root.raw, path: place.path.clone(),
                 title: player.title(t), artist: player.artist(t), album: player.album(t), video: t.file.video })
             host.current = .Some(item.track)
         }

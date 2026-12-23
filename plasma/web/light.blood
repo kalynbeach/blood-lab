@@ -21,9 +21,10 @@ pub fn flags(handle: u64) -> u32 {
 }
 
 @export("plasma_light")
-pub fn pack(handle: u64, dt: f32, scale: f32, samples: [f32], mut buffer: [u8]) -> u32 {
+pub fn pack(handle: u64, now: f64, dt: f32, scale: f32, samples: [f32], mut buffer: [u8]) -> u32 {
     let s = std.hot.box_take<State>(handle)
     defer { std.hot.box_put<State>(handle, move s) }
+    s.model.app.now = now
     let playing = s.model.app.player.transport == .Playing
     s.model.scope.observe(samples, playing, dt)
     let scene = panel.scene(s.model.app)
@@ -32,13 +33,13 @@ pub fn pack(handle: u64, dt: f32, scale: f32, samples: [f32], mut buffer: [u8]) 
     if frame.len() > 255 || params.len() > 65536 || frame.len() + params.len() > buffer.len() { return 0 }
     for i in 0..frame.len() { buffer[i] = frame[i] }
     for i in 0..params.len() { buffer[frame.len() + i] = params[i] }
-    let active: u32 = if s.model.scope.still { 0 } else { 1 }
+    let active: u32 = if !s.model.scope.still || panel.moving(s.model.app) { 1 } else { 0 }
     frame.len().to_u32() | (params.len().to_u32() << 8) | (active << 31)
 }
 
 priv fn symbol(glyph: light.Glyph) -> str {
     match glyph {
-        .Play => "▶", .Pause => "Ⅱ", .Previous => "◀│", .Next => "│▶", .Stop => "■"
+        .Play => "▶", .Pause => "Ⅱ", .Previous => "│◀", .Next => "▶│", .Stop => "■"
         .Shuffle => "⤨", .Repeat => "↻", .RepeatOne => "↻¹", .Volume => "◖))", .Muted => "◖×"
         .Equalizer => "▂▅▃▆", .Queue => "☰", .Browser => "▥", .Fullscreen => "⛶", .Search => "⚲"
         .Plus => "+", .Close => "×", .More => "•••", .Star => "★", .StarEmpty => "☆", .Chevron => "›", .Gear => "⚙"
@@ -55,8 +56,9 @@ priv enum Detail {
 }
 
 @export("plasma_still")
-pub fn still(handle: u64) -> u64 {
-    std.hot.with_box<State, u64>(handle) { s =>
+pub fn still(handle: u64, now: f64) -> u64 {
+    std.hot.with_box_mut<State, u64>(handle) { mut s =>
+        s.model.app.now = now
         let scene = panel.scene(s.model.app)
         let details: Vec<Detail> = []
         for p in scene.panels { details.push(.Panel { x: p.at.x, y: p.at.y, w: p.at.w, h: p.at.h, r: p.radius }) }

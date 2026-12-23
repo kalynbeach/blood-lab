@@ -11,6 +11,12 @@ test "scanner batches preserve paths, unicode tags, file sizes" {
 
 test "draining commands clears them and preserves cue cancellation" {
     let m = Host { app: panel.App {} }
+    m.app.player.library.index.insert(player.TrackId { raw: 22 }, 0)
+    m.app.player.library.tracks.push(player.Track {
+        id: player.TrackId { raw: 22 }
+        file: player.Found { place: player.Place { root: player.RootId { raw: 3 }, path: "side/one.wav" },
+            kind: .Wav, duration_ms: 8000, bytes: 48, modified_ms: 0 }
+    })
     m.commands.push(.Cue(.Some(player.Cue {
         item: player.Item { track: player.TrackId { raw: 22 } }
         place: player.Place { root: player.RootId { raw: 3 }, path: "side/one.wav" }
