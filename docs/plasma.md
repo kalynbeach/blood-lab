@@ -31,7 +31,9 @@ Portable Blood owns the domain model, library, queue, DSP, analysis, visualizers
 
 - **Audio.** The engine works on 48 kHz stereo `f32`. EQ, crossfade, gain and analysis are the same Blood functions on both hosts.
 - **Light, glass and visualizers.** One WGSL shader through `pkg/shader`, on Metal and WebGPU, behind the interface. See the GPU light spike.
-- **Sound for the visualizers.** A shader's `Params` holds up to 4,096 bytes, about 1,000 numbers a frame. Use it for the spectrum, the waveform and about two seconds of history, so visualizers follow the real sound.
+- **Sound for the visualizers.** A shader's `Params` holds up to 4,096 bytes, about 1,000 numbers a frame. Use it for the spectrum, the waveform and about two seconds of history, so visualizers follow the real sound. `design/light/sound.glsl` holds the layout: 32 rows of 16 bands, where row 0 is now and the rest sit on a fixed 15 Hz grid, so history scrolls without shimmer. Bands run 20 Hz to 20 kHz on a log scale.
+- **Paused is still.** The visualizer clock stops with the sound, so the app can stop drawing.
+- **Stage visualizers for the first version.** Veil, Ripple, Phase, Lattice, Trace, Filament and Orb. Smooth `LEVEL` over about 100 ms, because Phase opens with it.
 - **Album art.** Blood produces RGBA pixel buffers. The native host uploads them to an external texture slot. The web host paints them into a canvas placed by `View.surface`.
 - **UI.** `pkg/ui` on both hosts.
 

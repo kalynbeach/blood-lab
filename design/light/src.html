@@ -86,7 +86,7 @@ select{appearance:none;border:0;background:none;text-align:right;text-align-last
 <script>
 const embed=false
 if(!embed)document.body.classList.add('page')
-const WINDOW="@WINDOW@",VEIL="@VEIL@",ORB="@ORB@"
+const WINDOW="@WINDOW@",SOUND="@SOUND@",VEIL="@VEIL@",RIPPLE="@RIPPLE@",PHASE="@PHASE@",LATTICE="@LATTICE@",ORB="@ORB@"
 const q=new URLSearchParams(location.search),MODES=['library','compact','stage']
 const S={mode:location.hash.slice(1)||'library',theme:q.get('theme')||'dark',color:q.get('color')||'blue',viz:q.get('viz')||'veil',play:!q.has('paused'),pos:258,cur:0,sel:3,vol:.72,shuffle:true,repeat:false,browser:!q.has('eq')||location.hash!=='#library',eqx:q.has('eq'),queue:q.has('queue'),eqc:true,list:true,state:q.get('state')||'',pre:0,preset:'Custom',eqOn:true,eq:[3,5,6,7,5.5,1,-4,-5,-2,4.5],q:'',src:'Music',genre:'',artist:'',album:''}
 const still=matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -130,13 +130,14 @@ function palette(){
 S.play=S.play&&!S.state
 let clock=q.has('t')?+q.get('t'):3.2,lvl=S.play?1:0
 function band(f,t){const e=S.eqOn?S.eq[Math.min(9,Math.floor(f*10))]*.012:0;const v=.62*Math.exp(-f*1.5)+.16*Math.sin(t*2.1+f*9)*Math.sin(t*1.3+f*21)+.13*Math.abs(Math.sin(t*4.3+f*37))*Math.abs(Math.cos(t*2.7-f*13))+(Math.pow(Math.abs(Math.sin(t*3.9)),8)*.28*Math.exp(-f*5))+e;return Math.max(.03,Math.min(1,v))*lvl}
+const PAST=new Float32Array(512),VIEWS=[['Veil',0,'veil'],['Trace',4,'trace'],['Filament',5,'filament'],['Orb',6,'orb'],['Ripple',1,'ripple'],['Phase',2,'phase'],['Lattice',3,'lattice']]
 const PN=4,glc=document.createElement('canvas'),g=glc.getContext('webgl2',{antialias:false,alpha:false,preserveDrawingBuffer:true}),programs={}
 let U
 function program(){
  const name='window';if(!programs[name]){
  let panels='',decl='';for(let i=0;i<PN;i++){decl+=`uniform vec4 B${i},K${i};`;panels+=`c=w_glass(p,c,B${i},K${i});`}
  let dials='';for(let i=0;i<4;i++){decl+=`uniform vec4 D${i},H${i};`;dials+=`c=w_dial(p,c,D${i},H${i});`}
- const f='#version 300 es\nprecision highp float;uniform vec2 RES;uniform float DPR,TIME,LEVEL,BASS,MID,HIGH,DARK,VIZ,BED,SHOW;uniform vec3 INK,INK2,GLINT,ORB,LENS0,LENS1;uniform vec2 PTR;uniform vec4 SEEK;'+decl+'out vec4 O;\n'+VEIL+'\n'+ORB+'\n'+WINDOW.replace('@PANELS@',panels).replace('@DIALS@',dials)
+ const f='#version 300 es\nprecision highp float;uniform vec2 RES;uniform float DPR,TIME,LEVEL,BASS,MID,HIGH,DARK,VIZ,BED,SHOW,STEP;uniform vec4 PAST[128];uniform vec3 INK,INK2,GLINT,ORB,LENS0,LENS1;uniform vec2 PTR;uniform vec4 SEEK;'+decl+'out vec4 O;\n'+[SOUND,VEIL,ORB,RIPPLE,PHASE,LATTICE].join('\n')+'\n'+WINDOW.replace('@PANELS@',panels).replace('@DIALS@',dials)
  const pr=g.createProgram();for(const[t,s]of[[g.VERTEX_SHADER,'#version 300 es\nvoid main(){vec2 v=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(v*2.-1.,0,1);}'],[g.FRAGMENT_SHADER,f]]){const o=g.createShader(t);g.shaderSource(o,s);g.compileShader(o);if(!g.getShaderParameter(o,g.COMPILE_STATUS))throw Error(name+' '+g.getShaderInfoLog(o));g.attachShader(pr,o)}
  g.linkProgram(pr);if(!g.getProgramParameter(pr,g.LINK_STATUS))throw Error(g.getProgramInfoLog(pr));const loc={};programs[name]={pr,u:n=>loc[n]??=g.getUniformLocation(pr,n)}}
  g.useProgram(programs[name].pr);U=programs[name].u}
@@ -146,7 +147,7 @@ function paint(){
  glc.style.width=win.vw+'px';glc.style.height=win.vh+'px';g.viewport(0,0,w,h)
  const f=(n,v)=>g.uniform1f(U(n),v),dk=S.theme==='dark'?1:0,lens=[rgb(P.lens0),rgb(P.lens1)],b=(a,z)=>{let s=0;for(let i=0;i<6;i++)s+=band(a+(z-a)*i/6,clock);return s/6}
  g.uniform2f(U('RES'),w,h);f('DPR',D);f('TIME',clock);const bass=Math.min(1,b(0,.12)*1.15);f('LEVEL',Math.min(1,lvl*(.12+.88*b(0,1)*1.6)));f('BASS',bass);f('MID',Math.min(1,b(.25,.6)*1.6));f('HIGH',Math.min(1,b(.7,1)*2.6))
- f('DARK',dk);f('VIZ',S.mode==='stage'?1+['veil','trace','filament','orb'].indexOf(S.viz):0);f('BED',L.bed?1:0);f('SHOW',shown.show)
+ f('DARK',dk);f('VIZ',S.mode==='stage'?1+VIEWS.findIndex(v=>v[2]===S.viz):0);f('STEP',clock*15%1);for(let r=0;r<32;r++){const at=r?(Math.floor(clock*15)-r+1)/15:clock;for(let i=0;i<16;i++)PAST[r*16+i]=band(i/15,at)}g.uniform4fv(U('PAST'),PAST);f('BED',L.bed?1:0);f('SHOW',shown.show)
  g.uniform3f(U('INK'),...(S.state==='missing'?[1,.30,.14]:S.state==='first'?COLORS[S.color][3].map(v=>.22+v*.25):COLORS[S.color][3]));const done=S.state==='first'?0:S.pos/T[S.cur].sec;g.uniform3f(U('GLINT'),L.seek[0]+L.seek[2]*done,L.seek[1],52);g.uniform3f(U('ORB'),L.cx||590,372,248);g.uniform2f(U('PTR'),...ptr);for(let i=0;i<4;i++){const d=L.dials[i];g.uniform4f(U('D'+i),...(d?d.at:[0,0,0,0]));g.uniform4f(U('H'+i),...(d?[d.hot,d.press,d.at[3]===3?lvl*(.8+.2*bass):0,d.el.disabled?1:0]:[0,0,0,0]))}g.uniform3f(U('INK2'),...PAIR[S.color]);g.uniform3f(U('LENS0'),...lens[0]);g.uniform3f(U('LENS1'),...lens[1]);g.uniform4f(U('SEEK'),...L.seek,S.state==='first'?0:S.pos/T[S.cur].sec)
  for(let i=0;i<PN;i++){const p=L.panels[i];g.uniform4f(U('B'+i),...(p?p.slice(0,4):[0,0,0,0]));g.uniform4f(U('K'+i),...(p?p.slice(4):[0,-1,0,0]))}
  g.drawArrays(g.TRIANGLES,0,3)}
@@ -251,7 +252,7 @@ function stage(){
  round('prev','Previous track',dx+34,cy,16,()=>step(-1));playButton(dx+82,cy,22);round('next','Next track',dx+130,cy,16,()=>step(1))
  text('px',dx+158,cy-5,44,()=>mmss(S.state==='first'?0:S.pos),'right');seek(dx+214,cy,330);text('px dim',dx+552,cy-5,48,()=>S.state==='first'?'':'-'+mmss(T[S.cur].sec-S.pos))
  toggle('shuffle','Shuffle',dx+628,cy);toggle('repeat','Repeat',dx+662,cy);volume(dx+724,cy,112)
- const v=div('views',W/2-150,8,300);v.setAttribute('role','group');v.setAttribute('aria-label','Visualizer');for(const[k,n]of[['veil','Veil'],['orb','Orb'],['trace','Trace'],['filament','Filament']]){const b=btn('',n,'',()=>{S.viz=k;go('stage')});b.setAttribute('aria-pressed',S.viz===k);v.append(b)}
+ const v=div('views',W/2-250,8,500);v.setAttribute('role','group');v.setAttribute('aria-label','Visualizer');for(const[n,,k]of[...VIEWS].sort((a,b)=>a[1]-b[1])){const b=btn('',n,'',()=>{S.viz=k;go('stage')});b.setAttribute('aria-pressed',S.viz===k);v.append(b)}
  put(btn('ic',svg('full',17),'Full screen',()=>{}),W-51,cy-15,30,30)
  toggle('eqx','Equalizer',W-108,cy,0,()=>{S.eqx=!S.eqx;go('stage')},'eq');toggle('queue','Queue',W-72,cy,0,()=>{S.queue=!S.queue;go('stage')})
  if(S.eqx){const ew=560,ex=ox-ew/2,ey=dy-186;panel(ex,ey,ew,172,14,CLEAR,22);eqBox(ex,ey,ew,172,0)}
@@ -275,7 +276,7 @@ for(const c in COLORS)opt('#colors','color',c,`<i style="background:rgb(${COLORS
 addEventListener('resize',fit);addEventListener('hashchange',()=>{const m=location.hash.slice(1);if(m!==S.mode&&MODES.includes(m))go(m)})
 addEventListener('keydown',e=>{if(e.target.matches('input')||e.metaKey||e.ctrlKey)return;if(e.code==='Space'&&!e.target.closest('button')){e.preventDefault();pause()}if(e.shiftKey&&/^Digit[123]$/.test(e.code))go(MODES[e.code[5]-1])})
 let last=0
-function tick(now){const dt=Math.min(.05,(now-last)/1000);last=now;if(!document.hidden){lvl+=((S.play?1:0)-lvl)*.07;clock+=dt*(.18+.82*lvl);if(S.play){S.pos+=dt;if(S.pos>=T[S.cur].sec)S.repeat?play(S.cur):step(1)}for(const d of L.dials){d.hot+=(d.over-d.hot)*(1-Math.exp(-dt*16));d.press+=(d.down-d.press)*(1-Math.exp(-dt*(d.down?45:18)))}live.forEach(f=>f());paint()}requestAnimationFrame(tick)}
+function tick(now){const dt=Math.min(.05,(now-last)/1000);last=now;if(!document.hidden){lvl+=((S.play?1:0)-lvl)*.07;if(!S.play&&lvl<.002)lvl=0;clock+=dt*lvl;if(S.play){S.pos+=dt;if(S.pos>=T[S.cur].sec)S.repeat?play(S.cur):step(1)}for(const d of L.dials){d.hot+=(d.over-d.hot)*(1-Math.exp(-dt*16));d.press+=(d.down-d.press)*(1-Math.exp(-dt*(d.down?45:18)))}live.forEach(f=>f());paint()}requestAnimationFrame(tick)}
 if(!MODES.includes(S.mode))S.mode='library'
 document.fonts.load('11px "Departure Mono"').finally(()=>{go(S.mode);window.ready=true;if(!still&&!q.has('t'))requestAnimationFrame(tick);if(still&&!q.has('t'))setInterval(()=>{lvl=S.play?1:0;if(S.play){S.pos+=1;if(S.pos>=T[S.cur].sec)S.repeat?play(S.cur):step(1)}refresh()},1000)})
 </script></body></html>

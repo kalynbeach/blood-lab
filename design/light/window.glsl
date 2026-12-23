@@ -44,8 +44,8 @@ vec3 w_grain(vec2 p,vec3 bg,vec3 c){
   vec3 hue=mix((1.-INK2)*1.05,INK2*1.1,DARK);d=mix(d,hue*m*1.5,far*.85);
   d*=mix(1.,hit,dust*.80)*mix(1.,w_clear(p),dust);return mix(bg-d,bg+d,DARK);
 }
-vec3 w_scene(vec2 p){vec3 c=w_back(p);if(VIZ>.5&&VIZ<1.5)c=w_grain(p,c,v_stage(p,RES/DPR,1./DPR,c));if(VIZ>2.5&&VIZ<3.5)c=mix(c,w_field(p,c),w_live()*w_clear(p));if(VIZ>3.5){vec2 q=(p-ORB.xy)/ORB.z;if(dot(q,q)<9.){vec4 o=orb(vec2(q.x,-q.y),1./(ORB.z*DPR));c=c*(1.-o.a)+o.rgb;}}return c;}
-vec3 w_view(vec2 p){vec3 c=w_scene(p);if(VIZ>1.5&&VIZ<2.5)c=mix(c,w_trace(p,c),w_live());return c;}
+vec3 w_scene(vec2 p){vec3 c=w_back(p);if(VIZ>.5&&VIZ<1.5)c=w_grain(p,c,v_stage(p,RES/DPR,1./DPR,c));if(VIZ>2.5&&VIZ<3.5)c=mix(c,w_field(p,c),w_live()*w_clear(p));if(VIZ>3.5&&VIZ<4.5){vec2 q=(p-ORB.xy)/ORB.z;if(dot(q,q)<9.){vec4 o=orb(vec2(q.x,-q.y),1./(ORB.z*DPR));c=c*(1.-o.a)+o.rgb;}}return c;}
+vec3 w_view(vec2 p){vec3 c=w_scene(p);vec2 s=RES/DPR;float e=1./DPR;if(VIZ>1.5&&VIZ<2.5)c=mix(c,w_trace(p,c),w_live());if(VIZ>4.5&&VIZ<5.5)c=ripple(p,s,e,c);if(VIZ>5.5&&VIZ<6.5)c=phase(p,s,e,c);if(VIZ>6.5)c=lattice(p,s,e,c);return c;}
 vec3 w_glint(vec2 p,vec2 n){vec2 v=GLINT.xy-p;float d=length(v);v/=max(d,1.);float f=dot(n,v);float fall=1./(1.+pow(d/(GLINT.z*5.5),2.));
   float face=pow(max(f,0.),1.5);float back=pow(max(-f,0.),4.)*.5;float split=smoothstep(.10,.35,abs(f))*(1.-smoothstep(.55,.95,abs(f)));
   vec3 hue=mix(mix(INK,vec3(1.),.35),mix(w_spectrum(f*1.1+d*.004),INK,.25),.62*split);return hue*(face+back+.35*split)*fall*(.55+.75*LEVEL);}
@@ -55,9 +55,9 @@ vec3 w_glass(vec2 p,vec3 col,vec4 b,vec4 k){
   if(k.y<.5||(k.y>.5&&k.y<2.5)){float sh=exp(-max(d,0.)*.30)*(1.-in_);col*=1.-sh*mix(.13,.5,DARK);}
   if(d>e*2.)return col;
   float t=clamp(1.+d/max(k.z,.01),0.,1.);vec3 c=col;
-  if(in_>0.&&k.z>0.&&t>0.){vec2 o=-n*t*t*t*k.z*1.9;if(VIZ>1.5&&VIZ<2.5)c=w_view(p+o);else c=vec3(w_scene(p+o*.80).r,w_scene(p+o).g,w_scene(p+o*1.22).b);}
+  if(in_>0.&&k.z>0.&&t>0.){vec2 o=-n*t*t*t*k.z*1.9;if(VIZ>1.5&&VIZ<2.5||VIZ>4.5)c=w_view(p+o);else c=vec3(w_scene(p+o*.80).r,w_scene(p+o).g,w_scene(p+o*1.22).b);}
   vec3 g=w_glint(p,n);float top=clamp(-n.y,0.,1.);
-  if(k.y<.5&&VIZ>1.5&&VIZ<3.5)c=mix(w_back(p),c,mix(.26,1.,t*t));
+  if(k.y<.5&&(VIZ>1.5&&VIZ<3.5||VIZ>4.5))c=mix(w_back(p),c,mix(.26,1.,t*t));
   if(k.y<.5){c=mix(mix(c,vec3(1.),.42),c*.46+vec3(.018,.022,.036),DARK);c+=vec3(1.)*(t*t*.05)*mix(1.,.6,DARK);}
   else if(k.y<1.5){float y=(p.y-b.y)/b.w;vec3 q=mix(LENS0,LENS1,y);vec3 s=c*mix(.10,.55,DARK);c=q+s*.5;if(k.w>0.)c=mix(c,v_strip(p-b.xy,b.zw,e,c),smoothstep(k.w,k.w+.16,(p.x-b.x)/b.z));c+=vec3(.55,.65,.9)*t*t*t*.10*top;}
   else if(k.y<2.5){c=mix(mix(c,vec3(1.),.80),c*.36+vec3(.004,.005,.010),DARK);}
