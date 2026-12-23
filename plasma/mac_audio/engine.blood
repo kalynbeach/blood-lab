@@ -61,7 +61,7 @@ pub fn Engine.close(move e: Engine) needs { Native } {
     std.sync.Channel.release(move events)
 }
 
-pub fn Engine.new(mode: Output) -> Engine needs { Native } {
+pub fn Engine.new(mode: Output = .Silent) -> Engine needs { Native } {
     let output = Native.create(match mode { .Silent => 0, .Fast => 1, .Device => 2 })
     assert output != 0
     Engine { commands: std.sync.Channel.unbounded(), events: std.sync.Channel.unbounded(), output }

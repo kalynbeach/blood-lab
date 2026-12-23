@@ -94,7 +94,7 @@ test "the window posts a command storm and receives distinct missing and corrupt
         std.sys.Fs.write(path, fixture(24000, 2))?
         let bad = dir.join("Broken.flac")?
         std.sys.Fs.write(bad, [1, 2, 3, 4])?
-        let e = Engine.new(.Silent)
+        let e = Engine.new()
         defer Engine.close(move e)
         scope {
             let worker = fork { Engine.run(e) }
