@@ -74,6 +74,7 @@ Glass tint belongs in the shader. Metal blends in linear light and the browser i
 
 - `panel.LIGHT`, `panel.ART` and `panel.VIDEO` are texture slots 1, 2 and 3, used as `ui.ExternalSlot { raw }`. On macOS `draw` puts `LIGHT` first, across the whole window. On the web the light is its own canvas under the page, so `draw` leaves it out.
 - On the web the video element also sits under the page. `draw` must leave that area clear, and the host hides the light while `panel.screening(a)` is true.
+- A host opens saved data with `panel.install(mut app, model)`, never by assigning `App.player`. The rows and counts on screen are worked out from the model there.
 - The host sets `App.art` and `App.picture` to the pixel size of the bound cover and video frame, or `.None`.
 - The host sets `App.now`, an `f64` count of seconds since launch, before every `on`, `draw` and `scene`. Easing is worked out from `now` and a stored start time.
 - `panel.moving(a)` is true while the light must be redrawn for something other than sound. The host stops drawing the light when it is false and `Scope.still` is true.

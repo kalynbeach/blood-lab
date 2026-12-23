@@ -114,7 +114,7 @@ pub fn restore(handle: u64, data: [u8]) -> bool {
     }
     let s = std.hot.box_take<State>(handle)
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.app.player = move model
+    panel.install(mut s.model.app, move model)
     if s.model.app.player.scan.is_some() { deliver(mut s, .CancelScan) }
     let m: view player.Model = s.model.app.player
     s.model.commands.push(.Volume(if m.settings.muted { 0.0 } else { m.settings.volume }))

@@ -138,3 +138,10 @@ test "a finished import says so for six seconds, but stays when files were skipp
         assert b.rig.a.player.notice.is_none() == gone
     }
 }
+
+test "a saved library is listed and counted as soon as it is opened" {
+    let was = demo.app()
+    let a = App { now: 1.0 }
+    install(mut a, player.load(player.save(was.player))?)
+    assert a.rows == was.rows && a.counts == was.counts && a.total == was.total && a.rows.len() > 20
+}

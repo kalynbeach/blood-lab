@@ -54,6 +54,13 @@ fn catch_up(mut a: App, mut cmds: ui.Cmds<Msg>) {
     a.refreshed = a.now
 }
 
+pub fn install(mut a: App, move model: player.Model) {
+    a.player = move model
+    tally(mut a)
+    refresh(mut a)
+    a.refreshed = a.now
+}
+
 fn tally(mut a: App) {
     if a.source is .List(id) && list_of(a, id).is_none() {
         a.source = .Music

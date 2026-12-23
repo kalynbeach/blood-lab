@@ -244,7 +244,8 @@ fn relaunch(dir: str, crew: Crew, move r: Report) -> Report needs { Hosts, Live 
     let m = d.face.app.player
     let ready = 0u64
     for root in m.library.roots { if root.access is .Ready && d.homes.contains(root.id) { ready += 1 } }
-    r.note("relaunch", saved && sorry.is_none() && !m.library.tracks.is_empty() && ready > 0, "${m.library.tracks.len()} tracks, $ready of ${m.library.roots.len()} folders found again")
+    let shown = d.face.app.rows.len()
+    r.note("relaunch", saved && sorry.is_none() && shown > 0 && shown == m.library.tracks.len() && ready > 0, "$shown of ${m.library.tracks.len()} tracks listed, $ready of ${m.library.roots.len()} folders found again")
     let at = m.position_ms
     let quiet = !d.playing_now() && d.drawn.loads == 0 && d.position.is_none()
     d.say(.Play)

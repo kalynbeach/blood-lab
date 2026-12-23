@@ -84,8 +84,10 @@ fn Desk.open(presence: Presence, dir: str, move model: player.Model, frames: Fra
     if !window.is_open() { fail NoWindow { reason: "macOS did not open a window" } }
     let glow = try { Glow.open(window.host_handle())? } catch { Dark { reason } => { window.close(); fail Dark { reason } } }
     let now = ui.WindowHost.now_ns()
+    let app = panel.App { platform: .Mac, w: size.w, h: size.h }
+    panel.install(mut app, move model)
     let d = Desk {
-        face: Face { app: panel.App { player: model, platform: .Mac, w: size.w, h: size.h } }
+        face: Face { app }
         window, glow, presence, dir: dir.clone(), frames, compact
         scene: ui.Scene.open<panel.Msg>(NODES, size.w, size.h)
         scope: sound.Scope.new()
