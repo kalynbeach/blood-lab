@@ -39,28 +39,35 @@ fn Desk.settle_roots(mut d: Desk) needs { Hosts } {
     for (root, access) in found { d.hear(.RootAccess { root, access }) }
 }
 
-priv fn Desk.root_at(d: Desk, home: str) -> Option<player.Root> {
-    for s in d.sweeps { if s.home == home { return .Some(s.root.clone()) } }
+priv fn Desk.known_roots(d: Desk) -> Vec<player.Root> {
+    let all: Vec<player.Root> = []
+    for s in d.sweeps { all.push(s.root.clone()) }
+    if d.sweeping is .Some(r) { all.push(r.clone()) }
     for r in d.face.app.player.library.roots {
+        let newer = false
+        for x in all { newer = newer || x.id == r.id }
+        if !newer { all.push(r.clone()) }
+    }
+    all
+}
+
+priv fn Desk.root_at(d: Desk, home: str) -> Option<player.Root> {
+    for r in d.known_roots() {
         if d.homes.get_view(r.id) is .Some(at) && at.to_owned() == home { return .Some(r.clone()) }
     }
     .None
 }
 
 priv fn Desk.folder_over(d: Desk, path: str) -> Option<player.Root> {
-    for s in d.sweeps { if !is_files(s.root) && holds(s.home, path) { return .Some(s.root.clone()) } }
-    for r in d.face.app.player.library.roots {
-        if is_files(r) { continue }
-        if d.homes.get_view(r.id) is .Some(at) && holds(at.to_owned(), path) { return .Some(r.clone()) }
+    for r in d.known_roots() {
+        if !is_files(r) && d.homes.get_view(r.id) is .Some(at) && holds(at.to_owned(), path) { return .Some(r.clone()) }
     }
     .None
 }
 
 priv fn Desk.fresh_root(d: Desk) -> player.RootId {
     let top = 0u64
-    for r in d.face.app.player.library.roots { top = std.num.max(top, r.id.raw) }
-    for s in d.sweeps { top = std.num.max(top, s.root.id.raw) }
-    if d.sweeping is .Some(id) { top = std.num.max(top, id.raw) }
+    for r in d.known_roots() { top = std.num.max(top, r.id.raw) }
     player.RootId { raw: top + 1 }
 }
 
@@ -72,29 +79,42 @@ priv fn Desk.known_in(d: Desk, root: player.RootId) -> Vec<player.Found> {
     all
 }
 
-priv fn Desk.elsewhere(d: Desk, home: str, root: player.RootId) -> Vec<str> {
+priv fn Desk.elsewhere(d: Desk, root: player.RootId) -> Vec<str> {
     let taken: Vec<str> = []
-    for r in d.face.app.player.library.roots {
+    for r in d.known_roots() {
         if r.id == root { continue }
         let .Some(at) = d.homes.lookup(r.id) else { continue }
-        if !is_files(r) { if holds(home, at) { taken.push(at) }; continue }
-        if at != home && !holds(home, at) { continue }
-        for f in d.known_in(r.id) { taken.push(under(at, f.place.path)) }
+        if !is_files(r) { taken.push(at); continue }
+        for t in d.face.app.player.library.tracks {
+            if t.file.place.root == r.id { taken.push(under(at, t.file.place.path)) }
+        }
     }
     taken
 }
 
+priv fn Desk.queue(mut d: Desk, next: Sweep) {
+    for s in mut d.sweeps {
+        if s.root.id != next.root.id { continue }
+        for path in next.first { s.first.push(path.clone()) }
+        if next.extent is .Folder {
+            s.root = next.root.clone()
+            s.home = next.home.clone()
+            s.extent = .Folder
+        }
+        return
+    }
+    d.sweeps.push(next.clone())
+}
+
 fn Desk.add_folder(mut d: Desk, home: str, id: Option<player.RootId>, first: Vec<str>) needs { Hosts } {
-    let name = std.path.file_name(home) ?? home
     let old = d.root_at(home)
     let root = player.Root {
         id: id ?? if old is .Some(r) { r.id } else { d.fresh_root() }
-        name, key: key_of(home, false)
+        name: std.path.file_name(home) ?? home
+        key: key_of(home, false)
     }
     d.homes.insert(root.id, home.clone())
-    let known = d.known_in(root.id)
-    let taken = d.elsewhere(home, root.id)
-    d.sweeps.push(Sweep { root, home: home.clone(), extent: .Folder, first: first.clone(), known, taken })
+    d.queue(Sweep { root, home: home.clone(), extent: .Folder, first: first.clone() })
 }
 
 priv fn Desk.add_files(mut d: Desk, home: str, names: Vec<str>) needs { Hosts } {
@@ -105,38 +125,35 @@ priv fn Desk.add_files(mut d: Desk, home: str, names: Vec<str>) needs { Hosts } 
         key: key_of(home, true)
     }
     d.homes.insert(root.id, home.clone())
-    let known = d.known_in(root.id)
-    let paths = names.clone()
-    for f in known { if !paths.contains(f.place.path) { paths.push(f.place.path.clone()) } }
-    d.sweeps.push(Sweep { root, home: home.clone(), extent: .Files(paths), known })
+    d.queue(Sweep { root, home: home.clone(), extent: .Files, first: names.clone() })
+}
+
+priv fn Desk.home_over(d: Desk, path: str) -> Option<str> {
+    if d.folder_over(path) is .Some(r) { d.homes.lookup(r.id) } else { .None }
+}
+
+priv fn Desk.place_of(d: Desk, path: str) -> (str, str) {
+    if d.home_over(path) is .Some(home) { return (home.clone(), path[home.len() + 1..].clone()) }
+    (std.path.parent(path) ?? "/", std.path.file_name(path) ?? path)
 }
 
 fn Desk.add(mut d: Desk, paths: Vec<str>, play: bool) needs { Hosts } {
-    let loose: std.OrderedMap<str, Vec<str>> = std.OrderedMap.new()
-    let places: Vec<(str, str)> = []
+    let files: Vec<str> = []
     for raw in paths {
         let path = std.path.resolve(raw) catch { std.sys.IoError { .. } => continue }
         let kind = (std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => continue }).kind
-        if kind is .Dir {
-            if d.folder_over(path) is .Some(r) && d.homes.lookup(r.id) is .Some(home) { d.add_folder(home, .Some(r.id), []) } else { d.add_folder(path, .None, []) }
-            continue
-        }
-        if !media.supported(path) { continue }
-        let over = d.folder_over(path)
-        if over is .Some(r) && d.homes.lookup(r.id) is .Some(home) {
-            let inner = path[home.len() + 1..].clone()
-            d.add_folder(home, .Some(r.id), [inner.clone()])
-            places.push((home, inner))
-            continue
-        }
-        let home = std.path.parent(path) ?? "/"
-        let name = std.path.file_name(path) ?? path
-        let names = loose.get_cloned(home) ?? []
+        if kind is .Dir { d.add_folder(d.home_over(path) ?? path, .None, []) } else if media.supported(path) { files.push(path) }
+    }
+    let chosen: std.OrderedMap<str, Vec<str>> = std.OrderedMap.new()
+    let places: Vec<(str, str)> = []
+    for path in files {
+        let (home, name) = d.place_of(path)
+        let names = chosen.get_cloned(home) ?? []
         names.push(name.clone())
-        loose.insert(home.clone(), names)
+        chosen.insert(home.clone(), names)
         places.push((home, name))
     }
-    for (home, names) in loose.entries() {
+    for (home, names) in chosen.entries() {
         if d.root_at(home) is .Some(r) && !is_files(r) { d.add_folder(home, .Some(r.id), names) } else { d.add_files(home, names) }
     }
     if !play { return }
@@ -165,7 +182,9 @@ fn Desk.play_opened(mut d: Desk, settled: bool) {
 fn Desk.start_sweep(mut d: Desk, scanner: Scanner) {
     if d.sweeping.is_some() || d.sweeps.is_empty() { return }
     let sweep = d.sweeps.remove(0) catch { std.NotFound {} => return }
-    d.sweeping = .Some(sweep.root.id)
+    sweep.known = d.known_in(sweep.root.id)
+    sweep.taken = d.elsewhere(sweep.root.id)
+    d.sweeping = .Some(sweep.root.clone())
     scanner.sweep(sweep)
 }
 
@@ -176,7 +195,7 @@ fn Desk.found(mut d: Desk, event: player.Event) needs { Hosts } {
         .RootAccess { root, .. } | .Scanning { root, .. } | .Scanned { root, .. } | .ScanDone { root, .. } => root
         _ => return
     }
-    if d.sweeping != Option<player.RootId>.Some(root) { return }
+    if !(d.sweeping is .Some(r) && r.id == root) { return }
     let scanned = event is .Scanned { .. }
     let over = event is .ScanDone { .. } | .RootAccess { .. }
     if over { d.sweeping = .None }
@@ -185,23 +204,22 @@ fn Desk.found(mut d: Desk, event: player.Event) needs { Hosts } {
     if scanned || over { d.play_opened(over && d.sweeps.is_empty()) }
 }
 
+fn Desk.rescan(mut d: Desk, id: player.RootId) -> bool needs { Hosts } {
+    let .Some(home) = d.homes.lookup(id) else { return false }
+    for r in d.known_roots() {
+        if r.id != id { continue }
+        if is_files(r) { d.add_files(home, []) } else { d.add_folder(home, .Some(id), []) }
+        return true
+    }
+    false
+}
+
 fn Desk.reconnect(mut d: Desk, id: player.RootId) needs { Hosts } {
     d.settle_roots()
-    if d.homes.lookup(id) is .Some(home) {
-        for r in d.face.app.player.library.roots {
-            if r.id != id { continue }
-            if is_files(r) { d.add_files(home, []) } else { d.add_folder(home, .Some(id), []) }
-            return
-        }
-    }
-    if d.presence is .Screen { Shell.pick(d.window.host_handle(), true, id.raw.to_i64()) }
+    if !d.rescan(id) && d.presence is .Screen { Shell.pick(d.window.host_handle(), true, id.raw.to_i64()) }
 }
 
 fn Desk.relink(mut d: Desk, id: player.RootId, home: str) needs { Hosts } {
-    for r in d.face.app.player.library.roots {
-        if r.id != id { continue }
-        d.homes.insert(id, home.clone())
-        if is_files(r) { d.add_files(home, []) } else { d.add_folder(home, .Some(id), []) }
-        return
-    }
+    d.homes.insert(id, home.clone())
+    let _ = d.rescan(id)
 }

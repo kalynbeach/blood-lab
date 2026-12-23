@@ -52,7 +52,7 @@ struct Desk {
     leaving_full: bool = false
     homes: Map<player.RootId, str> = Map.new()
     sweeps: Vec<Sweep> = []
-    sweeping: Option<player.RootId> = .None
+    sweeping: Option<player.Root> = .None
     opening: Vec<player.Place> = []
     unsaved_ns: Option<u64> = .None
     saving: bool = false

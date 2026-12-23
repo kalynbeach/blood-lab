@@ -3,7 +3,8 @@ namespace mac
 const BATCH: u64 = 48
 const BATCH_NS: u64 = 250000000
 
-enum Extent { Folder, Files(Vec<str>) }
+@derive(Copy, Eq)
+enum Extent { Folder, Files }
 
 struct Sweep {
     root: player.Root
@@ -28,6 +29,9 @@ priv struct Walk {
     epoch: u64
     known: Map<str, player.Found>
     taken: Set<str>
+    real: str
+    files: Set<str> = Set.new()
+    links: Vec<str> = []
     batch: Vec<player.Found> = []
     seen: u64 = 0
     unread: u64 = 0
@@ -75,7 +79,7 @@ priv fn Scanner.walk_root(s: Scanner, turn: Turn) needs { std.sys.Fs, std.sys.Cl
     for f in sweep.known { known.insert(f.place.path.clone(), f.clone()) }
     let taken: Set<str> = Set.new()
     for path in sweep.taken { let _ = taken.insert(path.clone()) }
-    let w = Walk { root: sweep.root.id, home: sweep.home.clone(), epoch: turn.epoch, known, taken, sent_ns: std.sys.Clock.now() }
+    let w = Walk { root: sweep.root.id, home: sweep.home.clone(), epoch: turn.epoch, known, taken, real: std.path.resolve(sweep.home) ?? sweep.home, sent_ns: std.sys.Clock.now() }
     if s.stopped(w) { return }
     if (try std.sys.Fs.list(sweep.home)).is_err() {
         s.emit(.RootAccess { root: w.root, access: .Reopen })
@@ -88,11 +92,14 @@ priv fn Scanner.walk_root(s: Scanner, turn: Turn) needs { std.sys.Fs, std.sys.Cl
     }
     if !done.is_empty() { s.flush(mut w) }
     match sweep.extent {
-        .Files(paths) => for path in paths {
+        .Files => for f in sweep.known {
             if s.stopped(w) { return }
-            if done.insert(path.clone()) { s.visit(mut w, path) }
+            if done.insert(f.place.path.clone()) { s.visit(mut w, f.place.path) }
         }
-        .Folder => s.walk_folder(mut w, done)
+        .Folder => {
+            s.walk_folder(mut w, done)
+            s.follow_links(mut w, done)
+        }
     }
     if s.stopped(w) { return }
     s.flush(mut w)
@@ -114,11 +121,36 @@ priv fn Scanner.walk_folder(s: Scanner, mut w: Walk, done: Set<str>) needs { std
             if w.taken.contains(under(w.home, path)) { continue }
             match e.kind {
                 .Dir => inner.push(path)
-                .File | .Symlink => if media.supported(e.name) && !done.contains(path) { s.visit(mut w, path) }
+                .File => if media.supported(e.name) {
+                    let _ = w.files.insert(path.clone())
+                    if !done.contains(path) { s.visit(mut w, path) }
+                }
+                .Symlink => if media.supported(e.name) { w.links.push(path) }
                 .Other => ()
             }
         }
         while (try inner.pop()).ok() is .Some(next) { folders.push(next) }
+    }
+}
+
+priv fn Scanner.follow_links(s: Scanner, mut w: Walk, done: Set<str>) needs { std.sys.Fs, std.sys.Clock, Bell } {
+    let followed: Set<str> = Set.new()
+    for path in std.mem.take(mut w.links) {
+        if s.stopped(w) { return }
+        if done.contains(path) { continue }
+        let target = std.path.resolve(under(w.home, path)) ?? under(w.home, path)
+        if holds(w.real, target) && w.files.contains(target[w.real.len() + 1..]) { continue }
+        if listed(w.taken, target) || !followed.insert(target) { continue }
+        s.visit(mut w, path)
+    }
+}
+
+priv fn listed(taken: Set<str>, target: str) -> bool {
+    let at = target.clone()
+    loop {
+        if taken.contains(at) { return true }
+        at = std.path.parent(at) catch { std.NotFound {} => return false }
+        if at.is_empty() { return false }
     }
 }
 

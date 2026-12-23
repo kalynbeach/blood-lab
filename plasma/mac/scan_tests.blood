@@ -1,7 +1,7 @@
 namespace mac
 
 priv fn sweep_of(home: str, extent: Extent) -> Sweep {
-    Sweep { root: player.Root { id: player.RootId { raw: 7 }, name: "Tapes", key: "folder:" }, home: home.clone(), extent: extent.clone() }
+    Sweep { root: player.Root { id: player.RootId { raw: 7 }, name: "Tapes", key: "folder:" }, home: home.clone(), extent }
 }
 
 priv fn hear_all(sweep: Sweep) -> Vec<player.Event> needs { std.sys.Fs, std.sys.Clock, Bell, std.tasks.Tasks } {
@@ -91,7 +91,9 @@ test "loose files are read alone and folders already in the library are skipped"
         tape("$home/one.wav", "One")?
         tape("$home/two.wav", "Two")?
         tape("$home/kept/three.wav", "Three")?
-        assert paths_in(hear_all(sweep_of(home, .Files(["two.wav"])))) == "two.wav"
+        let chosen = sweep_of(home, .Files)
+        chosen.first = ["two.wav"]
+        assert paths_in(hear_all(chosen)) == "two.wav"
         let sweep = sweep_of(home, .Folder)
         sweep.taken = ["$home/kept"]
         assert paths_in(hear_all(sweep)) == "one.wav, two.wav"

@@ -23,8 +23,10 @@ fn reopen(presence: Presence, dir: str) -> (Desk, Option<str>) needs { Hosts } f
         .Older { model, .. } => model
         .Fresh | .Lost { .. } => player.Model {}
     }
+    let cut = std.mem.replace(mut model.scan, .None)
     let d = Desk.open(presence, dir, move model, restore_frames(dir), .Retina2x)?
     d.wake()
+    if cut is .Some(scan) { let _ = d.rescan(scan.root) }
     (d, sorry)
 }
 
