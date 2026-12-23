@@ -29,10 +29,16 @@ fn run() -> u8 needs { Metal, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { s
     if Metal.compile(msl) != 1i32 { return 3u8 }
     for name in args.view_of()[2..args.len()] {
         let shot = std.json.decode<Shot>(std.sys.Fs.read_text("$folder/$name.json")?)?
-        let scope = sound.Scope {
-            bands: shot.sound.bands.clone(), step: shot.sound.step, wave: shot.sound.wave.clone()
-            level: shot.sound.level, bass: shot.sound.bass, mid: shot.sound.mid, high: shot.sound.high, clock: shot.sound.clock, still: false
-        }
+        let scope = sound.Scope.new()
+        scope.bands = shot.sound.bands.clone()
+        scope.wave = shot.sound.wave.clone()
+        scope.step = shot.sound.step
+        scope.level = shot.sound.level
+        scope.bass = shot.sound.bass
+        scope.mid = shot.sound.mid
+        scope.high = shot.sound.high
+        scope.clock = shot.sound.clock
+        scope.still = false
         let frame = light.frame(shot.scene, scope, shot.scale)
         let params = light.params(shot.scene, scope)
         let w = (shot.scene.w * shot.scale).round().to_u64()
