@@ -9,6 +9,7 @@
 
 enum { CAPACITY = 16384, UNREAD = 8192, HISTORY = 2048, CUT = 1440, RAMP = 240 };
 enum { SILENT, FAST, DEVICE };
+static const uint64_t IDLE = 2000000000;
 _Static_assert(ATOMIC_LLONG_LOCK_FREE == 2 && ATOMIC_INT_LOCK_FREE == 2 && ATOMIC_BOOL_LOCK_FREE == 2,
                "lock-free callback required");
 
@@ -29,7 +30,7 @@ typedef struct {
     float gain, target;
     AudioUnit unit;
     Route route;
-    uint64_t check, last_tick, last_callbacks, deadline;
+    uint64_t check, last_tick, last_callbacks, last_active, deadline;
     bool started;
 } Output;
 
@@ -96,7 +97,10 @@ void plasma_audio_play(uint64_t h, bool play) {
     Output *o = (Output *)h;
     if (play && !o->started) o->level = RAMP;
     o->playing = play;
-    if (play) o->started = true;
+    if (play) {
+        o->started = true;
+        o->check = 0;
+    }
 }
 
 static void edit(Output *o) {
@@ -270,6 +274,8 @@ static void service_device(Output *o, uint64_t now) {
     }
     if (o->route.id != next.id || o->route.source != next.source || o->route.rate != next.rate ||
         (o->unit && now - o->last_tick > 1000000000)) change_route(o, next);
+    if (o->playing) o->last_active = now;
+    else if (o->unit && now - o->last_active > IDLE) stop_unit(o);
     if (!o->unit && o->playing && next.id && next.rate > 0 && start_unit(o)) o->last_tick = now;
 }
 

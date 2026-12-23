@@ -48,4 +48,4 @@ for sanitizer in address thread; do
 done
 ```
 
-The hardware path pins the output unit to the selected default device and checks the route, nominal rate and callback heartbeat on the producer. A change or a stalled unit causes a restart at the same ring cursor. Losing a headphone route pauses playback. Bluetooth audio is treated as a headphone route, which can also pause on disconnecting a Bluetooth speaker. These checks simulate route changes. Hardware behavior and audible quality require separate listening tests.
+The hardware path pins the output unit to the selected default device and checks the route, nominal rate and callback heartbeat on the producer. A change or a stalled unit causes a restart at the same ring cursor. Two seconds after a pause or halt the unit closes, so a paused player never keeps the Mac awake, and Play opens it again. Losing a headphone route pauses playback. Bluetooth audio is treated as a headphone route, which can also pause on disconnecting a Bluetooth speaker. These checks simulate route changes. Hardware behavior and audible quality require separate listening tests.

@@ -7,6 +7,8 @@ pub struct Engine {
     priv commands: std.sync.Channel<Request>
     priv events: std.sync.Channel<player.Event>
     priv output: u64
+    priv idle: u64
+    priv busy: u64
 }
 
 struct Request {
@@ -55,7 +57,7 @@ pub fn Engine.unplugged(e: Engine) -> bool needs { Native } {
 }
 
 pub fn Engine.close(move e: Engine) needs { Native } {
-    let Engine { output, commands, events } = move e
+    let Engine { output, commands, events, .. } = move e
     Native.dispose(output)
     std.sync.Channel.release(move commands)
     std.sync.Channel.release(move events)
@@ -64,7 +66,8 @@ pub fn Engine.close(move e: Engine) needs { Native } {
 pub fn Engine.new(mode: Output = .Silent) -> Engine needs { Native } {
     let output = Native.create(match mode { .Silent => 0, .Fast => 1, .Device => 2 })
     assert output != 0
-    Engine { commands: std.sync.Channel.unbounded(), events: std.sync.Channel.unbounded(), output }
+    let busy: u64 = if mode == .Device { 8000000 } else { 2000000 }
+    Engine { commands: std.sync.Channel.unbounded(), events: std.sync.Channel.unbounded(), output, busy, idle: 50000000 }
 }
 
 pub fn Engine.shutdown(e: Engine) {
@@ -85,7 +88,7 @@ pub fn Engine.run(e: view Engine) needs { Native } {
         let pending = if deferred.is_some() {
             std.mem.replace(mut deferred, .None)
         } else if wait {
-            e.commands.recv_timeout(if p.current.is_none() { 50000000u64 } else { 2000000u64 }).ok()
+            e.commands.recv_timeout(if p.playing { e.busy } else { e.idle }).ok()
         } else { e.commands.try_recv().ok() }
         if move pending is .Some(request) {
             if request.command is .Seek(_) {
