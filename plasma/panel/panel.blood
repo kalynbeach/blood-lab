@@ -4,6 +4,9 @@ namespace panel
 pub enum Platform { Mac, Web }
 
 pub struct App {
+    pub art: Option<ui.Size> = .None
+    pub picture: Option<ui.Size> = .None
+    pub now: f64 = 0.0
     pub player: player.Model = player.Model {}
     pub platform: Platform = .Mac
     pub w: f32 = 1180.0
@@ -36,3 +39,9 @@ pub fn scene(a: App) -> light.Scene {
         lens1: light.Rgb { r: 0.03, g: 0.04, b: 0.08 }
     }
 }
+
+pub const LIGHT: u32 = 1
+pub const ART: u32 = 2
+pub const VIDEO: u32 = 3
+
+pub fn moving(_a: App) -> bool { false }
