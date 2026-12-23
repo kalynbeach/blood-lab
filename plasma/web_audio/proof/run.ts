@@ -218,8 +218,8 @@ try {
     try {
       const result = await evaluate(`proof.${scenario.call}`, !scenario.gesture)
       if (sampling) clearInterval(sampling)
-      const grown = sizes.length ? sizes.at(-1)! - sizes[0]! : 0
-      judge(name, sampling ? { ...result, residentMiB: sizes } : result, scenario.pass(result) && grown < 8 && (!sampling || sizes.length > 2))
+      const grown = sizes.length ? sizes.at(-1)! - sizes[1]! : 0
+      judge(name, sampling ? { ...result, residentMiB: sizes } : result, scenario.pass(result) && grown < 4 && (!sampling || sizes.length > 3))
       if (scenario.gesture) {
         for (const type of ["mousePressed", "mouseReleased"]) await call("Input.dispatchMouseEvent", { type, x: 200, y: 200, button: "left", clickCount: 1 })
         const after = await evaluate(`proof.${scenario.gesture.call}`, false)
