@@ -34,9 +34,9 @@ fn serve_app(dir: str, paths: Vec<str>, crew: Crew) needs { Hosts, Live } fails 
     d.show()
     Shell.media()
     if sorry is .Some(text) { Shell.tell(d.window.host_handle(), std.bytes.of_str("Plasma’s library file was damaged"), std.bytes.of_str(text)) }
-    let loop_ = Loop.open(move d)
-    while loop_.turn(crew) {}
-    let d = Loop.close(move loop_)
+    let rounds = Loop.open(move d)
+    while rounds.turn(crew) {}
+    let d = Loop.close(move rounds)
     d.finish(crew)
     d.close()
 }
