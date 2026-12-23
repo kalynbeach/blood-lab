@@ -79,10 +79,13 @@ bool plasma_audio_copy_heard(uint64_t h, float *lr, size_t samples) {
     Output *o = (Output *)h;
     uint64_t tail = atomic_load(&o->tail);
     size_t count = tail < HISTORY ? tail : HISTORY;
-    memset(lr, 0, (HISTORY - count) * 8);
+    float snapshot[HISTORY * 2];
+    memset(snapshot, 0, (HISTORY - count) * 8);
     for (size_t i = 0; i < count; ++i)
-        sample(o, tail - count + i, lr + 2 * (HISTORY - count + i));
-    return atomic_load(&o->tail) - tail <= CAPACITY - UNREAD - HISTORY;
+        sample(o, tail - count + i, snapshot + 2 * (HISTORY - count + i));
+    if (atomic_load(&o->tail) - tail > CAPACITY - UNREAD - HISTORY) return false;
+    memcpy(lr, snapshot, sizeof(snapshot));
+    return true;
 }
 
 void plasma_audio_volume(uint64_t h, float volume) {
@@ -154,7 +157,6 @@ static OSStatus render(void *context, AudioUnitRenderActionFlags *flags, const A
                 if (!playing) --o->level;
                 else if (o->level < RAMP) ++o->level;
                 float gain = (float)o->level / RAMP;
-                if (o->fade) gain *= 1 - (float)o->fade / CUT;
                 lr[0] *= gain;
                 lr[1] *= gain;
             }
@@ -225,12 +227,20 @@ static Route current_route(void) {
         property(r.id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, &r.rate, sizeof(r.rate));
         property(r.id, kAudioDevicePropertyDataSource, kAudioDevicePropertyScopeOutput, &r.source, sizeof(r.source));
         property(r.id, kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal, &r.transport, sizeof(r.transport));
+        AudioStreamID stream = 0;
+        property(r.id, kAudioDevicePropertyStreams, kAudioDevicePropertyScopeOutput, &stream, sizeof(stream));
+        if (stream) {
+            UInt32 type = 0;
+            property(stream, kAudioStreamPropertyTerminalType, kAudioObjectPropertyScopeGlobal, &type, sizeof(type));
+            if (type == kAudioStreamTerminalTypeHeadphones) r.source = type;
+        }
     }
     return r;
 }
 
 static bool headphones(Route r) {
-    return r.source == 'hdpn' || r.transport == kAudioDeviceTransportTypeBluetooth ||
+    return r.source == 'hdpn' || r.source == kAudioStreamTerminalTypeHeadphones ||
+           r.transport == kAudioDeviceTransportTypeBluetooth ||
            r.transport == kAudioDeviceTransportTypeBluetoothLE;
 }
 

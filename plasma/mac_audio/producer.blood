@@ -88,6 +88,11 @@ priv fn Producer.open(mut p: Producer, source: Source, at: u64, slot: sound.Slot
     if file == 0 { return .Err(.Missing) }
     if file == 1 { return .Err(.Unsupported) }
     let stream = Stream { source: source.clone(), file, length: Native.length(file) }
+    if stream.length > 0 && at >= stream.length {
+        p.mixer.finish(slot)
+        stream.finished = true
+        return .Ok(move stream)
+    }
     if feed(mut stream, mut p.mixer, slot, mut p.pcm) is .Broken {
         Native.close(file)
         return .Err(.Unsupported)
@@ -96,7 +101,7 @@ priv fn Producer.open(mut p: Producer, source: Source, at: u64, slot: sound.Slot
 }
 
 priv fn Producer.load(mut p: Producer, e: Engine, source: Source, ms: u64, play: bool, seek: bool) needs { Native } {
-    if p.current.is_some() || p.produced != 0 { p.reset(e) }
+    p.reset(e)
     if !seek { p.heard = 0 }
     p.offset = std.num.min(ms, std.i64.MAX.to_u64() / 48) * 48
     match p.open(source, p.offset, .Now) {
@@ -186,7 +191,10 @@ fn Producer.apply(mut p: Producer, e: Engine, request: Request) needs { Native }
                 let cue: Option<Source> = if p.next is .Some(next) { .Some(next.source.clone()) } else { .None }
                 let play = p.playing
                 p.load(e, source, ms, play, true)
-                if cue is .Some(next) { p.cue(e, next) }
+                if cue is .Some(next) {
+                    let _ = p.fill(e)
+                    p.cue(e, next)
+                }
             }
         },
         .Play => {
@@ -200,7 +208,6 @@ fn Producer.apply(mut p: Producer, e: Engine, request: Request) needs { Native }
             Native.play(e.output, false)
         },
         .Halt => p.reset(e),
-        .Volume(gain) => Native.volume(e.output, gain),
         .Equalize(eq) => {
             p.eq = eq
             p.configure()
@@ -279,7 +286,7 @@ fn Producer.observe(mut p: Producer, e: Engine) needs { Native } {
             e.emit(.Loaded { track: s.source.track, duration_ms: s.length / 48 })
         }
     }
-    if p.end is .Some(end) && tail >= end {
+    if p.playing && p.end is .Some(end) && tail >= end {
         p.position(e, tail)
         if p.current is .Some(s) {
             let track = s.source.track

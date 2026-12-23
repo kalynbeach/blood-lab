@@ -6,6 +6,8 @@
 
 @interface PlasmaSource : NSObject
 @property(nonatomic) ExtAudioFileRef file;
+@property(nonatomic) float *discrete;
+@property(nonatomic) UInt32 channels;
 @property(nonatomic) double rate;
 @property(nonatomic) int64_t length;
 @property(nonatomic) int64_t remaining;
@@ -21,6 +23,7 @@
 @implementation PlasmaSource
 - (void)dealloc {
     if (_file) ExtAudioFileDispose(_file);
+    free(_discrete);
     if (_pending) CFRelease(_pending);
     [_reader cancelReading];
 }
@@ -61,6 +64,15 @@ static void trim_mp3(PlasmaSource *s, NSURL *url, SInt64 frames, UInt32 packet) 
     }
 }
 
+static BOOL has_layout(ExtAudioFileRef file) {
+    UInt32 bytes = 0;
+    AudioChannelLayout layout = {0};
+    if (ExtAudioFileGetPropertyInfo(file, kExtAudioFileProperty_FileChannelLayout, &bytes, NULL)) return NO;
+    if (bytes > sizeof(layout)) return YES;
+    if (!bytes || ExtAudioFileGetProperty(file, kExtAudioFileProperty_FileChannelLayout, &bytes, &layout)) return NO;
+    return layout.mChannelLayoutTag || layout.mNumberChannelDescriptions;
+}
+
 static BOOL open_audio(PlasmaSource *s, NSURL *url) {
     ExtAudioFileRef file;
     if (ExtAudioFileOpenURL((__bridge CFURLRef)url, &file)) return NO;
@@ -71,15 +83,23 @@ static BOOL open_audio(PlasmaSource *s, NSURL *url) {
     if (ExtAudioFileGetProperty(file, kExtAudioFileProperty_FileDataFormat, &size, &src) ||
         !isfinite(src.mSampleRate) || src.mSampleRate <= 0 || !src.mChannelsPerFrame) return NO;
     size = sizeof(frames);
-    const AudioStreamBasicDescription format = {
+    AudioStreamBasicDescription format = {
         .mSampleRate = 48000, .mFormatID = kAudioFormatLinearPCM,
         .mFormatFlags = kAudioFormatFlagsNativeFloatPacked,
         .mBytesPerPacket = 8, .mFramesPerPacket = 1, .mBytesPerFrame = 8,
         .mChannelsPerFrame = 2, .mBitsPerChannel = 32,
     };
+    if (src.mChannelsPerFrame > 2 && !has_layout(file)) {
+        if (src.mChannelsPerFrame > UINT16_MAX) return NO;
+        s.channels = src.mChannelsPerFrame;
+        s.discrete = malloc(65536 * sizeof(float));
+        if (!s.discrete) return NO;
+        format.mChannelsPerFrame = s.channels;
+        format.mBytesPerPacket = format.mBytesPerFrame = s.channels * sizeof(float);
+    }
     if (ExtAudioFileGetProperty(file, kExtAudioFileProperty_FileLengthFrames, &size, &frames) ||
         ExtAudioFileSetProperty(file, kExtAudioFileProperty_ClientDataFormat, sizeof(format), &format)) return NO;
-    if (src.mChannelsPerFrame > 2) {
+    if (src.mChannelsPerFrame > 2 && !s.discrete) {
         AudioConverterRef converter;
         size = sizeof(converter);
         UInt32 mix = 1;
@@ -110,6 +130,8 @@ static BOOL open_video(PlasmaSource *s, NSURL *url) {
     s.length = CMTimeConvertScale(duration, 48000, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
     s.reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
     if (!s.reader || s.length <= 0) return NO;
+    s.remaining = MAX(0, s.length - s.start);
+    if (!s.remaining) return YES;
     s.output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:@{
         AVFormatIDKey : @(kAudioFormatLinearPCM),
         AVSampleRateKey : @48000,
@@ -142,7 +164,7 @@ uint64_t plasma_audio_open(const uint8_t *path, size_t bytes, uint64_t start, bo
             if (!open_video(s, url)) return 1;
         } else {
             if (!open_audio(s, url)) return 1;
-            if (start && ExtAudioFileSeek(s.file, llround(start * s.rate / 48000.0))) return 1;
+            if (start && start < (uint64_t)s.length && ExtAudioFileSeek(s.file, llround(start * s.rate / 48000.0))) return 1;
         }
         return (uint64_t)CFBridgingRetain(s);
     }
@@ -162,6 +184,20 @@ int64_t plasma_audio_read(uint64_t handle, float *out, size_t out_len) {
     if (handle <= 1 || out_len % 2 || out_len > UINT32_MAX / sizeof(float)) return -1;
     @autoreleasepool {
         PlasmaSource *a = (__bridge PlasmaSource *)(void *)handle;
+        if (a.discrete) {
+            UInt32 channels = a.channels;
+            UInt32 frames = (UInt32)MIN(out_len / 2, 65536 / channels);
+            float *input = a.discrete;
+            AudioBufferList list = {1, {{channels, frames * channels * 4, input}}};
+            if (ExtAudioFileRead(a.file, &frames, &list)) return -1;
+            for (UInt32 i = 0; i < frames; ++i, input += channels) {
+                double center = 0;
+                for (UInt32 j = 2; j < channels; ++j) center += input[j];
+                out[2 * i] = (float)((2.0 * input[0] + center) / channels);
+                out[2 * i + 1] = (float)((2.0 * input[1] + center) / channels);
+            }
+            return frames;
+        }
         if (a.file) {
             if (!out_len || !a.remaining) return 0;
             for (;;) {
@@ -179,13 +215,15 @@ int64_t plasma_audio_read(uint64_t handle, float *out, size_t out_len) {
                 return frames;
             }
         }
-        size_t want = out_len / 2, got = 0;
+        size_t want = MIN(out_len / 2, (size_t)a.remaining), got = 0;
         while (got < want) {
             if (!a.pending) {
                 a.pending = [a.output copyNextSampleBuffer];
                 a.offset = 0;
                 if (!a.pending) {
-                    if (a.reader.status == AVAssetReaderStatusFailed) return -1;
+                    if (a.reader.status != AVAssetReaderStatusCompleted || !a.placed) return -1;
+                    memset(out + got * 2, 0, (want - got) * 8);
+                    got = want;
                     break;
                 }
                 if (!a.placed && CMSampleBufferGetNumSamples(a.pending) > 0) {
@@ -219,6 +257,7 @@ int64_t plasma_audio_read(uint64_t handle, float *out, size_t out_len) {
                 a.pending = NULL;
             }
         }
+        a.remaining -= got;
         return (int64_t)got;
     }
 }
