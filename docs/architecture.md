@@ -11,8 +11,9 @@ How the code is divided, what each part owns, and the contracts between them. `d
 | `plasma/media` | Reads tags, duration and artwork position from file bytes. Splits compressed audio into packets for WebCodecs. | `player` |
 | `plasma/light` | The one WGSL shader: backdrop, glass, dials, icons, seek beam and seven visualizers. Packs its uniforms. | `sound`, `shader` |
 | `plasma/panel` | Everything the user sees and touches. View state, layout, `draw`, `on`, and `scene`, which places the light. | `player`, `sound`, `light`, `ui` |
+| `plasma/web_audio` | Browser audio engine: WAV, AIFF and FLAC decoding, the Worker around `Mixer`, the ring, the worklet. Reports what the listener has heard. | `sound`, `media`, `audio`, `flac` |
 | `plasma/mac` | macOS host: window, Metal, Core Audio, files, saved data, menus, media keys, video. | all of the above |
-| `plasma/web` | Browser host: page, WebGPU, Worker, AudioWorklet, WebCodecs, files, saved data, media session, video. | all of the above |
+| `plasma/web` | Browser host: page, WebGPU, files, saved data, media session, video. | all of the above |
 
 The first five packages are pure Blood and run the same on both hosts. A host owns only what a platform must.
 
