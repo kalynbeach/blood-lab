@@ -190,6 +190,15 @@ footer,
 #plate:active {
   cursor: grabbing;
 }
+#empty,
+#unsolved {
+  position: absolute;
+}
+#unsolved {
+  background: #171718;
+  padding: 8px 12px;
+  text-align: center;
+}
 #position {
   position: absolute;
   bottom: 8px;

@@ -22,7 +22,8 @@ function paint(r, side) {
   try {
     if (!engine.eigen_paint(handle, r.palette, r.curve, r.exposure, pointer, length))
       throw Error("Paint failed")
-    return engine.memory.buffer.slice(pointer, pointer + length)
+    const hasDetail = !!engine.eigen_has_detail(pointer, length)
+    return { pixels: engine.memory.buffer.slice(pointer, pointer + length), hasDetail }
   } finally {
     engine.blood_free(pointer, length)
   }
@@ -51,10 +52,10 @@ self.onmessage = async ({ data: { recipe, side, revision, count, exporting } }) 
       if (next <= done) throw Error("The solver stopped unexpectedly")
       done = next
     }
-    const pixels = paint(recipe, side)
+    const { pixels, hasDetail } = paint(recipe, side)
     const freeEntries = engine.eigen_free_entries(handle)
     const failures = engine.eigen_failures(handle)
-    postMessage({ revision, pixels, side, done, total, exact, failures, freeEntries, runs, exporting }, [
+    postMessage({ revision, pixels, side, done, total, exact, failures, freeEntries, runs, exporting, hasDetail }, [
       pixels,
     ])
   } catch (error) {

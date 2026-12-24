@@ -19,6 +19,17 @@ struct Desk: View {
                 Plate(studio: studio, snapshot: studio.frame, camera: r)
                     .aspectRatio(1, contentMode: .fit)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay {
+                        if let frame = studio.frame, studio.current, !frame.hasDetail,
+                           frame.complete || studio.paused {
+                            if frame.failures == frame.attempted {
+                                Text("No matrices solved. Try another order.")
+                                    .padding(10).background(panel)
+                            } else {
+                                Button("No visible detail · Reset view") { studio.recipe.reset() }
+                            }
+                        }
+                    }
                     .help("Drag to pan. Scroll, pinch or double-click to zoom. Press 0 to reset.")
                 if !studio.focus { footer }
             }
@@ -80,7 +91,7 @@ struct Desk: View {
             Menu {
                 ForEach(Recipe.presets.indices, id: \.self) { index in
                     let (name, recipe) = Recipe.presets[index]
-                    Button("\(name)   ·   \(recipe.title)") { studio.recipe = recipe }
+                    Button("\(name)   ·   \(recipe.title)") { studio.restore(recipe) }
                 }
             } label: {
                 Text(r.title).font(.system(size: 14, weight: .medium))
@@ -242,7 +253,7 @@ struct Desk: View {
                 Text("Save a recipe to keep its matrix, view and light here.").foregroundStyle(muted)
             }
             ForEach(studio.studies) { study in
-                Button { studio.restore(study) } label: {
+                Button { studio.restore(study.recipe) } label: {
                     HStack(spacing: 13) {
                         if let image = NSImage(data: study.thumbnail) {
                             Image(nsImage: image).resizable().frame(width: 76, height: 76)

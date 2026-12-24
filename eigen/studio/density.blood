@@ -19,6 +19,15 @@ pub struct Density {
 
 pub fn Density.new() -> Density { Density {} }
 
+pub fn has_detail(rgba: [u8]) -> bool {
+    if rgba.len() < 8 || rgba.len() % 4 != 0 { return false }
+    for i in 1..rgba.len() / 4 {
+        let k = 4 * i
+        if rgba[k] != rgba[0] || rgba[k + 1] != rgba[1] || rgba[k + 2] != rgba[2] { return true }
+    }
+    false
+}
+
 pub fn resize(mut d: Density, side: u64, x: f64, y: f64, span: f64, expected: u64 = 65536) {
     d.side = side
     d.x = x

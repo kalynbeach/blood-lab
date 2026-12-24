@@ -42,7 +42,8 @@ private struct Failed: LocalizedError {
     try await Task.sleep(for: .milliseconds(80))
     guard studio.frame?.attempted == partial, partial < first.total else { throw Failed(message: "Pause failed") }
     print("Paused after \(partial) of \(first.total)")
-    studio.togglePause()
+    studio.restore(first.recipe)
+    guard !studio.paused else { throw Failed(message: "Reopening the study left sampling paused") }
     try await until(studio) { studio.canExport }
     try await capture("studio")
     let original = studio.frame!
@@ -106,6 +107,19 @@ private struct Failed: LocalizedError {
     guard let exact = studio.frame, exact.exact, exact.attempted == 32, exact.failures == 0
     else { throw Failed(message: "Stale frame or incorrect enumeration") }
     try await capture("enumeration")
+    let exactRuns = await studio.renderer.runs
+    studio.recipe.pan(4, 4)
+    try await until(studio) { studio.current }
+    guard !studio.canExport, studio.frame?.hasDetail == false else { throw Failed(message: "Empty preview") }
+    try await capture("out-of-view")
+    let empty = out.appendingPathComponent("empty-print.png")
+    do {
+        try await studio.export(to: empty)
+        throw Failed(message: "Single-color PNG was written")
+    } catch StudioError.empty {}
+    studio.recipe.reset()
+    try await until(studio) { studio.canExport }
+    guard await studio.renderer.runs == exactRuns, studio.frame?.attempted == 32 else { throw StudioError.engine }
     let file = out.appendingPathComponent("recipe.json")
     try JSONEncoder().encode(Recipe(order: 99)).write(to: file)
     do {
@@ -118,7 +132,7 @@ private struct Failed: LocalizedError {
     try await until(studio) { studio.canExport }
     guard studio.recipe == preset else { throw Failed(message: "Recipe JSON changed") }
     try await capture("blue-hour")
-    studio.restore(saved[0])
+    studio.restore(saved[0].recipe)
     try await until(studio) { studio.canExport }
     guard try png(studio.frame!.image) == reference else { throw Failed(message: "Recipe changed on replay") }
     let url = out.appendingPathComponent("print.png")

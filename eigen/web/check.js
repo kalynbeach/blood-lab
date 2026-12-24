@@ -41,7 +41,9 @@ try {
   assert(partial > 0 && partial < 100000)
   await shot("progress")
   assert.equal(Number(await art.getAttribute("data-done")), partial)
-  await page.click("#pause")
+  await page.click("#library")
+  await page.getByText("Compass").click()
+  assert.equal(await page.textContent("#pause"), "Pause")
   await complete()
   const original = await hash()
   assert.equal(await page.textContent("#failures"), "0 failed")
@@ -96,6 +98,16 @@ try {
   assert(await page.isDisabled("#seed"))
   assert.match(await page.textContent("#space"), /2\^5 matrices · Every matrix once/)
   await shot("enumeration")
+  const exactRuns = await art.getAttribute("data-runs")
+  await page.locator("#plate").focus()
+  for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowLeft")
+  await page.waitForSelector("#empty:visible")
+  assert(await page.isDisabled("#export"))
+  await shot("out-of-view")
+  await page.click("#empty")
+  await complete()
+  assert.equal(await art.getAttribute("data-runs"), exactRuns)
+  assert(await page.isHidden("#empty"))
   await page.click("#library")
   await page.setInputFiles("#file", {
     name: "bad.json",
@@ -104,11 +116,43 @@ try {
   })
   await page.getByText("This recipe is outside Eigen’s supported range.").waitFor()
   assert.equal(await page.textContent("#progress"), "32 / 32")
+  await page.click("#library")
+  await page.evaluate(async () => {
+    const { initial } = await import("./recipe.js")
+    const input = document.querySelector("#file")
+    const data = new DataTransfer()
+    data.items.add(new File([""], "delayed.json"))
+    input.files = data.files
+    let finish
+    input.files[0].text = () => new Promise((resolve) => (finish = resolve))
+    const pending = input.onchange()
+    if (!document.querySelector("#collection").open) throw Error("Exposed the previous export during import")
+    document.querySelector("#studies button").click()
+    finish(JSON.stringify({ ...initial, seed: 777 }))
+    await pending
+  })
+  assert.equal(await page.inputValue("#seed"), "42")
+  await page.evaluate(() => {
+    const key = "eigen.library.v1"
+    localStorage.setItem(key, JSON.stringify([null, ...JSON.parse(localStorage.getItem(key))]))
+  })
   await page.reload()
   await page.click("#library")
+  await page.getByText("Skipped 1 unreadable recipe.").waitFor()
   await page.getByText("First light").click()
   await complete()
   assert.equal(await hash(), original)
+  await page.click("#save")
+  await page.fill("#name", "Duplicate")
+  await page.press("#name", "Enter")
+  await page.click("#library")
+  await page.getByRole("button", { name: "Remove" }).first().click()
+  await page.getByRole("button", { name: "Confirm" }).click()
+  assert.deepEqual(
+    await page.evaluate(() => JSON.parse(localStorage.getItem("eigen.library.v1")).map((s) => s?.name ?? null)),
+    [null, "First light"],
+  )
+  await page.keyboard.press("Escape")
   await page.click("#export")
   const downloading = page.waitForEvent("download")
   await page.click("#printing .primary")

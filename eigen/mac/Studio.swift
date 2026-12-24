@@ -61,7 +61,7 @@ struct Study: Codable, Identifiable {
     var current: Bool { frame?.recipe == recipe }
     var canExport: Bool {
         guard let frame else { return false }
-        return current && frame.complete && frame.failures < frame.total && !exporting
+        return current && frame.complete && frame.hasDetail && frame.failures < frame.total && !exporting
     }
 
     func render() {
@@ -73,6 +73,7 @@ struct Study: Codable, Identifiable {
                     let next = try await renderer.next(recipe, paused: paused)
                     try Task.checkCancellation()
                     frame = next
+                    if next.complete { paused = false }
                     if next.complete || paused { return }
                 } while !Task.isCancelled
             } catch is CancellationError {
@@ -114,17 +115,21 @@ struct Study: Codable, Identifiable {
         } catch { problem = error.localizedDescription }
     }
 
-    func restore(_ study: Study) {
-        recipe = study.recipe
+    func restore(_ next: Recipe) {
         library = false
+        if recipe == next {
+            if paused { togglePause() }
+        } else {
+            paused = false
+            recipe = next
+        }
     }
 
     func openRecipe(_ url: URL) throws {
         let data = try Data(contentsOf: url)
         guard let next = try? JSONDecoder().decode(Recipe.self, from: data), next.valid
         else { throw StudioError.library }
-        recipe = next
-        library = false
+        restore(next)
     }
 
     func importRecipe() {

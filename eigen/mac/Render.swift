@@ -74,6 +74,7 @@ struct Recipe: Codable, Equatable {
 struct Frame {
     let recipe: Recipe
     let image: CGImage
+    let hasDetail: Bool
     let attempted, total, failures: UInt32
     let exact: Bool
     let freeEntries: UInt32
@@ -83,6 +84,7 @@ struct Frame {
 enum StudioError: String, LocalizedError {
     case engine = "Couldn’t render this recipe. Try another matrix or a smaller budget."
     case image = "Couldn’t create the image."
+    case empty = "The print would be a single color. Reset the view or adjust the light."
     case library = "This recipe is damaged or from a different version of Eigen."
     var errorDescription: String? { rawValue }
 }
@@ -105,7 +107,7 @@ actor Renderer {
     private var attempted: UInt32 = 0
     private(set) var runs = 0
 
-    private func paint(_ r: Recipe, _ pixels: Int) throws -> CGImage {
+    private func paint(_ r: Recipe, _ pixels: Int) throws -> (image: CGImage, hasDetail: Bool) {
         if side != pixels || recipe?.x != r.x || recipe?.y != r.y || recipe?.span != r.span {
             guard eigen_view(handle, UInt32(pixels), r.x, r.y, r.span) == 1 else { throw StudioError.engine }
             side = pixels
@@ -122,7 +124,10 @@ actor Renderer {
                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                 provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         else { throw StudioError.image }
-        return image
+        let hasDetail = bytes.withUnsafeBytes { buffer in
+            eigen_has_detail(buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count) == 1
+        }
+        return (image, hasDetail)
     }
 
     func next(_ r: Recipe, paused: Bool) throws -> Frame {
@@ -147,14 +152,17 @@ actor Renderer {
             attempted = count
         }
         try Task.checkCancellation()
-        return try Frame(recipe: r, image: paint(r, 1024), attempted: attempted, total: total,
-                         failures: eigen_failures(handle), exact: eigen_exact(handle) == 1,
-                         freeEntries: eigen_free_entries(handle))
+        let preview = try paint(r, 1024)
+        return Frame(recipe: r, image: preview.image, hasDetail: preview.hasDetail,
+                     attempted: attempted, total: total, failures: eigen_failures(handle),
+                     exact: eigen_exact(handle) == 1, freeEntries: eigen_free_entries(handle))
     }
 
     func export(_ r: Recipe, pixels: Int, to url: URL) throws {
         guard recipe == r, attempted == eigen_total(handle) else { throw StudioError.engine }
-        let data = try png(paint(r, pixels))
+        let print = try paint(r, pixels)
+        guard print.hasDetail else { throw StudioError.empty }
+        let data = try png(print.image)
         try data.write(to: url, options: .atomic)
     }
 }

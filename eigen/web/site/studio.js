@@ -29,6 +29,7 @@ const descriptions = [
 ]
 let recipe = initial,
   revision = 0,
+  importId = 0,
   frame,
   busy = false,
   paused = false,
@@ -67,6 +68,11 @@ function schedule() {
 
 function status() {
   const complete = frame && frame.done === frame.total
+  if (complete) paused = false
+  const empty = frame && frame.revision === revision && (complete || paused) && !frame.hasDetail
+  const unsolved = empty && frame.failures === frame.done
+  $("empty").hidden = !empty || unsolved
+  $("unsolved").hidden = !unsolved
   $("mode").textContent = frame
     ? (frame.exact ? "Enumeration" : "Sampling") + (complete ? " · Done" : paused ? " · Paused" : "")
     : "Starting"
@@ -78,8 +84,9 @@ function status() {
   $("pause").disabled = !frame || complete
   $("pause").textContent = paused ? "Resume" : "Pause"
   $("export").title = complete ? "Export at print resolution" : "Wait for the complete distribution to export"
+  if (empty) $("export").title = unsolved ? $("unsolved").textContent : "Reset the view or adjust the light"
   $("export").disabled =
-    exporting || !complete || !frame.done || frame.revision !== revision || frame.failures === frame.done
+    exporting || !complete || empty || !frame.done || frame.revision !== revision || frame.failures === frame.done
   $("export").textContent = exporting ? "Rendering…" : "Export PNG"
   $("save").disabled = !frame || frame.revision !== revision
   $("seed").disabled = $("dice").disabled = !!frame?.exact
@@ -106,7 +113,10 @@ worker.onmessage = async ({ data }) => {
   }
   const { pixels, side, ...stats } = data
   const image = new ImageData(new Uint8ClampedArray(pixels), side, side)
-  if (data.exporting) {
+  if (data.exporting && !data.hasDetail) {
+    exporting = false
+    notice("The print would be a single color. Reset the view or adjust the light.")
+  } else if (data.exporting) {
     try {
       const canvas = document.createElement("canvas")
       canvas.width = canvas.height = side
@@ -132,8 +142,9 @@ worker.onmessage = async ({ data }) => {
 }
 document.addEventListener("visibilitychange", schedule)
 
-function change(next) {
+function change(next, resume = false) {
   if (!valid(next)) return notice("This recipe is outside Eigen’s supported range.")
+  if (resume) paused = false
   if (population(next).join() !== population(recipe).join()) {
     frame = undefined
     paused = false
@@ -236,7 +247,7 @@ plate.onpointermove = (e) => {
 }
 $("minus").onclick = () => zoom(0.8)
 $("plus").onclick = () => zoom(1.25)
-$("fit").onclick = () => change({ ...recipe, ...home(recipe) })
+$("fit").onclick = $("empty").onclick = () => change({ ...recipe, ...home(recipe) })
 $("focus").onclick = $("exit").onclick = () => {
   $("exit").hidden = !document.body.classList.toggle("focus")
   plate.focus({ preventScroll: true })
@@ -286,17 +297,7 @@ function download(blob, name) {
 
 function library() {
   const records = JSON.parse(localStorage.getItem(storage) ?? "[]")
-  if (
-    !Array.isArray(records) ||
-    !records.every(
-      (item) =>
-        valid(item?.recipe) &&
-        typeof item.name === "string" &&
-        typeof item.image === "string" &&
-        item.image.startsWith("data:image/"),
-    )
-  )
-    throw Error("Unreadable library")
+  if (!Array.isArray(records)) throw Error("Unreadable library")
   return records
 }
 
@@ -315,17 +316,25 @@ function card(name, r, image) {
   button.append(label, info)
   button.onclick = () => {
     $("collection").close()
-    change(r)
+    change(r, true)
   }
   return button
 }
 for (const [name, r] of studies) $("studies").append(card(name, r))
 $("title").onclick = $("library").onclick = () => {
+  importId++
   $("saved").replaceChildren()
   try {
     const items = library()
     if (!items.length) $("saved").textContent = "Save a recipe to keep it here."
-    items.forEach(({ name, recipe, image }, i) => {
+    let skipped = 0
+    items.forEach((item, i) => {
+      if (!valid(item?.recipe) || typeof item.name !== "string") {
+        skipped++
+        return
+      }
+      const { name, recipe, image } = item
+      const thumbnail = typeof image === "string" && image.startsWith("data:image/") ? image : null
       const row = document.createElement("div")
       row.className = "row"
       const remove = document.createElement("button")
@@ -343,9 +352,14 @@ $("title").onclick = $("library").onclick = () => {
           remove.textContent = "Unavailable"
         }
       }
-      row.append(card(name, recipe, image), remove)
+      row.append(card(name, recipe, thumbnail), remove)
       $("saved").append(row)
     })
+    if (skipped) {
+      const message = document.createElement("p")
+      message.textContent = `Skipped ${skipped} unreadable ${skipped === 1 ? "recipe" : "recipes"}.`
+      $("saved").append(message)
+    }
   } catch {
     $("saved").textContent = "Local storage unavailable or damaged. You can still get a recipe file."
   }
@@ -380,13 +394,20 @@ $("import").onclick = () => $("file").click()
 $("file").onchange = async () => {
   const file = $("file").files[0]
   if (!file) return
-  $("collection").close()
+  const id = ++importId
   $("file").value = ""
+  const current = () => id === importId && $("collection").open
   try {
     if (file.size > 8192) throw Error()
-    const data = JSON.parse(await file.text())
-    change(Object.fromEntries(Object.keys(initial).map((k) => [k, data[k]])))
+    const text = await file.text()
+    if (!current()) return
+    const data = JSON.parse(text)
+    const next = Object.fromEntries(Object.keys(initial).map((k) => [k, data[k]]))
+    $("collection").close()
+    change(next, true)
   } catch {
+    if (!current()) return
+    $("collection").close()
     notice("Couldn’t open this recipe. Choose an Eigen JSON file.")
   }
 }

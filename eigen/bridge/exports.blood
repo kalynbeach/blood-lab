@@ -98,6 +98,11 @@ pub fn paint(handle: u64, palette: u32, curve: u32, exposure: f64, mut rgba: [u8
     1
 }
 
+@export("eigen_has_detail")
+pub fn has_detail(rgba: [u8]) -> u32 {
+    if studio.has_detail(rgba) { 1 } else { 0 }
+}
+
 @export("eigen_solve")
 pub fn solve(n: u32, matrix: [f64], mut roots: [f64]) -> u32 {
     if n < 2 || n > 20 || matrix.len() != (n * n).to_u64() { return 0 }

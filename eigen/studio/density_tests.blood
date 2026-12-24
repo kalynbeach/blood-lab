@@ -10,10 +10,12 @@ test "density projects positive imaginary upward, clips both axes and resets on 
     let d = Density.new()
     resize(mut d, 3, 0.0, 0.0, 3.0)
     let blank = render_density(d)
+    assert !has_detail(blank)
     accumulate(mut d, [-2.0, 0.0, 2.5, 0.0, 0.0, 100.0, 0.0, -3.0])
     assert render_density(d) == blank
     accumulate(mut d, [1.0, 1.0])
     let lit = render_density(d)
+    assert has_detail(lit)
     for i in 0u64..9 {
         assert (lit[4 * i] > blank[4 * i]) == (i == 2)
         assert lit[4 * i + 3] == 255
@@ -22,6 +24,13 @@ test "density projects positive imaginary upward, clips both axes and resets on 
     assert render_density(d) == blank
     accumulate(mut d, [1.0, 1.0])
     assert render_density(d)[16] == lit[8]
+}
+
+test "detail detects a single color channel at the far edge on any background" {
+    let pixels: Vec<u8> = [245, 239, 223, 255, 245, 239, 223, 255]
+    assert !has_detail(pixels)
+    pixels[6] = 222
+    assert has_detail(pixels)
 }
 
 test "subpixel weight is conserved across batches and conjugates reflect exactly" {
