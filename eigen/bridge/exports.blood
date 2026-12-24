@@ -1,0 +1,107 @@
+namespace eigen
+
+priv struct Session {
+    run: studio.Experiment
+    density: studio.Density = studio.Density.new()
+}
+
+@export("eigen_open")
+pub fn open(family: u32, entries: u32, order: u32, diagonal: u32, budget: u32, seed: u32) -> u64 {
+    let kind: studio.Family = match family {
+        0 => .Hessenberg,
+        1 => .Toeplitz,
+        2 => .Tridiagonal,
+        3 => .Companion,
+        4 => .Circulant,
+        _ => return 0,
+    }
+    let set: studio.Entries = match entries {
+        0 => .Signs,
+        1 => .Ternary,
+        2 => .Binary,
+        3 => .SignedPairs,
+        _ => return 0,
+    }
+    if diagonal > 1 || seed > 2147483647 { return 0 }
+    let .Some(run) = studio.experiment(studio.Recipe {
+        family: kind, entries: set, order: order.to_u64(), zero_diagonal: diagonal == 1,
+        budget: budget.to_u64(), seed: seed.to_u64()
+    }) else { return 0 }
+    std.hot.box_new<Session>(Session { run })
+}
+
+@export("eigen_close")
+pub fn close(handle: u64) -> u32 {
+    if std.hot.try_box_drop<Session>(handle) { 1 } else { 0 }
+}
+
+@export("eigen_total")
+pub fn total(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Session>(handle) else { return 0 }
+    defer { std.hot.box_put<Session>(handle, move s) }
+    s.run.total.to_u32()
+}
+
+@export("eigen_free_entries")
+pub fn free_entries(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Session>(handle) else { return 0 }
+    defer { std.hot.box_put<Session>(handle, move s) }
+    studio.free_entries(s.run).to_u32()
+}
+
+@export("eigen_exact")
+pub fn exact(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Session>(handle) else { return 0 }
+    defer { std.hot.box_put<Session>(handle, move s) }
+    if s.run.exact { 1 } else { 0 }
+}
+
+@export("eigen_failures")
+pub fn failures(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Session>(handle) else { return 0 }
+    defer { std.hot.box_put<Session>(handle, move s) }
+    s.run.failures.to_u32()
+}
+
+@export("eigen_step")
+pub fn step(handle: u64, count: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Session>(handle) else { return 0 }
+    defer { std.hot.box_put<Session>(handle, move s) }
+    let from = s.run.roots.len()
+    studio.advance(mut s.run, count.to_u64())
+    if s.density.side > 0 {
+        studio.accumulate(mut s.density, s.run.roots[from..s.run.roots.len()])
+    }
+    s.run.attempted.to_u32()
+}
+
+@export("eigen_view")
+pub fn view_plane(handle: u64, side: u32, x: f64, y: f64, span: f64) -> u32 {
+    if side == 0 || side > 4096 || !(x.abs() <= 100.0 && y.abs() <= 100.0 && span >= 0.001 && span <= 100.0) {
+        return 0
+    }
+    let .Some(s) = std.hot.try_box_take<Session>(handle) else { return 0 }
+    defer { std.hot.box_put<Session>(handle, move s) }
+    studio.resize(mut s.density, side.to_u64(), x, y, span, studio.expected_roots(s.run))
+    studio.accumulate(mut s.density, s.run.roots)
+    1
+}
+
+@export("eigen_paint")
+pub fn paint(handle: u64, palette: u32, curve: u32, exposure: f64, mut rgba: [u8]) -> u32 {
+    if palette > 4 || curve > 2 || !(exposure.abs() <= 4.0) { return 0 }
+    let .Some(s) = std.hot.try_box_take<Session>(handle) else { return 0 }
+    defer { std.hot.box_put<Session>(handle, move s) }
+    let side = s.density.side
+    if side == 0 || rgba.len() != 4 * side * side { return 0 }
+    studio.paint(s.density, palette, curve, exposure, mut rgba)
+    1
+}
+
+@export("eigen_solve")
+pub fn solve(n: u32, matrix: [f64], mut roots: [f64]) -> u32 {
+    if n < 2 || n > 20 || matrix.len() != (n * n).to_u64() { return 0 }
+    let scratch: Vec<f64> = []
+    for v in matrix { scratch.push(v) }
+    if spectrum.solve(n.to_u64(), mut scratch, mut roots) { 1 } else { 0 }
+}

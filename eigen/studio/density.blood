@@ -1,0 +1,155 @@
+namespace studio
+
+priv const SUBPIXELS: u32 = 16
+priv const RAMP_BITS: u32 = 8
+priv const OCTAVE: u32 = 1 << RAMP_BITS
+priv const MAX_SHIFT: u32 = 31 - RAMP_BITS
+priv const RAMP_SIZE: u32 = (MAX_SHIFT + 2) * OCTAVE
+
+pub struct Density {
+    side: u64 = 0
+    priv x: f64 = 0.0
+    priv y: f64 = 0.0
+    priv scale: f64 = 0.0
+    priv radius: u64 = 1
+    priv width: u64 = 256
+    priv gain: f64 = 1.0
+    priv bins: Vec<u32> = []
+}
+
+pub fn Density.new() -> Density { Density {} }
+
+pub fn resize(mut d: Density, side: u64, x: f64, y: f64, span: f64, expected: u64 = 65536) {
+    d.side = side
+    d.x = x
+    d.y = y
+    d.scale = side.to_f64() / span
+    let base = std.num.max(1u64, (side + 512) / 1024)
+    let scale = side.to_f64() / (1024.0 * base.to_f64())
+    let sparse = (16.0 - std.num.clamp(expected, 256, 65536).to_f64().log2()) / 8.0
+    d.gain = (3.0 * sparse).exp2() * std.f64.max(0.25, scale * scale)
+    d.width = (256.0 * base.to_f64() * (1.0 + 2.0 * sparse)).round_ties_even().to_u64()
+    d.radius = (d.width + 255) / 256
+    let pitch = side + d.radius * 2
+    let cells = pitch * pitch
+    if d.bins.len() == cells {
+        for cell in mut d.bins { cell = 0 }
+    } else {
+        d.bins = Vec.filled(cells, 0)
+    }
+}
+
+pub fn accumulate(mut d: Density, roots: [f64]) {
+    if d.side == 0 { return }
+    let pitch = d.side + d.radius * 2
+    let end = (pitch - 1).to_f64()
+    let center = end * 0.5
+    for i in 0..roots.len() / 2 {
+        let x = center + (roots[2 * i] - d.x) * d.scale
+        let y = center + (d.y - roots[2 * i + 1]) * d.scale
+        if x >= 0.0 && x < end && y >= 0.0 && y < end {
+            let col = x.to_u64()
+            let row = y.to_u64()
+            let a = ((x - col.to_f64()) * SUBPIXELS.to_f64()).round_ties_even().to_u32()
+            let b = ((y - row.to_f64()) * SUBPIXELS.to_f64()).round_ties_even().to_u32()
+            let k = row * pitch + col
+            d.bins[k] += (SUBPIXELS - a) * (SUBPIXELS - b)
+            d.bins[k + 1] += a * (SUBPIXELS - b)
+            d.bins[k + pitch] += (SUBPIXELS - a) * b
+            d.bins[k + pitch + 1] += a * b
+        }
+    }
+}
+
+priv fn stops(palette: u32) -> Vec<u32> {
+    match palette {
+        0 => [0x060609, 0x53162b, 0xb73b29, 0xf97936, 0xffcf74, 0xfffbe5]
+        1 => [0x05070e, 0x152771, 0x1959ba, 0x14abe0, 0x7af6ea, 0xf0ffff]
+        2 => [0x070610, 0x311665, 0x7247c1, 0xcd69dd, 0xffadcb, 0xfff3dc]
+        3 => [0x070707, 0x303030, 0x646464, 0x9d9d9d, 0xd6d6d6, 0xffffff]
+        _ => [0xf5efdf, 0xd0c3ad, 0x8f8a7d, 0x4f5758, 0x1d2b3b, 0x040712]
+    }
+}
+
+@derive(Copy)
+priv struct Swatch { r: u8, g: u8, b: u8 }
+
+priv fn channel(a: u32, b: u32, t: f64) -> u8 {
+    ((a & 255).to_f64() * (1.0 - t) + (b & 255).to_f64() * t + 0.5).to_u8()
+}
+
+priv fn color(colors: [u32], light: f64) -> Swatch {
+    let v = 5.0 * std.f64.min(1.0, light)
+    let i = std.num.min(4u64, v.to_u64())
+    let f = v - i.to_f64()
+    let a = colors[i]
+    let b = colors[i + 1]
+    Swatch {
+        r: channel(a >> 16, b >> 16, f)
+        g: channel(a >> 8, b >> 8, f)
+        b: channel(a, b, f)
+    }
+}
+
+priv fn ramp(palette: u32, curve: u32, gain: f64) -> Vec<Swatch> {
+    let colors = stops(palette)
+    let table = Vec.with_capacity<Swatch>(RAMP_SIZE.to_u64())
+    for index in 0u32..RAMP_SIZE {
+        let shift = std.num.max(index / OCTAVE, 1) - 1
+        let count = (index - shift * OCTAVE) << shift
+        let energy = count.to_f64() * gain / (SUBPIXELS * SUBPIXELS).to_f64()
+        let light = match curve {
+            0 => (20.0 * energy).log1p() / std.f64.ln(1601.0)
+            1 => (energy / 20.0).sqrt()
+            _ => energy / 8.0
+        }
+        table.push(color(colors, light))
+    }
+    table
+}
+
+priv fn expose(table: [Swatch], count: u32, mut rgba: [u8], offset: u64) {
+    let shift = MAX_SHIFT - std.num.min(MAX_SHIFT, count.leading_zeros())
+    let swatch = table[((count >> shift) + OCTAVE * shift).to_u64()]
+    rgba[offset] = swatch.r
+    rgba[offset + 1] = swatch.g
+    rgba[offset + 2] = swatch.b
+    rgba[offset + 3] = 255
+}
+
+pub fn paint(d: Density, palette: u32, curve: u32, exposure: f64, mut rgba: [u8]) {
+    let r = d.radius
+    let width = d.width
+    let table = ramp(palette, curve, exposure.exp2() * d.gain)
+    let pitch = d.side + 2 * r
+    if r == 1 {
+        for y in 0..d.side {
+            let start = (y + 1) * pitch + 1
+            for x in 0..d.side {
+                expose(table, d.bins[start + x], mut rgba, 4 * (y * d.side + x))
+            }
+        }
+        return
+    }
+    let row = Vec.filled<u64>(pitch, 0)
+    for y in 0..d.side {
+        let start = (y + r) * pitch
+        for x in 0..pitch {
+            let sum = width * d.bins[start + x].to_u64()
+            for k in 1..r {
+                let up = d.bins[start + x - k * pitch].to_u64()
+                let down = d.bins[start + x + k * pitch].to_u64()
+                sum += (width - k * 256) * (up + down)
+            }
+            row[x] = sum
+        }
+        for x in 0..d.side {
+            let sum = width * row[x + r]
+            for k in 1..r {
+                sum += (width - k * 256) * (row[x + r - k] + row[x + r + k])
+            }
+            let count = (sum + width * width / 2) / (width * width)
+            expose(table, count.to_u32(), mut rgba, 4 * (y * d.side + x))
+        }
+    }
+}

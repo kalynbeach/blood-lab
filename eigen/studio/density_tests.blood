@@ -1,0 +1,104 @@
+namespace studio
+
+priv fn render_density(d: Density, palette: u32 = 3, curve: u32 = 0, ev: f64 = 0.0) -> Vec<u8> {
+    let out = Vec.filled<u8>(d.side * d.side * 4, 0)
+    paint(d, palette, curve, ev, mut out)
+    out
+}
+
+test "density projects positive imaginary upward, clips both axes and resets on pan" {
+    let d = Density.new()
+    resize(mut d, 3, 0.0, 0.0, 3.0)
+    let blank = render_density(d)
+    accumulate(mut d, [-2.0, 0.0, 2.5, 0.0, 0.0, 100.0, 0.0, -3.0])
+    assert render_density(d) == blank
+    accumulate(mut d, [1.0, 1.0])
+    let lit = render_density(d)
+    for i in 0u64..9 {
+        assert (lit[4 * i] > blank[4 * i]) == (i == 2)
+        assert lit[4 * i + 3] == 255
+    }
+    resize(mut d, 3, 1.0, 1.0, 3.0)
+    assert render_density(d) == blank
+    accumulate(mut d, [1.0, 1.0])
+    assert render_density(d)[16] == lit[8]
+}
+
+test "subpixel weight is conserved across batches and conjugates reflect exactly" {
+    let d = Density.new()
+    resize(mut d, 4, 0.0, 0.0, 4.0)
+    accumulate(mut d, [0.0, 1.0])
+    accumulate(mut d, [0.0, -1.0])
+    let split = render_density(d)
+    for row in 0u64..4 {
+        assert split[16 * row + 4] == split[4]
+        assert split[16 * row + 8] == split[4]
+        assert split[16 * row] < split[4]
+    }
+    let both: Vec<f64> = [0.0, 1.0, 0.0, -1.0]
+    resize(mut d, 4, 0.0, 0.0, 4.0)
+    accumulate(mut d, both)
+    assert render_density(d) == split
+    for _ in 0..3 { accumulate(mut d, both) }
+    let full = render_density(d)
+    assert full[4] > split[4]
+    resize(mut d, 4, 0.0, 0.0, 4.0)
+    accumulate(mut d, [-0.5, 1.5])
+    assert render_density(d)[4] == full[4]
+}
+
+test "recoloring leaves counts intact and exposure opens shadows" {
+    let d = Density.new()
+    resize(mut d, 3, 0.0, 0.0, 3.0)
+    accumulate(mut d, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    let origin = render_density(d)
+    assert render_density(d, 3, 0, 2.0)[16] > origin[16]
+    assert render_density(d, 3, 0, -2.0)[16] < origin[16]
+    let ink = render_density(d, 4)
+    assert ink[16] < ink[0]
+    assert render_density(d, 0) != render_density(d, 1)
+    assert render_density(d, 3, 1) != render_density(d, 3, 2)
+    assert render_density(d) == origin
+}
+
+test "print projection spreads isolated points without dimming their centers" {
+    let d = Density.new()
+    resize(mut d, 1025, 0.0, 0.0, 4.0)
+    accumulate(mut d, [0.0, 0.0])
+    let preview = render_density(d)[(512 * 1025 + 512) * 4]
+    resize(mut d, 2049, 0.0, 0.0, 4.0)
+    accumulate(mut d, [0.0, 0.0])
+    let out = render_density(d)
+    let center: u64 = (1024 * 2049 + 1024) * 4
+    assert (out[center].to_i64() - preview.to_i64()).abs() <= 1
+    assert out[center] > out[center - 4]
+    assert out[center - 4] > out[center - 8]
+    assert out[center - 4] == out[center + 2049 * 4]
+    assert out[center - 8] == out[0]
+}
+
+test "small populations show isolated roots while preserving empty space" {
+    let d = Density.new()
+    resize(mut d, 257, 0.0, 0.0, 4.0, 160)
+    accumulate(mut d, [0.0, 0.0])
+    let out = render_density(d)
+    let center: u64 = 4 * (128 * 257 + 128)
+    assert out[center] > 100
+    assert out[center - 4] > out[0]
+    assert out[center - 16] == out[0]
+}
+
+test "a small budget increase keeps isolated points at comparable brightness" {
+    let d = Density.new()
+    let previous: i64 = 0
+    for expected in [4086u64, 4104u64] {
+        resize(mut d, 257, 0.0, 0.0, 4.0, expected)
+        accumulate(mut d, [0.0, 0.0])
+        let out = render_density(d)
+        let energy: i64 = 0
+        for i in 0..out.len() / 4 { energy += out[4 * i].to_i64() - out[0].to_i64() }
+        assert energy > 0
+        if previous > 0 { assert (energy - previous).abs() * 20 < previous }
+        previous = energy
+    }
+}
