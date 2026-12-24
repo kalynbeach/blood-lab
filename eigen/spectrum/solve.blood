@@ -1,5 +1,7 @@
 namespace spectrum
 
+priv const SWEEP_LIMIT: u64 = 120
+
 pub fn solve(n: u64, mut matrix: [f64], mut roots: [f64]) -> bool {
     if n < 2 || n > 20 || matrix.len() != n * n || roots.len() != 2 * n { return false }
     let scale: f64 = 0.0
@@ -14,24 +16,39 @@ pub fn solve(n: u64, mut matrix: [f64], mut roots: [f64]) -> bool {
         }
         if lower_block { matrix[i * n + i - 1] = 0.0 }
     }
+    if n == 2 && matrix[2] == 0.0 {
+        roots[0] = matrix[0]
+        roots[1] = 0.0
+        roots[2] = matrix[3]
+        roots[3] = 0.0
+        return true
+    }
+    if n == 2 && (scale > 1e50 || matrix[1].abs().min(matrix[2].abs()) < 1e-50) {
+        let equal = matrix[1].abs().sqrt() * matrix[2].abs().sqrt()
+        matrix[1] = equal.copysign(matrix[1])
+        matrix[2] = equal.copysign(matrix[2])
+        scale = matrix[0].abs().max(matrix[3].abs()).max(equal)
+    }
     let rescale = scale > 1e50 || (scale > 0.0 && scale < 1e-50)
     if rescale {
         for x in mut matrix { x /= scale }
     }
 
+    let small = std.f64.EPSILON * (if rescale { 1.0 } else { scale })
     let end = n
     let sweeps: u64 = 0
     while end > 0 {
         let last = end - 1
         let first = last
-        while first > 0 && !split(matrix, first * n + first, n) { first -= 1 }
+        while first > 0 && !split(matrix, first * n + first, n, end, small) { first -= 1 }
+        if first > 0 { matrix[first * n + first - 1] = 0.0 }
         if first == last {
             roots[2 * last] = matrix[last * n + last]
             roots[2 * last + 1] = 0.0
         } else if first + 1 == last {
             pair(matrix, n, last, mut roots)
         } else {
-            if sweeps >= 80 { return false }
+            if sweeps >= SWEEP_LIMIT { return false }
             sweeps += 1
             sweep(mut matrix, n, first, last, sweeps)
             continue
@@ -46,11 +63,16 @@ pub fn solve(n: u64, mut matrix: [f64], mut roots: [f64]) -> bool {
     true
 }
 
-priv fn split(h: [f64], i: u64, n: u64) -> bool {
+priv fn split(h: [f64], i: u64, n: u64, end: u64, small: f64) -> bool {
     let sub = h[i - 1].abs()
     if sub <= std.f64.MIN_POSITIVE { return true }
     let a = h[i - n - 1]
     let d = h[i]
+    if sub <= small {
+        let left = if i > n + 1 { h[i - n - 2].abs() } else { 0.0 }
+        let right = if i + n < end * n { h[i + n].abs() } else { 0.0 }
+        if sub.max(h[i - n].abs()) <= std.f64.EPSILON * (left + right) { return true }
+    }
     if sub > std.f64.EPSILON * (a.abs() + d.abs()) { return false }
     let coupling = sub * h[i - n].abs()
     coupling <= std.f64.EPSILON * d.abs() * (a - d).abs()
@@ -91,7 +113,8 @@ priv fn sweep(mut h: [f64], n: u64, first: u64, last: u64, sweeps: u64) {
     let discriminant = half * half + bc
     if sweeps % 10 == 0 {
         let size = h[bottom - 1].abs() + h[bottom - n - 2].abs()
-        d += size * (if sweeps % 20 == 0 { -0.75 } else { 0.75 })
+        let taper = 1.0 - sweeps.to_f64() / SWEEP_LIMIT.to_f64()
+        d += size * (if sweeps % 20 == 0 { -0.75 } else { 0.75 }) * taper
         a = d
         bc = 0.0
     } else if discriminant >= 0.0 {

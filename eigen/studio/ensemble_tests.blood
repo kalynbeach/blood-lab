@@ -94,3 +94,13 @@ test "the first two sign matrices preserve the family trace and off-diagonal pro
     check_moments(.Companion, -1.0, -1.0, -1.0)?
     check_moments(.Circulant, -3.0, 9.0, 3.0)?
 }
+
+test "a rejected matrix advances the budget without adding any partial roots" {
+    let e = small(.Companion, 2, true)?
+    e.alphabet[0] = std.f64.NAN
+    advance(mut e, 1)
+    assert e.attempted == 1 && e.failures == 1 && e.roots.len() == 0
+    advance(mut e, 2)
+    assert e.attempted == 2 && e.failures == 1 && e.roots.len() == 4
+    assert e.roots[0].abs() == 1.0 && e.roots[2] == -e.roots[0]
+}

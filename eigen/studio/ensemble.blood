@@ -1,5 +1,8 @@
 namespace studio
 
+priv const MAX_ORDER: u64 = 20
+priv const MAX_BUDGET: u64 = 500000
+
 @derive(Copy, Eq)
 pub enum Family { Hessenberg, Toeplitz, Tridiagonal, Companion, Circulant }
 
@@ -63,9 +66,15 @@ priv fn pattern(r: Recipe, mut slots: u64) -> Vec<u64> {
     codes
 }
 
+priv fn root_capacity(components: u64) -> u64 {
+    let capacity = 2 * MAX_ORDER * MAX_BUDGET
+    while capacity / 4 >= components { capacity /= 4 }
+    capacity
+}
+
 pub fn experiment(r: Recipe) -> Option<Experiment> {
     let n = r.order
-    if n < 2 || n > 20 || r.budget < 1 || r.budget > 500000 { return .None }
+    if n < 2 || n > MAX_ORDER || r.budget < 1 || r.budget > MAX_BUDGET { return .None }
     let alphabet: Vec<f64> = match r.entries {
         .Signs => [-1.0, 1.0],
         .Ternary => [-1.0, 0.0, 1.0],
@@ -93,7 +102,7 @@ pub fn experiment(r: Recipe) -> Option<Experiment> {
     .Some(Experiment {
         total, exact: size <= r.budget, shape: r, state: r.seed, alphabet, picks, pattern: codes, table
         matrix: Vec.filled<f64>(n * n, 0.0), batch: Vec.filled<f64>(2 * n, 0.0)
-        roots: Vec.with_capacity<f64>(2 * n * total)
+        roots: Vec.with_capacity<f64>(root_capacity(2 * n * total))
     })
 }
 
