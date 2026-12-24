@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Eigen · Matrix studio</title>
+    <link rel="stylesheet" href="studio.css" />
+    <link rel="icon" href="mark.svg" />
+    <script type="module" src="studio.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <button id="title" title="Open studies and saved recipes">
+          <img src="mark.svg" alt="" width="22" height="22" />
+          <strong id="familyName"></strong>
+          <span id="dimension"></span>
+          <svg viewBox="0 0 20 20"><path d="m5 8 5 5 5-5" /></svg>
+        </button>
+        <div class="tools">
+          <button id="minus" aria-label="Zoom out" title="Zoom out (−)">−</button>
+          <output id="zoom"></output>
+          <button id="plus" aria-label="Zoom in" title="Zoom in (+)">+</button>
+          <button id="fit" title="Reset view (0)">Reset</button>
+          <button id="focus" title="Focus (F)" aria-label="Focus on artwork">
+            <svg viewBox="0 0 20 20"><path d="M2 7V2h5m6 0h5v5m0 6v5h-5m-6 0H2v-5" /></svg>
+          </button>
+        </div>
+      </header>
+      <div id="stage">
+        <div
+          id="plate"
+          tabindex="0"
+          role="img"
+          aria-label="Eigenvalue density. Drag or use arrow keys to pan. Scroll or use plus and minus to zoom. Press zero to reset."
+        >
+          <canvas id="art" width="1024" height="1024"></canvas>
+        </div>
+        <output id="position" hidden></output>
+      </div>
+      <footer>
+        <button id="pause" title="Pause or resume (Space)">Pause</button>
+        <div id="meter">
+          <div>
+            <span id="mode">Starting</span>
+            <span id="progress"></span>
+          </div>
+          <progress max="1" value="0"></progress>
+        </div>
+        <div
+          id="diagnostic"
+          title="Matrices that failed to converge are excluded. Roots are computed in 64-bit floating point."
+        >
+          <span id="failures"></span>
+          <span>f64</span>
+        </div>
+      </footer>
+      <button id="exit" hidden>Exit focus</button>
+    </main>
+    <aside>
+      <div class="brand">
+        <h1>Eigen</h1>
+        <button id="library">
+          <svg viewBox="0 0 20 20"><path d="M2 2h6v6H2zM12 2h6v6h-6zM2 12h6v6H2zM12 12h6v6h-6z" /></svg>
+          Library
+        </button>
+      </div>
+      <div class="scroll">
+        <section>
+          <h2>Matrix</h2>
+          <label>
+            Family
+            <select id="family"></select>
+          </label>
+          <label>
+            Entries
+            <select id="entries"></select>
+          </label>
+          <label>
+            Order
+            <input id="order" type="number" min="2" max="20" required />
+          </label>
+          <label>
+            Diagonal
+            <select id="diagonal">
+              <option value="0">Free</option>
+              <option value="1">Zero</option>
+            </select>
+          </label>
+          <p id="structure"></p>
+        </section>
+        <section>
+          <h2>Population</h2>
+          <label>
+            Budget
+            <input list="limits" id="budget" type="number" min="1" max="500000" required />
+          </label>
+          <datalist id="limits">
+            <option>1000</option>
+            <option>10000</option>
+            <option>50000</option>
+            <option>100000</option>
+            <option>250000</option>
+            <option>500000</option>
+          </datalist>
+          <div class="seed">
+            <label for="seed">Seed</label>
+            <span class="row">
+              <input aria-label="Seed" id="seed" type="number" min="0" max="2147483647" required />
+              <button id="dice" title="New seed" aria-label="New seed">
+                <svg viewBox="0 0 20 20">
+                  <rect x="2" y="2" width="16" height="16" rx="3" />
+                  <path stroke-width="2.5" stroke-linecap="round" d="M6 6h.01M10 10h.01M14 14h.01" />
+                </svg>
+              </button>
+            </span>
+          </div>
+          <p id="space"></p>
+        </section>
+        <section>
+          <h2>Light</h2>
+          <label>
+            Palette
+            <select id="palette"></select>
+          </label>
+          <div id="swatches" class="row" role="group" aria-label="Palette"></div>
+          <label>
+            Transfer
+            <select id="curve"></select>
+          </label>
+          <div class="seed">
+            <label for="exposure">Exposure</label>
+            <output id="ev"></output>
+          </div>
+          <input id="exposure" type="range" min="-4" max="4" step="0.05" aria-label="Exposure" />
+        </section>
+      </div>
+      <div class="actions">
+        <button id="save">Save recipe</button>
+        <button class="primary" id="export" disabled>Export PNG</button>
+      </div>
+    </aside>
+    <dialog id="collection">
+      <div class="heading">
+        <h2>Library</h2>
+        <button data-close aria-label="Close library">×</button>
+      </div>
+      <h3>Studies</h3>
+      <div id="studies"></div>
+      <h3>Saved on this device</h3>
+      <div id="saved"></div>
+      <div class="row">
+        <button id="download">Get recipe file</button>
+        <button id="import">Open recipe file</button>
+        <input type="file" accept=".json,application/json" id="file" hidden />
+      </div>
+    </dialog>
+    <dialog id="naming">
+      <form>
+        <h2>Save recipe</h2>
+        <input id="name" aria-label="Recipe name" maxlength="60" required autocomplete="off" />
+        <div class="row">
+          <button type="button" data-close>Cancel</button>
+          <button class="primary">Save</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="printing">
+      <form>
+        <h2>Export artwork</h2>
+        <label>
+          PNG size
+          <select id="size">
+            <option>1024</option>
+            <option>2048</option>
+            <option selected>3000</option>
+            <option>4096</option>
+          </select>
+        </label>
+        <p id="paper"></p>
+        <div class="row">
+          <button type="button" data-close>Cancel</button>
+          <button class="primary">Download</button>
+        </div>
+      </form>
+    </dialog>
+    <div role="status" hidden id="notice"></div>
+  </body>
+</html>
