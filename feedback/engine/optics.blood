@@ -1,0 +1,121 @@
+namespace feedback
+
+priv const WEB: str = "#version 300 es
+precision highp float;
+uniform sampler2D history;
+uniform sampler2D inputImage;
+uniform vec4 u[7];
+out vec4 outputColor;
+#define READ(tex,uv) texture(tex,uv)
+#define PIXEL gl_FragCoord.xy
+#define DISPLAY_PIXEL vec2(PIXEL.x,u[6].y-PIXEL.y)
+#define WRITE(rgb) outputColor = vec4(rgb,1.0); return
+#define ENTRY void main()
+"
+
+priv const MAC: str = "#include <metal_stdlib>
+using namespace metal;
+#define vec2 float2
+#define vec3 float3
+#define vec4 float4
+#define READ(tex,uv) tex.sample(linearSampler,uv)
+#define PIXEL position.xy
+#define DISPLAY_PIXEL PIXEL
+#define WRITE(rgb) return float4(rgb,1.0)
+#define ENTRY fragment float4 process(float4 position [[position]],constant float4* u [[buffer(0)]],texture2d<float> history [[texture(0)]],texture2d<float> inputImage [[texture(1)]])
+constexpr sampler linearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+vertex float4 triangle(uint i [[vertex_id]]) {
+    return float4(i == 1 ? 3.0 : -1.0, i == 2 ? 3.0 : -1.0, 0.0, 1.0);
+}
+"
+
+priv const KERNEL: str = "
+vec2 turn(vec2 v, float a) {
+    return vec2(cos(a)*v.x - sin(a)*v.y, sin(a)*v.x + cos(a)*v.y);
+}
+
+float light(float x) { return 1.0 / (1.0 + x*x); }
+
+vec3 emitLight(vec2 p, float mode, float density, float t, float hue) {
+    float f = 3.0 + density*14.0;
+    vec2 v = turn(p, 0.38*sin(0.35*t) - 0.28);
+    float x = v.x;
+    float y = v.y;
+    float energy;
+    float phase;
+    if (mode < 0.5) {
+        float ripple = 0.045*sin(x*f + 0.48*t) + 0.027*sin(x*11.0 - t*0.31);
+        float r = length(vec2(x*0.74, y + ripple)) - 0.265 - 0.05*cos(t*0.45 + y*7.0);
+        float filament = sin(f*22.0*r + x*8.0 + t);
+        float slit = light(r*34.0);
+        float gate = 0.58 + 0.42*cos(y*12.0 + x*6.0 + t*0.46);
+        energy = gate*(1.1*light(380.0*r) + slit*(0.085 + 0.68*light(5.0*filament)));
+        phase = 3.7*x - 4.5*y + 0.48*sin(0.37*t) + 0.8*filament;
+    } else if (mode < 1.5) {
+        float a = length(v - vec2(0.25*sin(0.35*t),0.16));
+        float b = length(v + vec2(0.31,-0.24*cos(t*0.42)));
+        float bars = sin(a*f*12.0 + t) * sin(b*f*12.4 - t*0.36);
+        energy = smoothstep(0.55,0.98,bars) * light(8.0*(a + b - 0.94));
+        phase = 0.67 + 0.35*cos(f*x + t*0.32);
+    } else {
+        float r = length(v);
+        float d = length(v - vec2(0.19*cos(t*0.7),0.19*sin(t*0.7)));
+        float points = light(13.0*sin(f*5.0*y))*light(170.0*(d-0.145));
+        energy = points*2.4 + light(330.0*(r-0.32))*(0.06 + 1.2*light(4.0*sin(11.0*x + t)));
+        phase = r*8.0 - y*5.0 + t*0.26;
+    }
+    vec3 dye = 0.51 + 0.49*cos(vec3(2.1,0.6,-0.7) + phase + hue);
+    return energy * (dye*dye + vec3(0.05,0.05,0.11) + energy*0.34);
+}
+
+float bayer(vec2 p) {
+    vec2 bit = fract(floor(p)*0.5)*2.0;
+    return 2.0*abs(bit.x-bit.y) + bit.y;
+}
+
+ENTRY {
+    vec2 uv = PIXEL / u[6].xy;
+    if (u[6].w > 0.5) {
+        vec2 px = DISPLAY_PIXEL;
+        vec3 color = READ(history,px / u[6].xy).rgb;
+        float threshold = (4.0*bayer(px) + bayer(px*0.5) + 0.5)/16.0;
+        float levels = 2.0 + floor((1.0-u[2].y)*8.0);
+        vec3 ink = floor(color*levels + threshold)/levels;
+        WRITE(mix(color,ink,u[2].y));
+    }
+    vec2 aspect = vec2(u[6].x/u[6].y,1.0);
+    vec2 p = (uv - 0.5)*aspect;
+    float t = u[2].z + u[2].w;
+    vec2 q = p - u[1].yz*0.022;
+    vec2 lens = vec2(q.x*u[4].x - q.y*u[4].y, q.y*u[4].x + q.x*u[4].y);
+    float warp = u[1].x;
+    vec2 flow = sin(7.0*lens.yx + vec2(t*0.35,t*0.23) + 2.0*sin(4.0*lens));
+    vec2 st = (lens + warp*0.023*flow)/aspect + 0.5;
+    vec3 last = READ(history,st).rgb;
+    float edge = min(min(st.x,1.0-st.x)*aspect.x,min(st.y,1.0-st.y));
+    vec3 spun = last*u[5].x + (last.brg-last.gbr)*u[5].y + dot(last,vec3(u[5].z));
+    vec3 echo = max(vec3(0.0),spun*u[4].z*smoothstep(0.0,0.016,edge) - 0.002);
+    vec3 source;
+    if (u[6].z > 0.0) {
+        vec2 fit = vec2(min(1.0,aspect.x/u[6].z),min(1.0,u[6].z/aspect.x));
+        vec2 loc = (uv-0.5)*fit + 0.5;
+        source = READ(inputImage,loc).rgb;
+        source *= mix(0.04,0.28,u[0].y);
+    } else {
+        source = emitLight(p,u[3].x,u[0].y,t,u[5].w);
+    }
+    float gain = u[4].w;
+    if (u[3].y > 0.5) {
+        echo = vec3(0.0);
+        gain = u[6].z > 0.0 ? 1.0/mix(0.04,0.28,u[0].y) : 2.4;
+    }
+    vec3 feed = clamp(source*gain,vec3(0.0),vec3(1.0));
+    WRITE(clamp(echo + (1.0-echo)*feed,vec3(0.0),vec3(1.0)));
+}
+"
+
+pub fn program(metal: bool) -> str {
+    let source = if metal { MAC.clone() } else { WEB.clone() }
+    source.push(KERNEL)
+    source
+}

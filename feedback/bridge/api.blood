@@ -1,0 +1,102 @@
+namespace feedback_host
+
+@derive(std.Json)
+priv struct Layout { dials: Vec<feedback.Dial>, presets: Vec<str>, sources: Vec<str> }
+
+priv fn write(text: str, mut out: [u8]) -> u32 {
+    if text.len() > out.len() { return 0 }
+    for i in 0..text.len() { out[i] = text.byte(i) }
+    text.len().to_u32()
+}
+
+@export("feedback_create")
+pub fn create() -> u64 { std.hot.box_new<feedback.Synth>(feedback.Synth.new()) }
+
+@export("feedback_destroy")
+pub fn destroy(id: u64) -> bool { std.hot.try_box_drop<feedback.Synth>(id) }
+
+@export("feedback_layout")
+pub fn layout(mut out: [u8]) -> u32 {
+    write(std.json.encode(Layout { dials: feedback.dials(), presets: feedback.titles(), sources: feedback.sources() }), mut out)
+}
+
+@export("feedback_save")
+pub fn save(id: u64, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<feedback.Synth>(id)
+    defer { std.hot.box_put<feedback.Synth>(id, move s) }
+    write(s.save(), mut out)
+}
+
+@export("feedback_load")
+pub fn load(id: u64, bytes: [u8]) -> bool {
+    if bytes.len() > 4096 { return false }
+    let text = std.text.from_utf8_slice(bytes) ?? { return false }
+    let s = std.hot.box_take<feedback.Synth>(id)
+    defer { std.hot.box_put<feedback.Synth>(id, move s) }
+    s.load(text)
+}
+
+@export("feedback_set")
+pub fn set(id: u64, index: u32, value: i32) -> bool {
+    let s = std.hot.box_take<feedback.Synth>(id)
+    defer { std.hot.box_put<feedback.Synth>(id, move s) }
+    s.set(index.to_u64(), value)
+}
+
+@export("feedback_route")
+pub fn route(id: u64, channel: u32, target: u32, depth: i32, rate: i32) -> bool {
+    let s = std.hot.box_take<feedback.Synth>(id)
+    defer { std.hot.box_put<feedback.Synth>(id, move s) }
+    s.route(channel.to_u64(), feedback.Route { target, depth, rate })
+}
+
+@export("feedback_preset")
+pub fn preset(id: u64, index: u32) -> bool {
+    let s = std.hot.box_take<feedback.Synth>(id)
+    defer { std.hot.box_put<feedback.Synth>(id, move s) }
+    s.choose(index)
+}
+
+@export("feedback_source")
+pub fn source(id: u64, index: u32) -> bool {
+    let s = std.hot.box_take<feedback.Synth>(id)
+    defer { std.hot.box_put<feedback.Synth>(id, move s) }
+    s.source(index)
+}
+
+@export("feedback_transport")
+pub fn transport(id: u64, action: u32) -> bool {
+    let s = std.hot.box_take<feedback.Synth>(id)
+    defer { std.hot.box_put<feedback.Synth>(id, move s) }
+    match action {
+        1 => s.paused = !s.paused
+        2 => s.clear()
+        3 => s.reseed()
+        4 => s.step()
+        5 => s.refresh()
+        _ => ()
+    }
+    s.paused
+}
+
+@export("feedback_due")
+pub fn due(id: u64, seconds: f64) -> u32 {
+    let s = std.hot.box_take<feedback.Synth>(id)
+    defer { std.hot.box_put<feedback.Synth>(id, move s) }
+    s.due(seconds)
+}
+
+@export("feedback_render")
+pub fn render(id: u64, mut out: [f32]) -> u32 {
+    let s = std.hot.box_take<feedback.Synth>(id)
+    defer { std.hot.box_put<feedback.Synth>(id, move s) }
+    match s.render(mut out) {
+        .Hold => 0
+        .Draw => 1
+        .Seed => 2
+        .Clear => 3
+    }
+}
+
+@export("feedback_program")
+pub fn program(metal: bool, mut out: [u8]) -> u32 { write(feedback.program(metal), mut out) }
