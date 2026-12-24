@@ -48,3 +48,23 @@ test "preserve on-disk spelling across Unicode compositions and volume case rule
         assert example(sensitive, "Tone.unsupported", "").state == "unresolved"
     }
 }
+
+test "absolute-only references respect volume case rules and complete root components" {
+    provide { Files } {
+        let files = Inventory { insensitive: true }
+        files.add("Mix/Tone.wav")
+        assert files.local("/Studio/Café", "/STUDIO/Cafe\u{301}/Mix/Tone.wav") == "Mix/Tone.wav"
+        assert files.local("/Studio/Café", "/STUDIO/CAFÉS/Mix/Tone.wav").is_empty()
+        assert files.local("/Studio/Café", "/STUDIO").is_empty()
+        let hit = example(files, "", "/sETS/Mix/Tone.wav")
+        assert hit.path == "Mix/Tone.wav"
+        assert hit.absolute == "/sETS/Mix/Tone.wav"
+        assert example(files, "", "/SETS/mix/TONE.wav").path == hit.path
+        assert example(files, "", "/SETS2/Mix/Tone.wav").state == "unresolved"
+        assert example(files, "", "/SETS/../Other/Mix/Tone.wav").state == "unresolved"
+        let sensitive = Inventory {}
+        sensitive.add("Mix/Tone.wav")
+        assert example(sensitive, "", "/sETS/Mix/Tone.wav").state == "unresolved"
+        assert example(sensitive, "", "/Sets/Mix/Tone.wav").path == hit.path
+    }
+}

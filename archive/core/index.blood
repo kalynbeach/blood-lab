@@ -92,11 +92,18 @@ fn Inventory.project(files: Inventory, path: str) -> str {
     if folder.is_empty() { "." } else { folder }
 }
 
-priv fn local(root: str, raw: str) -> str {
+fn Inventory.local(files: Inventory, root: str, raw: str) -> str needs { Files } {
     if !raw.starts_with("/") { return "" }
     let full = std.path.normalize(raw)
-    if !full.starts_with("$root/") { return "" }
-    std.path.relative(root, full)
+    if full.starts_with("$root/") { return full[root.len() + 1..].clone() }
+    let boundary: u64 = 0
+    for c in root.chars() {
+        if c == '/' {
+            boundary = std.text.find_from(full, "/", boundary + 1) catch { std.NotFound => return "" }
+        }
+    }
+    if files.key(full[..boundary].clone()) != files.key(root) { return "" }
+    full[boundary + 1..].clone()
 }
 
 priv enum Match {
@@ -107,14 +114,14 @@ priv enum Match {
 }
 
 priv fn resolve(files: Inventory, root: str, set_path: str, sample: als.Ref, name: str) -> Match needs { Files } {
-    let absolute = local(root, sample.absolute)
+    let absolute = files.local(root, sample.absolute)
     let dir = std.path.parent(set_path) ?? ""
     let project = files.project(set_path)
     let relative = ""
     let collected = ""
     if !sample.relative.is_empty() && !sample.relative.starts_with("/") {
-        if (std.path.file_name(dir) ?? "") != "Backup" { relative = local(root, "$root/$dir/${sample.relative}") }
-        if project != dir { collected = local(root, "$root/$project/${sample.relative}") }
+        if (std.path.file_name(dir) ?? "") != "Backup" { relative = files.local(root, "$root/$dir/${sample.relative}") }
+        if project != dir { collected = files.local(root, "$root/$project/${sample.relative}") }
     }
     let candidates: Vec<str> = []
     for path in [absolute.clone(), relative.clone(), collected.clone()] {
@@ -180,8 +187,15 @@ fn usage(files: Inventory, root: str, set_path: str, track: als.Track, sample: a
     hit
 }
 
+priv fn query_path(catalog: Catalog, query: str) -> str {
+    if !query.starts_with("/") { return query.clone() }
+    let full = std.path.normalize(query)
+    if !full.starts_with("${catalog.root}/") { return "" }
+    std.path.relative(catalog.root, full)
+}
+
 pub fn sample_path(catalog: Catalog, query: str) -> str fails { std.NotFound } {
-    let path = if query.starts_with("/") { local(catalog.root, query) } else { query.clone() }
+    let path = query_path(catalog, query)
     if !catalog.audio.contains(path) { fail std.NotFound {} }
     path
 }
@@ -195,7 +209,7 @@ pub fn candidates(catalog: Catalog, path: str) -> Vec<Usage> {
 }
 
 pub fn lookup(catalog: Catalog, query: str, exact: bool) -> Vec<Usage> {
-    let path = if query.starts_with("/") { local(catalog.root, query) } else { query.clone() }
+    let path = query_path(catalog, query)
     let found: Vec<Usage> = []
     for hit in catalog.uses {
         if !query.is_empty() && (if exact || query.contains("/") { !path.is_empty() && hit.path == path } else { hit.name == query }) {
