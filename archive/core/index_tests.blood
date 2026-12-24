@@ -1,0 +1,120 @@
+namespace archive
+
+priv fn example(files: Inventory, rel: str, abs: str) -> Usage needs { Files } {
+    let track = als.Track { id: "5", name: "Break", kind: "audio", parent: "", clips: [], devices: [], refs: [] }
+    let sample = als.Ref { relative: rel.clone(), absolute: abs.clone(), name: "Tone.wav", context: "clip:Intro" }
+    usage(files, "/Sets", "Mix/Backup/Early.als", 0, track, sample)
+}
+
+test "a Backup copy keeps the original project base and reports conflicting absolute paths" {
+    provide { Files } {
+        let files = Inventory {}
+        let _ = files.projects.insert("Mix")
+        files.directory("Mix")
+        files.add("Mix/Samples/Tone.wav")
+        files.add("Mix/Backup/Samples/Tone.wav")
+        let hit = example(files, "Samples/Tone.wav", "/Old/Mix/Samples/Tone.wav")
+        assert hit.path == "Mix/Samples/Tone.wav"
+        assert hit.evidence == "project-relative"
+        let disputed = example(files, "Samples/Tone.wav", "/Sets/Mix/Backup/Samples/Tone.wav")
+        assert disputed.state == "ambiguous"
+        assert disputed.path.is_empty()
+        assert disputed.candidates.len() == 2
+        files.add("Mix/Library/Tone.wav")
+        assert example(files, "../Library/Tone.wav", "").state == "missing"
+    }
+}
+
+test "only skipped branches weaken absence and a name alone cannot establish identity" {
+    provide { Files } {
+        let files = Inventory {}
+        files.add("Tone.wav")
+        assert example(files, "", "").state == "unresolved"
+        assert example(files, "../../../../Tone.wav", "/Sets2/Tone.wav").state == "unresolved"
+        files.skip("Other")
+        assert example(files, "Samples/Tone.wav", "").state == "missing"
+        files.skip("Mix/Samples")
+        assert example(files, "Samples/Tone.wav", "").state == "unresolved"
+    }
+}
+
+test "partial coverage respects volume spelling and component boundaries" {
+    provide { Files } {
+        let files = Inventory { insensitive: true }
+        files.skip("Mix/Samples")
+        assert example(files, "samples/Tone.wav", "").state == "unresolved"
+        assert example(files, "", "/Sets/MIX/SAMPLES/Kit/Tone.wav").state == "unresolved"
+        assert example(files, "samples2/Tone.wav", "").state == "missing"
+        assert files.uncertain("mix/SAMPLES")
+        let sensitive = Inventory {}
+        sensitive.skip("Mix/Cafe\u{301}")
+        assert example(sensitive, "Café/Tone.wav", "").state == "unresolved"
+        assert example(sensitive, "café/Tone.wav", "").state == "missing"
+        sensitive.skip(".")
+        assert example(sensitive, "Other/Tone.wav", "").state == "unresolved"
+    }
+}
+
+test "preserve on-disk spelling across Unicode compositions and volume case rules" {
+    provide { Files } {
+        let files = Inventory { insensitive: true }
+        files.add("Mix/Cafe\u{301}.wv")
+        assert example(files, "Café.WV", "").path == "Mix/Cafe\u{301}.wv"
+        let sensitive = Inventory {}
+        sensitive.add("Mix/Kick.wav")
+        assert example(sensitive, "kick.WAV", "").state == "missing"
+        assert example(sensitive, "Tone.unsupported", "").state == "unresolved"
+    }
+}
+
+test "absolute-only references respect volume case rules and complete root components" {
+    provide { Files } {
+        let files = Inventory { insensitive: true }
+        files.add("Mix/Tone.wav")
+        assert files.local("/Studio/Café", "/STUDIO/Cafe\u{301}/Mix/Tone.wav") == "Mix/Tone.wav"
+        assert files.local("/Studio/Café", "/STUDIO/CAFÉS/Mix/Tone.wav").is_empty()
+        assert files.local("/Studio/Café", "/STUDIO").is_empty()
+        let hit = example(files, "", "/sETS/Mix/Tone.wav")
+        assert hit.path == "Mix/Tone.wav"
+        assert hit.absolute == "/sETS/Mix/Tone.wav"
+        assert example(files, "", "/SETS/mix/TONE.wav").path == hit.path
+        assert example(files, "", "/SETS2/Mix/Tone.wav").state == "unresolved"
+        assert example(files, "", "/SETS/../Other/Mix/Tone.wav").state == "unresolved"
+        let sensitive = Inventory {}
+        sensitive.add("Mix/Tone.wav")
+        assert example(sensitive, "", "/sETS/Mix/Tone.wav").state == "unresolved"
+        assert example(sensitive, "", "/Sets/Mix/Tone.wav").path == hit.path
+    }
+}
+
+test "a parent step only cancels a directory that the scan entered" {
+    provide { Files } {
+        let files = Inventory { insensitive: true }
+        files.add("Mix/Tone.wav")
+        files.directory("Mix")
+        files.directory("Mix/Kit")
+        files.skip("Mix/Alias")
+        assert example(files, "kit/../Tone.wav", "").path == "Mix/Tone.wav"
+        assert example(files, "Alias/../Tone.wav", "").state == "unresolved"
+        assert example(files, "", "/Sets/Mix/Alias/../Lost.wav").state == "unresolved"
+        assert example(files, "", "/Sets/Mix/../../Sets/Mix/Tone.wav").path.is_empty()
+        assert example(files, "Tone.wav/../Tone.wav", "").path.is_empty()
+        assert example(files, "Tone.wav/.", "").path.is_empty()
+        assert example(files, "Tone.wav/", "").path.is_empty()
+        assert example(files, "", "/Sets//Mix/./Tone.wav").path == "Mix/Tone.wav"
+    }
+}
+
+test "case folding preserves dotted i and includes equivalent filename candidates" {
+    provide { Files } {
+        let files = Inventory { insensitive: true }
+        files.add("Mix/İ.wav")
+        assert example(files, "i.wav", "").state == "missing"
+        assert example(files, "i\u{307}.wav", "").path == "Mix/İ.wav"
+        files.add("Kit/TONE.wav")
+        files.add("Other/tone.WAV")
+        let hit = example(files, "", "")
+        assert hit.state == "ambiguous"
+        assert hit.candidates.len() == 2
+    }
+}

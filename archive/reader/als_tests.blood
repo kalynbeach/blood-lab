@@ -1,0 +1,217 @@
+namespace als
+
+priv fn live_set(body: str) -> str {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Ableton MajorVersion=\"5\" MinorVersion=\"12.0_12203\" Creator=\"Ableton Live 12.2.5\"><LiveSet>$body</LiveSet></Ableton>\n"
+}
+
+priv fn main_track(tag: str, tempo: str, devices: str) -> str {
+    "<$tag><Name><EffectiveName Value=\"Main\" /><UserName Value=\"\" /></Name><TrackGroupId Value=\"-1\" /><DeviceChain><Mixer><Tempo><LomId Value=\"0\" /><Manual Value=\"$tempo\" /></Tempo></Mixer><DeviceChain><Devices>$devices</Devices></DeviceChain></DeviceChain></$tag>"
+}
+
+priv fn track(tag: str, id: str, name: str, group: str, chain: str, rest: str) -> str {
+    "<$tag Id=\"$id\"><Name><EffectiveName Value=\"1-$name\" /><UserName Value=\"$name\" /></Name><TrackGroupId Value=\"$group\" /><DeviceChain>$chain</DeviceChain>$rest</$tag>"
+}
+
+priv fn sample(path: str) -> str {
+    "<SampleRef><FileRef><RelativePathType Value=\"3\" /><RelativePath Value=\"Samples/$path\" /><Path Value=\"/Demo/Samples/$path\" /><Type Value=\"1\" /></FileRef><SourceContext><SourceContext Id=\"0\"><OriginalFileRef><FileRef Id=\"0\"><Path Value=\"/Elsewhere/$path\" /></FileRef></OriginalFileRef></SourceContext></SourceContext></SampleRef>"
+}
+
+priv fn clip(tag: str, name: str, start: str, end: str, rest: str) -> str {
+    "<$tag Id=\"0\" Time=\"$start\"><CurrentStart Value=\"$start\" /><CurrentEnd Value=\"$end\" /><Loop><LoopStart Value=\"0\" /></Loop><Name Value=\"$name\" />$rest</$tag>"
+}
+
+priv fn audio(name: str, start: str, end: str) -> str {
+    clip("AudioClip", name, start, end, sample("$name.wav"))
+}
+
+priv fn arranged(events: str) -> str {
+    "<Sample><ArrangerAutomation><Events>$events</Events></ArrangerAutomation></Sample>"
+}
+
+priv fn slotted(events: str) -> str {
+    "<ClipSlotList><ClipSlot Id=\"0\"><LomId Value=\"0\" /><ClipSlot><Value>$events</Value></ClipSlot></ClipSlot><ClipSlot Id=\"1\"><ClipSlot><Value /></ClipSlot></ClipSlot></ClipSlotList>"
+}
+
+priv fn sequenced(slots: str, events: str) -> str {
+    "<MainSequencer>${slotted(slots)}${arranged(events)}</MainSequencer>"
+}
+
+priv fn devices(list: str) -> str { "<DeviceChain><Devices>$list</Devices></DeviceChain>" }
+
+priv fn only(chain: str) -> str {
+    live_set("<Tracks>${track("AudioTrack", "1", "A", "-1", chain, "")}</Tracks>${main_track("MainTrack", "120", "")}")
+}
+
+priv fn file_ref(fields: str) -> str {
+    only(devices("<OriginalSimpler Id=\"0\"><Player><SampleRef><FileRef>$fields</FileRef></SampleRef></Player></OriginalSimpler>"))
+}
+
+priv fn refused(text: str) -> Option<u64> {
+    try { let _ = parse(text)?; .None } catch { std.Malformed { at } => .Some(at) }
+}
+
+priv fn clip_line(c: Clip) -> str { "${c.lane} ${c.kind} ${c.name} ${c.start}-${c.end}" }
+priv fn device_line(d: Device) -> str { "${d.kind}=${d.name}" }
+priv fn ref_line(r: Ref) -> str { "${r.context} ${r.relative} ${r.absolute} ${r.name}" }
+
+test "reads the track tree, tempo and creator of a Live 12 set" {
+    let tracks = "${track("GroupTrack", "10", "Drums", "-1", "", "")}${track("MidiTrack", "11", "Kick", "10", "", "")}${track("AudioTrack", "12", "Vox &amp; Ad-libs", "-1", "", "")}${track("ReturnTrack", "20", "A-Reverb", "-1", "", "")}"
+    let song = parse(live_set("<Tracks>$tracks</Tracks>${main_track("MainTrack", "92.5", "<Limiter Id=\"0\" />")}"))?
+    assert song.creator == "Ableton Live 12.2.5"
+    assert song.tempo == 92.5
+    let lines = ["${t.kind} ${t.id} ${t.name} ${t.parent}" for t in song.tracks]
+    assert lines == ["group 10 Drums ", "midi 11 Kick 10", "audio 12 Vox & Ad-libs ", "return 20 A-Reverb ", "main  Main "]
+    assert [device_line(d) for d in song.tracks[4].devices] == ["Limiter=Limiter"]
+}
+
+test "reads a Live 11 MasterTrack and ignores tempo elsewhere" {
+    let text = live_set("<Tracks>${track("MidiTrack", "1", "", "-1", "<Mixer><Tempo><Manual Value=\"60\" /></Tempo></Mixer>", "")}</Tracks>${main_track("MasterTrack", "174", "")}")
+    let song = parse(text)?
+    assert song.tempo == 174.0
+    assert song.tracks[0].name == "1-"
+    assert song.tracks[1].kind == "main"
+}
+
+test "separates session and arrangement clips and keeps duplicates" {
+    let twice = "${audio("Hat", "16", "32")}${audio("Hat", "16", "32")}"
+    let chain = sequenced(clip("MidiClip", "Jam", "0", "8.5", "<Notes><KeyTracks><KeyTrack><Name Value=\"x\" /></KeyTrack></KeyTracks></Notes>"), twice)
+    let found = parse(only(chain))?.tracks[0].clone()
+    assert [clip_line(c) for c in found.clips] == [
+        "session midi Jam 0.0-8.5", "arrangement audio Hat 16.0-32.0", "arrangement audio Hat 16.0-32.0"
+    ]
+    let line = "clip:Hat Samples/Hat.wav /Demo/Samples/Hat.wav Hat.wav"
+    assert [ref_line(r) for r in found.refs] == [line.clone(), line]
+    assert [c.slot for c in found.clips] == [1, 0, 0]
+    let later = "<MainSequencer><ClipSlotsList><ClipSlot/><ClipSlot><ClipSlot><Value>${audio("Hat", "0", "4")}</Value></ClipSlot></ClipSlot></ClipSlotsList></MainSequencer>"
+    assert parse(only(later))?.tracks[0].clips[0].slot == 2
+}
+
+test "keeps take lane and freeze files without listing their clips or devices" {
+    let frozen = "${slotted(audio("Frozen", "0", "4"))}${arranged(audio("Render", "0", "4"))}<DeviceChain><Devices><Eq8 Id=\"0\" /></Devices></DeviceChain>"
+    let takes = "<TakeLanes><TakeLanes><TakeLane Id=\"0\"><ClipAutomation><Events>${audio("Take 2", "0", "4")}</Events></ClipAutomation></TakeLane></TakeLanes></TakeLanes>"
+    for freezer in ["<FreezeSequencer>$frozen</FreezeSequencer>", "<FreezeSequencer><AudioSequencer Id=\"0\">$frozen</AudioSequencer></FreezeSequencer>"] {
+        let text = live_set("<Tracks>${track("AudioTrack", "1", "Vox", "-1", "${sequenced("", audio("Comp", "0", "4"))}$freezer", takes)}</Tracks><GroovePool><Grooves>${audio("Groove", "0", "4")}</Grooves></GroovePool>${main_track("MainTrack", "120", "")}")
+        let song = parse(text)?
+        assert song.tracks.len() == 2
+        let found = song.tracks[0].clone()
+        assert [c.name.clone() for c in found.clips] == ["Comp"]
+        assert found.devices.is_empty()
+        assert [r.context.clone() for r in found.refs] == ["clip:Comp", "clip:Frozen", "clip:Render", "clip:Take 2"]
+    }
+}
+
+test "flattens racks and names each sample's own device" {
+    let simpler = "<OriginalSimpler Id=\"0\">${sample("Kick.wav")}<UserName Value=\"Boom\" /></OriginalSimpler>"
+    let drums = "<DrumGroupDevice Id=\"0\"><UserName Value=\"\" /><Branches><DrumBranch Id=\"0\"><Name><UserName Value=\"Pad\" /></Name><DeviceChain><MidiToAudioDeviceChain Id=\"0\"><Devices>$simpler</Devices></MidiToAudioDeviceChain></DeviceChain></DrumBranch></Branches><Tail>${sample("Rack.wav")}</Tail></DrumGroupDevice>"
+    let max = "<MxDeviceAudioEffect Id=\"0\"><PatchSlot><Value><MxDPatchRef Id=\"0\"><FileRef><Path Value=\"/Demo/LFO.amxd\" /></FileRef></MxDPatchRef></Value></PatchSlot></MxDeviceAudioEffect>"
+    let found = parse(only(devices("$drums$max<Roar Id=\"3\" />")))?.tracks[0].clone()
+    assert [device_line(d) for d in found.devices] == [
+        "DrumGroupDevice=Drum Rack", "OriginalSimpler=Boom", "MxDeviceAudioEffect=LFO.amxd", "Roar=Roar"
+    ]
+    assert [d.depth for d in found.devices] == [0, 1, 0, 0]
+    assert found.devices[2].patch == "LFO.amxd"
+    assert ["${r.context} ${r.name}" for r in found.refs] == ["device:Boom Kick.wav", "device:Drum Rack Rack.wav"]
+}
+
+test "names plugins by format and ignores their preset names" {
+    let preset = "<Preset><VstPreset Id=\"0\"><Name Value=\"Preset\" /></VstPreset></Preset>"
+    let list = "<PluginDevice Id=\"0\"><UserName Value=\"My Bass\" /><PluginDesc><VstPluginInfo Id=\"0\"><PlugName Value=\"Serum\" />$preset</VstPluginInfo></PluginDesc></PluginDevice><PluginDevice Id=\"1\"><PluginDesc><Vst3PluginInfo Id=\"0\">$preset<Name Value=\"Pro-Q 3\" /></Vst3PluginInfo></PluginDesc></PluginDevice><AuPluginDevice Id=\"2\"><PluginDesc><AuPluginInfo Id=\"0\"><Name Value=\"Decapitator\" /><Manufacturer Value=\"Soundtoys\" /></AuPluginInfo></PluginDesc></AuPluginDevice>"
+    let song = parse(only(devices(list)))?
+    assert [device_line(d) for d in song.tracks[0].devices] == ["vst=Serum", "vst3=Pro-Q 3", "au=Decapitator"]
+}
+
+test "reads each FileRef shape and never passes off a library path as the project's" {
+    let steps = "<HasRelativePath Value=\"true\" /><RelativePathType Value=\"3\" /><RelativePath><RelativePathElement Dir=\"\" /><RelativePathElement Dir=\"Kits\" /></RelativePath><Name Value=\"Kick.aif\" /><Data>00FF</Data><SearchHint><PathHint><RelativePathElement Dir=\"Users\" /></PathHint></SearchHint>"
+    let cases = [
+        (steps, " ../Kits/Kick.aif  Kick.aif"),
+        ("<HasRelativePath Value=\"true\" /><RelativePathType Value=\"1\" /><RelativePath /><Name Value=\"Kick.wav\" />", " Kick.wav  Kick.wav"),
+        ("<RelativePathType Value=\"6\" /><RelativePath Value=\"Samples/Kick.wav\" /><Path Value=\"/Library/Samples/Kick.wav\" />", "  /Library/Samples/Kick.wav Kick.wav"),
+        ("<RelativePathType Value=\"5\" /><RelativePath Value=\"Samples/Kick.wav\" /><Path Value=\"\" />", "   Kick.wav"),
+        ("<RelativePathType Value=\"0\" /><RelativePath Value=\"\" /><Path Value=\"C:\\Audio\\Hit.wav\" />", "  C:\\Audio\\Hit.wav Hit.wav"),
+    ]
+    for (fields, want) in cases {
+        let refs = parse(file_ref(fields))?.tracks[0].refs.clone()
+        assert refs.len() == 1
+        assert ref_line(refs[0]) == "device:Simpler$want"
+    }
+    assert parse(file_ref("<RelativePath Value=\"\" /><Path Value=\"\" />"))?.tracks[0].refs.is_empty()
+}
+
+test "round-trips through JSON" {
+    let song = parse(only("${sequenced("", audio("Vox &quot;Hook&quot; é", "0.25", "4"))}${devices("<Eq8 Id=\"0\" />")}"))?
+    assert std.json.decode<Song>(std.json.encode(song))? == song
+}
+
+test "reads a set larger than one chunk wherever the chunk falls" {
+    let events = ""
+    for i in 0..4000 { events.push(clip("MidiClip", "é漢$i", "$i", "${i + 1}", "")) }
+    let text = only(sequenced("", events))
+    assert text.len() > 2 * CHUNK
+    for pad in 0..4 {
+        let shifted = "\u{FEFF}${text.replace("?>", "?>${" ".repeat(pad)}")}"
+        let clips = parse(shifted)?.tracks[0].clips.clone()
+        assert clips.len() == 4000
+        assert clips[3999].name == "é漢3999"
+        assert clips[3999].end == 4000.0
+    }
+}
+
+test "refuses every truncated prefix" {
+    let text = only(sequenced(audio("Vox &amp; é", "0", "4"), "")).trim()
+    assert refused(text) is .None
+    for end in 0..text.len() {
+        if text.is_char_boundary(end) { assert refused(text[0..end]) is .Some(_) }
+    }
+}
+
+test "refuses malformed XML at the offending byte" {
+    let cases: Vec<(str, u64)> = [
+        ("", 0), ("not xml", 0), ("<Ableton><LiveSet></Ableton>", 18), ("</Ableton>", 0),
+        ("<Ableton a=\"1\" a=\"2\" />", 15), ("<Ableton Creator=\"&nope;\" />", 18), ("<Ableton Creator=\"a & b\" />", 20),
+        ("<Ableton Creator=\"&ampx &amp;\" />", 18), ("<Ableton>bad & then &#65;</Ableton>", 13),
+    ]
+    for (text, at) in cases { assert refused(text) == .Some(at) }
+    let good = only("").trim()
+    assert refused("$good<Ableton />") == .Some(good.len())
+    assert refused("${good}tail") == .Some(good.len())
+}
+
+test "refuses document types and never expands their entities" {
+    let good = only("").replace("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n", "")
+    assert refused(good) is .None
+    assert refused("<!DOCTYPE Ableton SYSTEM \"file:///etc/hosts\">$good") == .Some(0)
+    assert refused("<!DOCTYPE Ableton [<!ENTITY x \"boom\">]>$good") == .Some(0)
+}
+
+test "refuses other documents, unknown tracks and unusable numbers" {
+    assert refused("<Project />") == .Some(0)
+    assert refused("<Ableton Creator=\"Ableton Live 12.2.5\"><GroupDevicePreset /></Ableton>") == .Some(0)
+    assert refused("<Ableton><LiveSet><Tracks /></LiveSet></Ableton>") == .Some(0)
+    for tempo in ["", "fast", "nan", "inf", "0", "-120"] {
+        assert refused(live_set(main_track("MainTrack", tempo, ""))) is .Some(_)
+    }
+    let unknown = live_set("<Tracks><VideoTrack Id=\"1\" /></Tracks>${main_track("MainTrack", "120", "")}")
+    assert refused(unknown) == .Some(unknown.find("<VideoTrack")?)
+    let endless = only(arranged("<MidiClip><CurrentStart Value=\"0\" /></MidiClip>"))
+    assert refused(endless) == .Some(endless.find("<MidiClip")?)
+}
+
+test "reject incomplete or competing Live Set structures and backwards clips" {
+    let main = main_track("MainTrack", "100", "")
+    assert refused(live_set(main)) is .Some(_)
+    assert refused(live_set("<Tracks/><Tracks/>$main")) is .Some(_)
+    assert refused(live_set("<Tracks/>$main$main")) is .Some(_)
+    assert refused(live_set("<Tracks/>$main</LiveSet><LiveSet><Tracks/>")) is .Some(_)
+    assert refused(live_set("<Tracks>$main</Tracks>")) is .Some(_)
+    assert refused(only(sequenced("", audio("Back", "2", "1")))) is .Some(_)
+}
+
+test "recognize UTF-8 XML declarations and reject damaged versions or encoding mismatches" {
+    let text = only("")
+    let normal = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+    assert refused(text.replace(normal, "<?xml version = '1.0' standalone='yes'?>")) is .None
+    assert refused(text.replace(normal, "<?xml version='1.0' encoding='utf-8' standalone='no'?>")) is .None
+    for invalid in ["<?xml version='1*0'?>", "<?xml?>", "<?xml version='1.0' encoding='UTF-16'?>", "<?XML version='1.0'?>"] {
+        assert refused(text.replace(normal, invalid)) == .Some(0)
+    }
+}

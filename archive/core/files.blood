@@ -1,0 +1,128 @@
+namespace archive
+
+@derive(std.Json)
+pub struct Entry {
+    pub path: str
+    pub kind: str
+    pub stamp: str
+    pub modified: i64 = 0
+}
+
+pub extern service Files {
+    fn insensitive(root: [u8]) -> bool = "archive_files_insensitive"
+    fn normalize(path: [u8], insensitive: bool, mut out: [u8]) -> u64 = "archive_files_normalize"
+    fn root(path: [u8]) -> i32 = "archive_files_root"
+    fn close(fd: i32) = "archive_files_close"
+    fn directory(root: i32, path: [u8]) -> u64 = "archive_files_directory"
+    fn finish(dir: u64) = "archive_files_finish"
+    fn next(dir: u64, mut name: [u8], mut info: [u8], mut modified: [i64]) -> i32 = "archive_files_next"
+    fn open_set(root: i32, path: [u8], stamp: [u8], mut size: [u64]) -> i32 = "archive_files_set"
+    fn read(fd: i32, stamp: [u8], mut out: [u8]) -> bool = "archive_files_read"
+    fn inflate(data: [u8], mut out: [u8]) -> bool = "archive_files_inflate"
+}
+
+fn file_kind(name: str) -> Option<str> {
+    match std.text.ascii_lower_str(std.path.extension(name) ?? "") {
+        "als" => .Some("set")
+        "wav" | "wave" | "aif" | "aiff" | "aifc" | "flac" | "ogg" | "opus" |
+        "wv" | "sd2" | "au" | "snd" | "mp3" | "m4a" | "aac" | "alac" | "caf" | "mp4" | "mov" => .Some("audio")
+        _ => .None
+    }
+}
+
+priv fn issue(path: str, reason: str) -> Entry {
+    Entry { path: if path.is_empty() { "." } else { path.clone() }, kind: "error", stamp: reason.clone() }
+}
+
+priv fn field(bytes: [u8]) -> str fails { std.Malformed } {
+    std.text.from_utf8_slice(bytes[..std.bytes.find_byte(bytes, 0, bytes.len(), 0)])?
+}
+
+priv fn walk_files(root: i32, folder: str, depth: u64, mut budget: u64, mut rows: Vec<Entry>) needs { Files } {
+    if depth > 64 {
+        rows.push(issue(folder, "directory depth limit"))
+        return
+    }
+    let dir = Files.directory(root, folder)
+    if dir == 0 {
+        rows.push(issue(folder, "cannot open directory"))
+        return
+    }
+    defer Files.finish(dir)
+    if !folder.is_empty() { rows.push(Entry { path: folder.clone(), kind: "directory", stamp: "" }) }
+    let name: [u8; 1024] = [0; 1024]
+    let info: [u8; 160] = [0; 160]
+    let modified: [i64; 1] = [0]
+    while budget > 0 {
+        let status = Files.next(dir, mut name, mut info, mut modified)
+        if status == 0 { break }
+        if status == -1 {
+            rows.push(issue(folder, "cannot finish directory"))
+            break
+        }
+        budget -= 1
+        if status == -2 {
+            rows.push(issue(folder, "entry name too long"))
+            continue
+        }
+        let leaf = field(name) catch {
+            std.Malformed { .. } => {
+                rows.push(issue(folder, "invalid UTF-8 entry name"))
+                continue
+            }
+        }
+        let path = if folder.is_empty() { leaf.clone() } else { "$folder/$leaf" }
+        if status < 0 {
+            rows.push(issue(path, match status {
+                -4 => "symbolic link skipped"
+                -5 => "special file skipped"
+                _ => "cannot inspect entry"
+            }))
+            continue
+        }
+        if status == 1 {
+            if leaf == "Ableton Project Info" {
+                rows.push(Entry { path: path.clone(), kind: "marker", stamp: field(info) ?? "" })
+            }
+            walk_files(root, path, depth + 1, mut budget, mut rows)
+        } else if file_kind(leaf) is .Some(kind) {
+            rows.push(Entry { path, kind: kind.clone(), stamp: field(info) ?? "", modified: modified[0] })
+        }
+    }
+}
+
+pub fn inventory(root: str) -> Vec<Entry> needs { Files } {
+    let fd = Files.root(root)
+    if fd < 0 { return [issue(".", "cannot open root without following links")] }
+    defer Files.close(fd)
+    let rows: Vec<Entry> = []
+    let budget: u64 = 250000
+    walk_files(fd, "", 0, mut budget, mut rows)
+    if budget == 0 { rows.push(issue(".", "entry limit reached")) }
+    rows.sort_by { a, b => a.path.cmp(b.path) }
+    rows
+}
+
+pub fn read_set(root: str, path: str, stamp: str) -> str needs { Files } fails { std.Malformed } {
+    let base = Files.root(root)
+    if base < 0 { fail std.Malformed { at: 0 } }
+    defer Files.close(base)
+    let size: [u64; 1] = [0]
+    let fd = Files.open_set(base, path, stamp, mut size)
+    if fd < 0 { fail std.Malformed { at: 0 } }
+    defer Files.close(fd)
+    let n = size[0]
+    if n > 64 * 1024 * 1024 { fail std.Malformed { at: 0 } }
+    let bytes = std.bytes.Bytes.zeroed(n)
+    if !Files.read(fd, stamp, mut bytes.slice_mut(0, n)) { fail std.Malformed { at: 0 } }
+    let data = bytes.view_of()
+    if n < 2 || data[0] != 31 || data[1] != 139 {
+        return std.bytes.Bytes.into_str(move bytes)?
+    }
+    if n < 18 { fail std.Malformed { at: 0 } }
+    let length = std.bytes.load_u32_le(data, n - 4).to_u64()
+    if length == 0 || length > 128 * 1024 * 1024 { fail std.Malformed { at: 0 } }
+    let xml = std.bytes.Bytes.zeroed(length)
+    if !Files.inflate(data, mut xml.slice_mut(0, length)) { fail std.Malformed { at: 0 } }
+    std.bytes.Bytes.into_str(move xml)?
+}
