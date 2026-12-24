@@ -1,0 +1,8 @@
+Package {
+    name: "eigen"
+    deps: [
+        Dep { name: "studio", source: .Path { path: "../studio" } }
+        Dep { name: "spectrum", source: .Path { path: "../spectrum" } }
+    ]
+    ffi: Ffi { symbols: ["eigen_*"] }
+}

@@ -1,0 +1,106 @@
+namespace studio
+
+priv fn small(family: Family, n: u64, zero: bool, budget: u64 = 4096) -> Experiment fails { NotFound } {
+    let r = Recipe {
+        family, order: n, zero_diagonal: zero, budget, entries: .Signs, seed: 42
+    }
+    let .Some(e) = experiment(r) else { fail NotFound {} }
+    e
+}
+
+test "enumeration counts independent entries, including fixed diagonals" {
+    assert small(.Hessenberg, 3, false)?.total == 64
+    assert small(.Hessenberg, 3, true)?.total == 8
+    assert small(.Tridiagonal, 3, false)?.total == 128
+    assert small(.Tridiagonal, 3, true)?.total == 16
+    for f in [Family.Toeplitz, Family.Circulant, Family.Companion] {
+        assert small(f, 5, true)?.total == 16
+        assert small(f, 5, false)?.total == 32
+        assert !small(f, 5, false, 31)?.exact
+        assert small(f, 5, false, 32)?.exact
+    }
+}
+
+test "all four hollow sign tridiagonals give two copies each of +/-1 and +/-i" {
+    let e = small(.Tridiagonal, 2, true)?
+    advance(mut e, 10)
+    assert e.exact && e.attempted == 4 && e.failures == 0
+    assert e.roots.len() == 16
+    for k in 0..4 {
+        let count: u64 = 0
+        let theta = k.to_f64() * std.f64.PI / 2.0
+        for i in 0..8 {
+            if (e.roots[2 * i] - theta.cos()).abs() < 1e-12 && (e.roots[2 * i + 1] - theta.sin()).abs() < 1e-12 {
+                count += 1
+            }
+        }
+        assert count == 2
+    }
+}
+
+test "three by three circulants enumerate the known Fourier spectrum" {
+    let e = small(.Circulant, 3, true)?
+    advance(mut e, 4)
+    assert e.roots.len() == 24
+    for i in 0..4 {
+        let j = 6 * i
+        assert e.roots[j + 1] == 0.0
+        assert e.roots[j + 2] == e.roots[j + 4]
+        assert e.roots[j + 3] == -e.roots[j + 5]
+        if i == 1 || i == 2 {
+            assert e.roots[j] == 0.0
+            assert (e.roots[j + 3].abs() - std.f64.sqrt(3.0)).abs() < 1e-12
+        } else {
+            assert e.roots[j] == (if i == 0 { -2.0 } else { 2.0 })
+            assert (e.roots[j] + 2.0 * e.roots[j + 2]).abs() < 1e-12
+        }
+    }
+}
+
+test "sampled roots survive arbitrary batch boundaries and stop at budget" {
+    let a = small(.Hessenberg, 12, false, 101)?
+    let b = small(.Hessenberg, 12, false, 101)?
+    advance(mut a, 101)
+    advance(mut b, 3)
+    advance(mut b, 35)
+    advance(mut b, 1000)
+    assert !a.exact && a.attempted == 101 && a.failures == 0
+    assert a.roots.len() == 2424 && a.roots == b.roots
+}
+
+priv fn check_moments(family: Family, trace: f64, trace_square: f64, next_trace: f64) fails { NotFound } {
+    let e = small(family, 3, false)?
+    advance(mut e, 2)
+    assert e.roots.len() == 12
+    let sum: f64 = 0.0
+    let squares: f64 = 0.0
+    let second: f64 = 0.0
+    for i in 0..3 {
+        let re = e.roots[2 * i]
+        let im = e.roots[2 * i + 1]
+        sum += re
+        squares += re * re - im * im
+        second += e.roots[2 * i + 6]
+    }
+    assert (sum - trace).abs() < 1e-12
+    assert (squares - trace_square).abs() < 1e-12
+    assert (second - next_trace).abs() < 1e-12
+}
+
+test "the first two sign matrices preserve the family trace and off-diagonal products" {
+    check_moments(.Hessenberg, -3.0, -1.0, -1.0)?
+    check_moments(.Toeplitz, -3.0, -1.0, 3.0)?
+    check_moments(.Tridiagonal, -3.0, 7.0, -1.0)?
+    check_moments(.Companion, -1.0, -1.0, -1.0)?
+    check_moments(.Circulant, -3.0, 9.0, 3.0)?
+}
+
+test "a rejected matrix advances the budget without adding any partial roots" {
+    let e = small(.Companion, 2, true)?
+    e.alphabet[0] = std.f64.NAN
+    advance(mut e, 1)
+    assert e.attempted == 1 && e.failures == 1 && e.roots.len() == 0
+    advance(mut e, 2)
+    assert e.attempted == 2 && e.failures == 1 && e.roots.len() == 4
+    assert e.roots[0].abs() == 1.0 && e.roots[2] == -e.roots[0]
+}

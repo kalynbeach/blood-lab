@@ -1,0 +1,169 @@
+namespace studio
+
+priv const MAX_ORDER: u64 = 20
+priv const MAX_BUDGET: u64 = 500000
+
+@derive(Copy, Eq)
+pub enum Family { Hessenberg, Toeplitz, Tridiagonal, Companion, Circulant }
+
+@derive(Copy, Eq)
+pub enum Entries { Signs, Ternary, Binary, SignedPairs }
+
+@derive(Copy)
+pub struct Recipe {
+    family: Family
+    entries: Entries
+    order: u64
+    zero_diagonal: bool
+    budget: u64
+    seed: u64
+}
+
+pub struct Experiment {
+    total: u64
+    exact: bool
+    attempted: u64 = 0
+    failures: u64 = 0
+    roots: Vec<f64>
+    priv shape: Recipe
+    priv state: u64
+    priv alphabet: Vec<f64>
+    priv picks: Vec<f64>
+    priv pattern: Vec<u64>
+    priv table: Vec<f64>
+    priv matrix: Vec<f64>
+    priv batch: Vec<f64>
+}
+
+priv fn pattern(r: Recipe, mut slots: u64) -> Vec<u64> {
+    let n = r.order
+    let codes = Vec.filled<u64>(n * n, 0)
+    for i in 0..n {
+        for j in 0..n {
+            if i == j && r.zero_diagonal { continue }
+            let cell = i * n + j
+            if r.family == .Circulant || r.family == .Toeplitz {
+                if r.family == .Toeplitz && i > j {
+                    if i == j + 1 { codes[cell] = 1 }
+                    continue
+                }
+                if i == 0 {
+                    slots += 1
+                    codes[cell] = slots + 1
+                } else {
+                    codes[cell] = codes[(n + j - i) % n]
+                }
+            } else if i == j + 1 && r.family != .Tridiagonal {
+                codes[cell] = 1
+            } else if (r.family == .Tridiagonal && i <= j + 1 && j <= i + 1)
+                || (r.family == .Hessenberg && i <= j)
+                || (r.family == .Companion && j == n - 1) {
+                slots += 1
+                codes[cell] = slots + 1
+            }
+        }
+    }
+    codes
+}
+
+priv fn root_capacity(components: u64) -> u64 {
+    let capacity = 2 * MAX_ORDER * MAX_BUDGET
+    while capacity / 4 >= components { capacity /= 4 }
+    capacity
+}
+
+pub fn experiment(r: Recipe) -> Option<Experiment> {
+    let n = r.order
+    if n < 2 || n > MAX_ORDER || r.budget < 1 || r.budget > MAX_BUDGET { return .None }
+    let alphabet: Vec<f64> = match r.entries {
+        .Signs => [-1.0, 1.0],
+        .Ternary => [-1.0, 0.0, 1.0],
+        .Binary => [0.0, 1.0],
+        .SignedPairs => [-2.0, -1.0, 1.0, 2.0],
+    }
+    let slots: u64 = 0
+    let codes = pattern(r, mut slots)
+    let size: u64 = 1
+    for _ in 0..slots {
+        size *= alphabet.len()
+        if size > r.budget { break }
+    }
+    let total = std.num.min(size, r.budget)
+    let picks = Vec.filled<f64>(slots + 2, 0.0)
+    picks[1] = 1.0
+    let table: Vec<f64> = []
+    if r.family == .Circulant {
+        for k in 0..n {
+            let (s, c) = std.f64.sin_cos(2.0 * std.f64.PI * k.to_f64() / n.to_f64())
+            table.push(c)
+            table.push(s)
+        }
+    }
+    .Some(Experiment {
+        total, exact: size <= r.budget, shape: r, state: r.seed, alphabet, picks, pattern: codes, table
+        matrix: Vec.filled<f64>(n * n, 0.0), batch: Vec.filled<f64>(2 * n, 0.0)
+        roots: Vec.with_capacity<f64>(root_capacity(2 * n * total))
+    })
+}
+
+@overflow(wrap)
+priv fn next(mut state: u64, radix: u64) -> u64 {
+    loop {
+        state += 0x9e3779b97f4a7c15
+        let z = state
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+        z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+        z = (z ^ (z >> 31)) >> 32
+        if z >= 4294967296 % radix { return z % radix }
+    }
+}
+
+priv fn fourier(n: u64, row: [f64], table: [f64], mut out: [f64]) {
+    for k in 0..=n / 2 {
+        let re: f64 = 0.0
+        let im: f64 = 0.0
+        for j in 0..n {
+            let t = 2 * ((k * j) % n)
+            re += row[j] * table[t]
+            im += row[j] * table[t + 1]
+        }
+        out[2 * k] = re
+        if k == 0 || 2 * k == n {
+            out[2 * k + 1] = 0.0
+        } else {
+            out[2 * k + 1] = im
+            out[2 * (n - k)] = re
+            out[2 * (n - k) + 1] = -im
+        }
+    }
+}
+
+pub fn free_entries(e: Experiment) -> u64 { e.picks.len() - 2 }
+
+pub fn expected_roots(e: Experiment) -> u64 { e.total * e.shape.order }
+
+pub fn advance(mut e: Experiment, count: u64) {
+    let n = e.shape.order
+    let radix = e.alphabet.len()
+    let limit = e.attempted + std.num.min(count, e.total - e.attempted)
+    while e.attempted < limit {
+        let index = e.attempted
+        for j in 2..e.picks.len() {
+            let digit = if e.exact { index % radix } else { next(mut e.state, radix) }
+            if e.exact { index /= radix }
+            e.picks[j] = e.alphabet[digit]
+        }
+        e.attempted += 1
+        if e.shape.family == .Circulant {
+            for j in 0..n { e.matrix[j] = e.picks[e.pattern[j]] }
+            fourier(n, e.matrix, e.table, mut e.batch)
+        } else {
+            for j in 0..n * n { e.matrix[j] = e.picks[e.pattern[j]] }
+            if !spectrum.solve(n, mut e.matrix, mut e.batch) {
+                e.failures += 1
+                continue
+            }
+        }
+        for v in e.batch { e.roots.push(v) }
+    }
+}
