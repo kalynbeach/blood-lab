@@ -17,12 +17,15 @@ priv struct ClipDraft {
     name: str = ""
     kind: str
     lane: str
+    slot: u64
     start: f64 = std.f64.NAN
     end: f64 = std.f64.NAN
 }
 
 priv struct DeviceDraft {
     tag: str
+    depth: u64
+    patch: str = ""
     label: str = ""
     format: str = ""
     plugin: str = ""
@@ -45,6 +48,7 @@ priv struct TrackDraft {
     label: str = ""
     effective: str = ""
     parent: str = ""
+    slots: u64 = 0
     clips: Vec<ClipDraft> = []
     devices: Vec<DeviceDraft> = []
     refs: Vec<RefDraft> = []
@@ -55,6 +59,9 @@ priv struct Reader {
     frames: Vec<Frame> = []
     names: std.bytes.Bytes = std.bytes.Bytes.new()
     closed: bool = false
+    saw_set: bool = false
+    saw_tracks: bool = false
+    saw_main: bool = false
     creator: str = ""
     tempo: Option<f64> = .None
     tracks: Vec<Track> = []
@@ -122,11 +129,37 @@ priv fn Reader.accept(mut r: Reader, token: xml.Token, buf: [u8], at: u64) fails
         },
         .Cdata => if r.frames.is_empty() { fail std.Malformed { at } },
         .Pi => {
-            if named(token.qualified(buf), "xml") && at != r.origin { fail std.Malformed { at } }
+            let target = text_of(token.qualified(buf))
+            if std.text.ascii_lower_str(target) == "xml" {
+                if target != "xml" || at != r.origin || !declaration(token.content(buf)) { fail std.Malformed { at } }
+            }
         },
         .Declaration => fail std.Malformed { at },
         .Comment => {},
     }
+}
+
+priv fn declaration(body: [u8]) -> bool {
+    if body.len() > 1024 { return false }
+    let tag = "<xml ${text_of(body)}/>"
+    let scanner = xml.Scanner.new()
+    scanner.push(tag)
+    scanner.finish()
+    let .Ok(.Token { token }) = try scanner.next() else { return false }
+    if token.kind != .EmptyTag || token.end != tag.len() { return false }
+    let buf = scanner.buffer()
+    let attrs = token.attrs(buf)
+    let .Some(version) = attrs.next(buf) else { return false }
+    if !named(version.qualified(buf), "version") || !named(version.raw_value(buf), "1.0") { return false }
+    let .Some(second) = attrs.next(buf) else { return true }
+    let last = if named(second.qualified(buf), "encoding") {
+        let encoding = std.text.ascii_lower_str(text_of(second.raw_value(buf)))
+        if encoding != "utf-8" && encoding != "utf8" { return false }
+        let .Some(third) = attrs.next(buf) else { return true }
+        third
+    } else { second }
+    named(last.qualified(buf), "standalone") &&
+        (named(last.raw_value(buf), "yes") || named(last.raw_value(buf), "no")) && attrs.next(buf) is .None
 }
 
 priv fn Reader.open(mut r: Reader, token: xml.Token, buf: [u8], at: u64) fails { std.Malformed } {
@@ -138,11 +171,24 @@ priv fn Reader.open(mut r: Reader, token: xml.Token, buf: [u8], at: u64) fails {
         role = child(parent.role, name)
         owner = parent.owner
         match role {
+            .Set => {
+                if r.saw_set { fail std.Malformed { at } }
+                r.saw_set = true
+            },
+            .Tracks => {
+                if r.saw_tracks { fail std.Malformed { at } }
+                r.saw_tracks = true
+            },
             .Track => {
                 let kind = track_kind(name)
                 if kind.is_empty() { fail std.Malformed { at } }
+                if kind == "main" {
+                    if r.saw_main || parent.role != .Set { fail std.Malformed { at } }
+                    r.saw_main = true
+                }
                 r.track = TrackDraft { id: attribute(token, buf, "Id"), kind }
             },
+            .Slot => if parent.role == .Slots { r.track.slots += 1 },
             .Clip => {
                 let lane = match parent.role {
                     .Arrangement => "arrangement",
@@ -151,12 +197,14 @@ priv fn Reader.open(mut r: Reader, token: xml.Token, buf: [u8], at: u64) fails {
                 }
                 owner = .Clip { at: r.track.clips.len() }
                 r.track.clips.push(ClipDraft {
-                    kind: if named(name, "AudioClip") { "audio" } else { "midi" }, lane
+                    kind: if named(name, "AudioClip") { "audio" } else { "midi" }, lane,
+                    slot: if parent.role == .Session { r.track.slots } else { 0 }
                 })
             },
             .Device => {
+                let depth = if owner is .Device { at: outer } { r.track.devices[outer].depth + 1 } else { 0 }
                 owner = .Device { at: r.track.devices.len() }
-                r.track.devices.push(DeviceDraft { tag: text_of(name) })
+                r.track.devices.push(DeviceDraft { tag: text_of(name), depth })
             },
             .Info => if owner is .Device { at: device } { r.track.devices[device].format = plugin_format(name) },
             .File => { r.file = FileDraft {} },
@@ -184,7 +232,7 @@ priv fn Reader.scalar(mut r: Reader, parent: Frame, token: xml.Token, buf: [u8],
         },
         .Tempo => if r.track.kind == "main" && named(name, "Manual") {
             let tempo = number(token, buf, at)?
-            if tempo <= 0.0 { fail std.Malformed { at } }
+            if tempo <= 0.0 || r.tempo is .Some(_) { fail std.Malformed { at } }
             r.tempo = .Some(tempo)
         },
         .Clip => if parent.owner is .Clip { at: clip } {
@@ -198,6 +246,14 @@ priv fn Reader.scalar(mut r: Reader, parent: Frame, token: xml.Token, buf: [u8],
         .Info => if parent.owner is .Device { at: device } {
             if named(name, "Name") || named(name, "PlugName") {
                 r.track.devices[device].plugin = attribute(token, buf, "Value")
+            }
+        },
+        .PatchFile => if parent.owner is .Device { at: device } {
+            if named(name, "Name") || named(name, "RelativePath") || named(name, "Path") {
+                let patch = file_name(attribute(token, buf, "Value"))
+                if !patch.is_empty() && (named(name, "Name") || r.track.devices[device].patch.is_empty()) {
+                    r.track.devices[device].patch = move patch
+                }
             }
         },
         .File => {
@@ -225,12 +281,13 @@ priv fn Reader.close(mut r: Reader) fails { std.Malformed } {
     r.names.truncate(frame.name_at)
     match frame.role {
         .Root => {
-            if r.tempo is .None { fail std.Malformed { at: frame.at } }
+            if !r.saw_tracks || r.tempo is .None { fail std.Malformed { at: frame.at } }
             r.closed = true
         },
         .Track => r.tracks.push(finish_track(std.mem.replace(mut r.track, TrackDraft {}))),
         .Clip => if frame.owner is .Clip { at: clip } {
-            if std.f64.is_nan(r.track.clips[clip].start) || std.f64.is_nan(r.track.clips[clip].end) {
+            let take = r.track.clips[clip]
+            if std.f64.is_nan(take.start) || std.f64.is_nan(take.end) || take.end < take.start {
                 fail std.Malformed { at: frame.at }
             }
         },
@@ -242,7 +299,7 @@ priv fn Reader.close(mut r: Reader) fails { std.Malformed } {
 }
 
 priv fn finish_track(move draft: TrackDraft) -> Track {
-    let TrackDraft { id, kind, label, effective, parent, clips: takes, devices: chain, refs: files } = move draft
+    let TrackDraft { id, kind, label, effective, parent, clips: takes, devices: chain, refs: files, .. } = move draft
     let devices = [finish_device(device) for device in chain]
     let refs: Vec<Ref> = []
     for item in move files {
@@ -257,8 +314,8 @@ priv fn finish_track(move draft: TrackDraft) -> Track {
     let clips: Vec<Clip> = []
     for take in move takes {
         if take.lane.is_empty() { continue }
-        let ClipDraft { name, kind, lane, start, end } = move take
-        clips.push(Clip { name, kind, lane, start, end })
+        let ClipDraft { name, kind, lane, start, end, slot } = move take
+        clips.push(Clip { name, kind, lane, start, end, slot })
     }
     Track { id, name: if label.is_empty() { effective } else { label }, kind, parent, clips, devices, refs }
 }
@@ -266,8 +323,10 @@ priv fn finish_track(move draft: TrackDraft) -> Track {
 priv fn finish_device(draft: DeviceDraft) -> Device {
     let name = if !draft.plugin.is_empty() { draft.plugin.clone() }
         else if !draft.label.is_empty() { draft.label.clone() }
+        else if !draft.patch.is_empty() { draft.patch.clone() }
         else { device_name(draft.tag) }
-    Device { kind: if draft.format.is_empty() { draft.tag.clone() } else { draft.format.clone() }, name }
+    Device { kind: if draft.format.is_empty() { draft.tag.clone() } else { draft.format.clone() }, name,
+        depth: draft.depth, patch: draft.patch.clone() }
 }
 
 priv fn finish_file(move draft: FileDraft) -> Option<Ref> {
@@ -312,7 +371,7 @@ priv fn check_references(token: xml.Token, buf: [u8], at: u64) fails { std.Malfo
     while from < token.end {
         let end = std.bytes.find_byte(buf, from, token.end, ';')
         let bad = std.Malformed { at: at + from - token.start }
-        if end == token.end { fail bad }
+        if end == token.end || std.bytes.find_byte(buf, from + 1, end, '&') != end { fail bad }
         let reference = buf[from..end + 1]
         if std.bytes.eq(xml.decode(reference), reference) { fail bad }
         from = std.bytes.find_byte(buf, end, token.end, '&')

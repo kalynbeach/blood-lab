@@ -26,6 +26,8 @@ priv enum Role {
     Interior
     Plugin
     Info
+    Patch
+    PatchFile
     Sample
     File
     Steps
@@ -72,9 +74,10 @@ priv fn child(parent: Role, name: [u8]) -> Role {
         .Device => if named(name, "PluginDesc") { .Plugin } else { interior(name) },
         .Interior => interior(name),
         .Plugin => if plugin_format(name).is_empty() { .Skip } else { .Info },
+        .Patch => if named(name, "FileRef") { .PatchFile } else { .Skip },
         .Sample => if named(name, "FileRef") { .File } else { .Skip },
         .File => if named(name, "RelativePath") { .Steps } else { .Skip },
-        .Title | .Tempo | .Info | .Steps | .Skip => .Skip,
+        .Title | .Tempo | .Info | .PatchFile | .Steps | .Skip => .Skip,
     }
 }
 
@@ -86,6 +89,7 @@ priv fn body(name: [u8]) -> Role {
 
 priv fn interior(name: [u8]) -> Role {
     if named(name, "Devices") { .Devices }
+    else if named(name, "MxDPatchRef") { .Patch }
     else if named(name, "SampleRef") { .Sample }
     else { .Interior }
 }

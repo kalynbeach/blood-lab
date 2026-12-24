@@ -81,6 +81,9 @@ test "separates session and arrangement clips and keeps duplicates" {
     ]
     let line = "clip:Hat Samples/Hat.wav /Demo/Samples/Hat.wav Hat.wav"
     assert [ref_line(r) for r in found.refs] == [line.clone(), line]
+    assert [c.slot for c in found.clips] == [1, 0, 0]
+    let later = "<MainSequencer><ClipSlotsList><ClipSlot/><ClipSlot><ClipSlot><Value>${audio("Hat", "0", "4")}</Value></ClipSlot></ClipSlot></ClipSlotsList></MainSequencer>"
+    assert parse(only(later))?.tracks[0].clips[0].slot == 2
 }
 
 test "keeps take lane and freeze files without listing their clips or devices" {
@@ -103,8 +106,10 @@ test "flattens racks and names each sample's own device" {
     let max = "<MxDeviceAudioEffect Id=\"0\"><PatchSlot><Value><MxDPatchRef Id=\"0\"><FileRef><Path Value=\"/Demo/LFO.amxd\" /></FileRef></MxDPatchRef></Value></PatchSlot></MxDeviceAudioEffect>"
     let found = parse(only(devices("$drums$max<Roar Id=\"3\" />")))?.tracks[0].clone()
     assert [device_line(d) for d in found.devices] == [
-        "DrumGroupDevice=Drum Rack", "OriginalSimpler=Boom", "MxDeviceAudioEffect=Max Audio Effect", "Roar=Roar"
+        "DrumGroupDevice=Drum Rack", "OriginalSimpler=Boom", "MxDeviceAudioEffect=LFO.amxd", "Roar=Roar"
     ]
+    assert [d.depth for d in found.devices] == [0, 1, 0, 0]
+    assert found.devices[2].patch == "LFO.amxd"
     assert ["${r.context} ${r.name}" for r in found.refs] == ["device:Boom Kick.wav", "device:Drum Rack Rack.wav"]
 }
 
@@ -163,6 +168,7 @@ test "refuses malformed XML at the offending byte" {
     let cases: Vec<(str, u64)> = [
         ("", 0), ("not xml", 0), ("<Ableton><LiveSet></Ableton>", 18), ("</Ableton>", 0),
         ("<Ableton a=\"1\" a=\"2\" />", 15), ("<Ableton Creator=\"&nope;\" />", 18), ("<Ableton Creator=\"a & b\" />", 20),
+        ("<Ableton Creator=\"&ampx &amp;\" />", 18), ("<Ableton>bad & then &#65;</Ableton>", 13),
     ]
     for (text, at) in cases { assert refused(text) == .Some(at) }
     let good = only("").trim()
@@ -188,4 +194,24 @@ test "refuses other documents, unknown tracks and unusable numbers" {
     assert refused(unknown) == .Some(unknown.find("<VideoTrack")?)
     let endless = only(arranged("<MidiClip><CurrentStart Value=\"0\" /></MidiClip>"))
     assert refused(endless) == .Some(endless.find("<MidiClip")?)
+}
+
+test "reject incomplete or competing Live Set structures and backwards clips" {
+    let main = main_track("MainTrack", "100", "")
+    assert refused(live_set(main)) is .Some(_)
+    assert refused(live_set("<Tracks/><Tracks/>$main")) is .Some(_)
+    assert refused(live_set("<Tracks/>$main$main")) is .Some(_)
+    assert refused(live_set("<Tracks/>$main</LiveSet><LiveSet><Tracks/>")) is .Some(_)
+    assert refused(live_set("<Tracks>$main</Tracks>")) is .Some(_)
+    assert refused(only(sequenced("", audio("Back", "2", "1")))) is .Some(_)
+}
+
+test "recognize UTF-8 XML declarations and reject damaged versions or encoding mismatches" {
+    let text = only("")
+    let normal = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+    assert refused(text.replace(normal, "<?xml version = '1.0' standalone='yes'?>")) is .None
+    assert refused(text.replace(normal, "<?xml version='1.0' encoding='utf-8' standalone='no'?>")) is .None
+    for invalid in ["<?xml version='1*0'?>", "<?xml?>", "<?xml version='1.0' encoding='UTF-16'?>", "<?XML version='1.0'?>"] {
+        assert refused(text.replace(normal, invalid)) == .Some(0)
+    }
 }

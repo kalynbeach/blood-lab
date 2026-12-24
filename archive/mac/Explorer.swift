@@ -81,7 +81,8 @@ private struct Rail: View {
                         Button("Partial scan · \(db.report.issues.count) skipped") { library.browse(.issues) }
                             .foregroundStyle(Color.warning).buttonStyle(.plain)
                     }
-                    Text("\(db.sets.count) sets  /  \(db.audio.count) files  /  \(library.issues.count) open refs").code()
+                    let open = library.issues.count
+                    Text("\(db.sets.count) \(db.sets.count == 1 ? "set" : "sets")  /  \(db.audio.count) \(db.audio.count == 1 ? "file" : "files")  /  \(open) open \(open == 1 ? "ref" : "refs")").code()
                     Text("\(db.report.parsed) parsed  ·  \(db.report.reused) reused  ·  \(db.report.removed) removed").code()
                 }.foregroundStyle(Color.dust).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(18).overlay(alignment: .top) { Color.line.frame(height: 1) }
@@ -115,9 +116,9 @@ private struct Rail: View {
 private struct Occurrences: View {
     @ObservedObject var library: Library
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        LazyVStack(alignment: .leading, spacing: 12) {
             HStack {
-                Caption("Exact file  /  \(library.uses.count) references")
+                Caption("Exact file  /  \(library.uses.count) \(library.uses.count == 1 ? "reference" : "references")")
                 Spacer()
                 Button("Choose sample…") { library.choose(folder: false) }
             }
@@ -136,13 +137,17 @@ private struct Occurrences: View {
                 }
             }
             ForEach(Array(library.uses.enumerated()), id: \.offset) { _, hit in
-                Button { library.select(hit.setPath, hit: hit) } label: {
+                Button {
+                    library.browse(.sets)
+                    library.select(hit.setPath, hit: hit)
+                } label: {
                     HStack {
-                        let isCurrent = library.selected == hit.setPath && library.currentTrack?.id == hit.trackId
+                        let isCurrent = library.selected == hit.setPath && library.track == hit.trackIndex
                         Image(systemName: isCurrent ? "arrow.right" : "circle").imageScale(.small).frame(width: 16)
                         Text(hit.setPath).lineLimit(1).truncationMode(.middle)
                         Spacer()
-                        Text(hit.track + "  /  " + hit.context).code().lineLimit(1)
+                        let context = hit.context.isEmpty ? "" : "  /  " + hit.context
+                        Text("\(hit.trackIndex + 1)  \(hit.track)\(context)").code().lineLimit(1)
                         Text(hit.evidence).code().foregroundStyle(Color.dust).frame(width: 152, alignment: .trailing)
                     }.foregroundStyle(library.selected == hit.setPath ? Color.signal : .white)
                         .contentShape(Rectangle())
@@ -194,7 +199,7 @@ private struct Inspection: View {
                             }
                         }
                     }
-                    Text("Each overview fits its own beat range. Tracks match by Live ID.").code().foregroundStyle(Color.dust)
+                    Text("Each overview fits its own beat range. Tracks match by unique Live ID or Main role.").code().foregroundStyle(Color.dust)
                 }
                 Caption("Changes  /  \(changes.count)")
                 if changes.isEmpty { Text("No changes in indexed fields.") }

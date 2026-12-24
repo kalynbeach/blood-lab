@@ -10,7 +10,7 @@ pub struct Entry {
 
 pub extern service Files {
     fn insensitive(root: [u8]) -> bool = "archive_files_insensitive"
-    fn normalize(path: [u8], mut out: [u8]) -> u64 = "archive_files_normalize"
+    fn normalize(path: [u8], insensitive: bool, mut out: [u8]) -> u64 = "archive_files_normalize"
     fn root(path: [u8]) -> i32 = "archive_files_root"
     fn close(fd: i32) = "archive_files_close"
     fn directory(root: i32, path: [u8]) -> u64 = "archive_files_directory"
@@ -49,6 +49,7 @@ priv fn walk_files(root: i32, folder: str, depth: u64, mut budget: u64, mut rows
         return
     }
     defer Files.finish(dir)
+    if !folder.is_empty() { rows.push(Entry { path: folder.clone(), kind: "directory", stamp: "" }) }
     let name: [u8; 1024] = [0; 1024]
     let info: [u8; 160] = [0; 160]
     let modified: [i64; 1] = [0]

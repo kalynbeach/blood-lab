@@ -17,13 +17,15 @@ pub fn scan(root: str, previous: Catalog) -> Catalog needs { Files } fails { Pro
     }
     let rows = inventory(root)
     let files = Inventory { insensitive: Files.insensitive(root) }
-    let next = Catalog { root: root.clone() }
+    let next = Catalog.empty()
+    next.root = root.clone()
     let old: Map<str, u64> = Map.new()
     if root == previous.root && previous.reader == READER {
         for i in 0..previous.sets.len() { old.insert(previous.sets[i].path.clone(), i) }
     }
     for row in rows {
         match row.kind {
+            "directory" => files.directory(row.path)
             "marker" => {
                 let folder = std.path.parent(row.path) ?? ""
                 let _ = files.projects.insert(if folder == "." { "" } else { folder })
@@ -66,9 +68,10 @@ pub fn scan(root: str, previous: Catalog) -> Catalog needs { Files } fails { Pro
         if !files.uncertain(path) { next.report.removed += 1 }
     }
     for doc in next.sets {
-        for track in doc.song.tracks {
+        for i in 0..doc.song.tracks.len() {
+            let track = doc.song.tracks[i]
             for sample in track.refs {
-                next.uses.push(usage(files, root, doc.path, track, sample))
+                next.uses.push(usage(files, root, doc.path, i, track, sample))
             }
         }
     }

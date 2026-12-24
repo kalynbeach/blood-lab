@@ -17,7 +17,7 @@ struct Catalog: Decodable {
 }
 
 struct Document: Decodable {
-    let path, project: String
+    let path, project, stamp: String
     let modified: Int64
     var saved: String {
         Date(timeIntervalSince1970: Double(modified)).formatted(date: .abbreviated, time: .shortened)
@@ -35,16 +35,21 @@ struct Track: Decodable {
     let id, name, kind, parent: String
     let devices: [Device]
     let clips: [Clip]
-    struct Device: Decodable { let name, kind: String }
+    struct Device: Decodable {
+        let name, kind, patch: String
+        let depth: Int
+    }
     struct Clip: Decodable {
         let name, kind, lane: String
         let start, end: Double
+        let slot: Int
     }
 }
 
 struct Usage: Codable, Equatable {
     let name, path, state, evidence, setPath, track, trackId, context, relative, absolute: String
     let candidates: [String]
+    let trackIndex: Int
 }
 
 struct Change: Codable {
@@ -111,8 +116,7 @@ final class Library: ObservableObject {
         return tracks[track]
     }
     var references: [Usage] {
-        guard let t = currentTrack else { return [] }
-        return catalog?.uses.filter { $0.setPath == selected && $0.trackId == t.id && $0.track == t.name } ?? []
+        catalog?.uses.filter { $0.setPath == selected && $0.trackIndex == track } ?? []
     }
     var paths: [String] {
         guard let catalog else { return [] }
@@ -139,7 +143,7 @@ final class Library: ObservableObject {
     func select(_ path: String, hit: Usage? = nil) {
         selected = path
         changes = nil
-        track = document?.song.tracks.firstIndex { $0.id == hit?.trackId && $0.name == hit?.track } ?? 0
+        track = hit?.trackIndex ?? 0
         guard let doc = document else { baseline = ""; return }
         baseline = catalog?.sets.filter {
             $0.project == doc.project && ($0.modified, $0.path) < (doc.modified, doc.path)
@@ -150,7 +154,7 @@ final class Library: ObservableObject {
         sample = path
         changes = nil
         let matches = uses.filter { $0.setPath == selected }
-        if let hit = matches.first(where: { $0.trackId == currentTrack?.id }) ?? matches.first ?? uses.first {
+        if let hit = matches.first(where: { $0.trackIndex == track }) ?? matches.first ?? uses.first {
             select(hit.setPath, hit: hit)
         } else { select("") }
     }
@@ -179,9 +183,11 @@ final class Library: ObservableObject {
     }
 
     func compare() async {
-        guard !baseline.isEmpty, !busy else { return }
-        let args = ["compare", baseline, selected]
+        guard !busy, let document, let prior = catalog?.sets.first(where: { $0.path == baseline }) else { return }
+        let args = ["compare", prior.path, document.path, "--expect", prior.stamp, document.stamp]
         busy = true
+        changes = nil
+        error = nil
         defer { busy = false }
         do {
             let result: [Change] = try await Task.detached { try Engine.read(args) }.value

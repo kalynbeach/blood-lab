@@ -49,7 +49,24 @@ Dir.mktmpdir("archive-proof-") do |tmp|
   original = snapshot(@root)
   _, _, status = Open3.capture3(@env.merge("ARCHIVE_HOME" => "#{@root}/inside"), @cli, "scan", @root)
   check(status.exitstatus == 2 && original == snapshot(@root), "wrote an index into the source folder")
+  accented = "#{work}/Cafe\u0301"
+  Dir.mkdir(accented)
+  composed = accented.unicode_normalize(:nfc)
+  if File.identical?(accented, composed)
+    _, _, status = Open3.capture3(@env.merge("ARCHIVE_HOME" => "#{composed}/db"), @cli, "scan", accented)
+    check(status.exitstatus == 2 && Dir.empty?(accented), "wrote through a Unicode alias of the source")
+  end
   db = scan(3, 0, 0, @root)
+  File.symlink(@env["ARCHIVE_HOME"], "#{work}/alias")
+  %w[catalog scan].each do |command|
+    _, _, status = Open3.capture3(@env.merge("ARCHIVE_HOME" => "#{work}/alias"), @cli, command)
+    check(status.exitstatus == 2, "#{command} followed an index directory link")
+  end
+  File.open(@env["ARCHIVE_HOME"], "r") do |writer|
+    check(writer.flock(File::LOCK_EX | File::LOCK_NB), "could not reserve the writer lock")
+    cli("scan", code: 1)
+    check(cli("catalog") == db, "a second writer disturbed the snapshot")
+  end
   check(cli("catalog") == db, "restart changed catalog")
   check(db.fetch("uses").size == 11, "reference multiplicity")
   hits = cli("sample", shared)
@@ -70,6 +87,10 @@ Dir.mktmpdir("archive-proof-") do |tmp|
   check(haze.fetch("clips").first.fetch("start") == 8.5, "fractional beat")
   check(haze.fetch("devices").map { |d| d["name"] } == ["Auto Filter", "Echo"], "device order")
   changes = cli("compare", first, second)
+  stamps = [first, second].map { |path| db["sets"].find { |doc| doc["path"] == path }.fetch("stamp") }
+  check(cli("compare", first, second, "--expect", *stamps) == changes, "guarded comparison")
+  cli("compare", first, second, "--expect", "old", stamps.last, code: 2)
+  cli("compare", first, second, "--expect", stamps.first, "old", code: 2)
   check(changes.any? { |c| c.values_at("before", "after") == ["114 BPM", "118 BPM"] }, "tempo delta")
   check(changes.any? { |c| c.values_at("before", "after") == ["Sketch", "Keys"] }, "renamed track")
   check((File.stat("#{@env["ARCHIVE_HOME"]}/catalog.json").mode & 077).zero?, "catalog permissions")
@@ -93,9 +114,18 @@ Dir.mktmpdir("archive-proof-") do |tmp|
 
   file = "#{work}/db/catalog.json"
   cached = JSON.parse(File.read(file))
+  [cached.reject { |k, _| k == "report" }, cached.merge("uses" => cached.fetch("uses").drop(1)),
+   cached.merge("audio" => [])].each do |damaged|
+    raw = JSON.generate(damaged)
+    File.write(file, raw)
+    cli("catalog", code: 2)
+    cli("scan", code: 2)
+    check(File.read(file) == raw, "incomplete catalog overwritten by implicit refresh")
+  end
   cached["reader"] = 0
   cached["sets"].first["song"]["tempo"] = 99
   File.write(file, JSON.generate(cached))
+  cli("catalog", code: 2)
   check(scan(3, 0, 0).fetch("sets").first.fetch("song").fetch("tempo") == 114, "reader upgrade")
   File.write(file, "{")
   cli("scan", code: 2)
@@ -111,6 +141,13 @@ Dir.mktmpdir("archive-proof-") do |tmp|
   File.utime(stamp, stamp, file)
   scan(1, 3, 0)
   check(cli("sample", shared).any? { |u| u["track"] == "Drums" }, "changed set")
+  duplicate = File.read(file).gsub("Counterpoint", "Drums").sub('<AudioTrack Id="11">', '<AudioTrack Id="10">')
+  File.write(file, duplicate)
+  scan(1, 3, 0)
+  [shared, other].each_with_index do |path, index|
+    hit = cli("sample", path).find { |u| u["setPath"] == extra }
+    check(hit.values_at("track", "trackId", "trackIndex") == ["Drums", "10", index], "duplicate track identity")
+  end
   File.unlink(file)
   check(scan(0, 3, 1).fetch("uses") == db.fetch("uses"), "deleted set retained stale references")
 

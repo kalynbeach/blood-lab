@@ -38,13 +38,14 @@ bool archive_files_insensitive(const char *bytes, size_t n) {
     return sensitive == 0;
 }
 
-uint64_t archive_files_normalize(const UInt8 *bytes, size_t n, UInt8 *out, size_t cap) {
+uint64_t archive_files_normalize(const UInt8 *bytes, size_t n, bool insensitive, UInt8 *out, size_t cap) {
     if (n > PATH_MAX) return 0;
     CFStringRef text = CFStringCreateWithBytes(NULL, bytes, n, kCFStringEncodingUTF8, false);
     if (!text) return 0;
     CFMutableStringRef key = CFStringCreateMutableCopy(NULL, 0, text);
     CFRelease(text);
     if (!key) return 0;
+    if (insensitive) CFStringFold(key, kCFCompareCaseInsensitive, NULL);
     CFStringNormalize(key, kCFStringNormalizationFormC);
     CFIndex used = 0, length = CFStringGetLength(key);
     CFIndex converted = CFStringGetBytes(key, CFRangeMake(0, length), kCFStringEncodingUTF8, 0, false, out, cap, &used);

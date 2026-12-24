@@ -18,7 +18,7 @@ open -n --env ARCHIVE_HOME="$ARCHIVE_HOME" build/Archive.app
 ```
 
 1. In **Samples**, search for **Felt Kick**. The file in Library has three uses on Pulse. Two come from Simpler and one from a clip. The copy under Relay has one use on Counterpoint. The CLI's filename search returns all four.
-2. Select **Tide 02** in the results. Choose **Haze** to see the Echo device and the first clip at beat 8.5. Click a sample reference to find its other uses.
+2. Select **Tide 02** in the results to open its track. Choose **Haze** to see the Echo device and the first clip at beat 8.5. Click a sample reference to find its other uses.
 3. Compare against **Tide 01**. Check the change from 114 to 118 BPM, the earlier clip start, and Sketch becoming Keys. The overview strips fit each set's own duration. The detail rows give beat positions.
 4. In **Issues**, inspect the two candidates for Dust.wav, the missing Torn.wav, and the external Outside.wav. A path match identifies a reference in the saved set. It cannot tell you whether the sample was audible or safe to delete.
 

@@ -129,6 +129,10 @@ struct ArchiveApp {
         let hits = library.uses
         guard hits.count == 3, library.currentTrack?.name == "Pulse" else { throw Engine.Failure("Sample attribution") }
         try await shot("sample")
+        library.pick("Relay Project/Samples/Felt Kick.wav")
+        guard library.track == 1, library.currentTrack?.name == "Counterpoint", library.references == library.uses else {
+            throw Engine.Failure("Same-name sample on another track")
+        }
         library.browse(.sets)
         library.select(second)
         await library.compare()

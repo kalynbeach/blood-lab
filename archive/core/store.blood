@@ -1,10 +1,40 @@
 namespace archive
 
-pub fn load(dir: str) -> Catalog needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+priv fn consistent(db: Catalog) -> bool {
+    if db.version != FORMAT || !db.root.starts_with("/") || db.root == "/" || db.root != std.path.normalize(db.root) { return false }
+    if db.report.reused > db.sets.len() || db.report.parsed != db.sets.len() - db.report.reused { return false }
+    let audio: Set<str> = Set.new()
+    for path in db.audio { if !audio.insert(path.clone()) { return false } }
+    let at: u64 = 0
+    for doc in db.sets {
+        for i in 0..doc.song.tracks.len() {
+            let track = doc.song.tracks[i]
+            for sample in track.refs {
+                if at >= db.uses.len() { return false }
+                let row = db.uses[at]
+                if row.setPath != doc.path || row.trackIndex != i || row.trackId != track.id || row.track != track.name ||
+                    row.relative != sample.relative || row.absolute != sample.absolute || row.context != sample.context { return false }
+                let valid = match row.state {
+                    "resolved" => audio.contains(row.path) && row.candidates.is_empty(),
+                    "ambiguous" => row.path.is_empty() && row.candidates.len() > 1,
+                    "missing" => row.path.is_empty() && row.candidates.is_empty(),
+                    "unresolved" => row.path.is_empty() && row.candidates.len() <= 1,
+                    _ => false,
+                }
+                if !valid { return false }
+                for path in row.candidates { if !audio.contains(path) { return false } }
+                at += 1
+            }
+        }
+    }
+    at == db.uses.len()
+}
+
+priv fn read_catalog(dir: str) -> Catalog needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
     let path = "$dir/catalog.json"
     let stat = std.sys.Fs.lstat(path) catch {
         std.sys.IoError { kind, path: failed } => {
-            if kind is .NotFound { return Catalog {} }
+            if kind is .NotFound { return Catalog.empty() }
             fail std.sys.io(kind, failed)
         }
     }
@@ -12,18 +42,22 @@ pub fn load(dir: str) -> Catalog needs { std.sys.Fs } fails { std.sys.IoError, P
     let invalid = "damaged or incompatible catalog, choose the folder again to rebuild"
     let text = std.sys.Fs.read_text(path) catch { std.Malformed { .. } => fail Problem { message: invalid }, _ => ? }
     let catalog = std.json.decode<Catalog>(text) catch { std.json.Bad => fail Problem { message: invalid } }
-    if catalog.version != FORMAT || catalog.root.is_empty() { fail Problem { message: invalid } }
+    if !consistent(catalog) { fail Problem { message: invalid } }
     catalog
 }
 
-pub fn update(dir: str, selected: str) -> Catalog needs { Files, std.sys.Fs } fails { Problem, std.sys.IoError } {
+priv fn source_id(path: str) -> std.sys.FileId needs { Files, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let fd = Files.root(path)
+    if fd < 0 { fail Problem { message: "cannot open root without following links" } }
+    defer Files.close(fd)
+    let stat = std.sys.Fs.lstat(path)?
+    let .Some(id) = stat.file_id() else { fail Problem { message: "cannot identify the selected folder" } }
+    id
+}
+
+priv fn check_dir(dir: str, source: Option<std.sys.FileId>) -> bool needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     if !dir.starts_with("/") || dir == "/" || dir != std.path.normalize(dir) {
         fail Problem { message: "choose an absolute index directory" }
-    }
-    let folder = std.text.lower(dir)
-    let root = std.text.lower(selected)
-    if !selected.is_empty() && (root == folder || folder.starts_with("$root/")) {
-        fail Problem { message: "keep the index outside the music folder" }
     }
     let current = ""
     for component in dir.split("/") {
@@ -31,27 +65,47 @@ pub fn update(dir: str, selected: str) -> Catalog needs { Files, std.sys.Fs } fa
         current.push("/$component")
         let stat = std.sys.Fs.lstat(current) catch {
             std.sys.IoError { kind, path } => {
-                if kind is .NotFound { break }
+                if kind is .NotFound { return false }
                 fail std.sys.io(kind, path)
             }
         }
         if !(stat.kind is .Dir) { fail Problem { message: "index directory must not traverse links" } }
+        if source is .Some(root) {
+            let .Some(id) = stat.file_id() else { fail Problem { message: "cannot identify the index directory" } }
+            if id == root { fail Problem { message: "keep the index outside the music folder" } }
+        }
     }
-    std.sys.Fs.make_dir_all(dir)?
+    true
+}
+
+pub fn load(dir: str) -> Catalog needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    if !check_dir(dir, .None)? { return Catalog.empty() }
+    let catalog = read_catalog(dir)?
+    if catalog.reader != READER { fail Problem { message: "reader changed, rescan the folder" } }
+    catalog
+}
+
+pub fn update(dir: str, selected: str) -> Catalog needs { Files, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let root: Option<std.sys.FileId> = if selected.is_empty() { .None } else { .Some(source_id(selected)?) }
+    if !check_dir(dir, root)? {
+        if selected.is_empty() { fail Problem { message: "scan a folder first" } }
+        std.sys.Fs.make_dir_all(dir)?
+    }
     let fd = std.sys.Fs.open(dir, .Read)?
     defer std.sys.Fs.close_quiet(move fd)
     std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
-    let prior = load(dir) catch {
+    let prior = read_catalog(dir) catch {
         Problem { message } => {
             if selected.is_empty() { fail Problem { message } }
             let stat = std.sys.Fs.lstat("$dir/catalog.json")?
             if !(stat.kind is .File) { fail Problem { message } }
-            Catalog {}
+            Catalog.empty()
         }
         _ => ?
     }
     let source = if selected.is_empty() { prior.root.clone() } else { selected.clone() }
     if source.is_empty() { fail Problem { message: "scan a folder first" } }
+    if selected.is_empty() { let _ = check_dir(dir, .Some(source_id(source)?))? }
     let next = scan(source, prior)?
     std.sys.Fs.write_atomic("$dir/catalog.json", std.bytes.of_str(std.json.encode(next)))?
     next

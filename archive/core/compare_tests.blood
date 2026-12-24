@@ -13,7 +13,7 @@ test "track IDs survive reorder and rename without conflating names" {
     let b = revision([revision_track("2", "Break"), revision_track("1", "Loop"), revision_track("4", "Keys")])
     b.tempo = 120.5
     let changes = compare(a, b)
-    assert changes.len() == 4
+    assert changes.len() == 5
     assert changes[0].before == "118 BPM"
     assert changes[0].after == "120.5 BPM"
     assert changes[1].track == "Break #2"
@@ -23,6 +23,9 @@ test "track IDs survive reorder and rename without conflating names" {
     assert changes[2].track == "Keys #3"
     assert changes[3].field == "Track added"
     assert changes[3].track == "Keys #4"
+    assert changes[4].field == "Track order"
+    assert changes[4].before == "#1 → #2"
+    assert changes[4].after == "#2 → #1"
 }
 
 test "missing and duplicate IDs only cancel identical tracks one for one" {
@@ -57,4 +60,44 @@ test "versions preserve device order and isolate changed beats and same-name sam
     assert changes[1].after.contains("beats 0.125–16")
     assert changes[2].before == "Loop · A/Kick.wav"
     assert changes[2].after == "Loop · B/Kick.wav"
+}
+
+test "Main survives a rename and retains its changed devices without a Live ID" {
+    let master = revision_track("", "Master")
+    master.kind = "main"
+    master.devices = [als.Device { kind: "Limiter", name: "Limiter" }]
+    let a = revision([master])
+    let b = a.clone()
+    b.tracks[0].name = "Main"
+    b.tracks[0].devices.push(als.Device { kind: "Echo", name: "Echo" })
+    let changes = compare(a, b)
+    assert changes.len() == 2
+    assert changes[0].field == "Name"
+    assert changes[1].track == "Main"
+    assert changes[1].field == "Devices"
+    assert changes[1].after == "Limiter → Echo"
+}
+
+test "report scene, rack depth, group and Max patch changes even when display names stay the same" {
+    let group = revision_track("2", "Band")
+    group.kind = "group"
+    let track = revision_track("4", "Pad")
+    track.clips = [als.Clip { lane: "session", kind: "midi", name: "Entry", slot: 2, start: 0.0, end: 4.0 }]
+    track.devices = [
+        als.Device { kind: "InstrumentGroupDevice", name: "Rack" },
+        als.Device { kind: "MxDeviceInstrument", name: "Voice", depth: 1, patch: "First.amxd" }
+    ]
+    let a = revision([group, track])
+    let b = a.clone()
+    b.tracks[1].parent = "2"
+    b.tracks[1].clips[0].slot = 5
+    b.tracks[1].devices[1].depth = 0
+    b.tracks[1].devices[1].patch = "Next.amxd"
+    let changes = compare(a, b)
+    assert changes.len() == 3
+    assert changes[0].after == "Band #2"
+    assert changes[1].before.contains("depth 1")
+    assert changes[1].after.contains("Next.amxd")
+    assert changes[2].before.contains("scene 2")
+    assert changes[2].after.contains("scene 5")
 }

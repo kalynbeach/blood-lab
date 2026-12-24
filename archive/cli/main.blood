@@ -34,10 +34,18 @@ priv fn matches(doc: archive.Document, term: str) -> bool {
 
 priv fn inspect(doc: archive.Document) -> str {
     let text = "${doc.path}  ·  ${doc.song.creator}  ·  ${doc.song.tempo} BPM"
-    for t in doc.song.tracks {
-        text.push("\n  #${t.id} ${t.name}  ·  ${t.kind}")
-        for d in t.devices { text.push("\n    + ${d.kind}  ${d.name}") }
-        for c in t.clips { text.push("\n    ${c.lane}  ${c.start}–${c.end}  ${c.name} (${c.kind})") }
+    for i in 0..doc.song.tracks.len() {
+        let t = doc.song.tracks[i]
+        let id = if t.id.is_empty() { "" } else { " #${t.id}" }
+        text.push("\n  ${i + 1}. ${t.name}$id  ·  ${t.kind}")
+        for d in t.devices {
+            let depth = if d.depth == 0 { "" } else { " (depth ${d.depth})" }
+            text.push("\n    + ${d.kind}  ${d.name}$depth")
+        }
+        for c in t.clips {
+            let lane = if c.slot > 0 { "scene ${c.slot}" } else { c.lane.clone() }
+            text.push("\n    $lane  ${c.start}–${c.end}  ${c.name} (${c.kind})")
+        }
     }
     text
 }
@@ -47,7 +55,8 @@ priv fn explain(rows: Vec<archive.Usage>) -> str {
     let lines: Vec<str> = []
     for u in rows {
         let label = if u.path.is_empty() { u.name.clone() } else { u.path.clone() }
-        let line = "${u.state}  $label  ·  ${u.evidence}\n  ${u.setPath}  /  ${u.track} #${u.trackId}  /  ${u.context}"
+        let id = if u.trackId.is_empty() { "" } else { " #${u.trackId}" }
+        let line = "${u.state}  $label  ·  ${u.evidence}\n  ${u.setPath}  /  ${u.trackIndex + 1}. ${u.track}$id  /  ${u.context}"
         if !u.relative.is_empty() { line.push("\n  relative  ${u.relative}") }
         if !u.absolute.is_empty() { line.push("\n  absolute  ${u.absolute}") }
         for candidate in u.candidates { line.push("\n  candidate  $candidate") }
@@ -104,10 +113,14 @@ priv fn query(db: archive.Catalog, args: Vec<str>, json: bool) -> str fails { ar
         text.push(explain(hits))
         return text
     }
-    if (command == "inspect" && n == 2) || (command == "compare" && n == 3) {
+    let guarded = n == 6 && args[3] == "--expect"
+    if (command == "inspect" && n == 2) || (command == "compare" && (n == 3 || guarded)) {
         let .Some(first) = archive.find_set(db, args[1]) else { fail archive.Problem { message: "unknown set: ${args[1]}" } }
         if command == "inspect" { return if json { std.json.encode(first) } else { inspect(first) } }
         let .Some(last) = archive.find_set(db, args[2]) else { fail archive.Problem { message: "unknown set: ${args[2]}" } }
+        if guarded && (first.stamp != args[4] || last.stamp != args[5]) {
+            fail archive.Problem { message: "The shared index changed. Rescan or reopen Archive before comparing." }
+        }
         let changes = archive.compare(first.song, last.song)
         if json { return std.json.encode(changes) }
         if changes.is_empty() { return "No changes in indexed fields." }
@@ -145,6 +158,9 @@ priv fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, archive.File
     }
     let dir = std.sys.Env.var_non_empty("ARCHIVE_HOME") ?? default_dir()?
     let db = if args[0] == "scan" && args.len() <= 2 {
+        if args.len() == 2 && args[1].split("/").contains("..") {
+            fail archive.Problem { message: "use a physical folder path without parent steps" }
+        }
         archive.update(dir, if args.len() == 2 { std.path.normalize(args[1]) } else { "" })?
     } else { archive.load(dir)? }
     if db.root.is_empty() && args[0] != "catalog" { fail archive.Problem { message: "scan a folder first" } }

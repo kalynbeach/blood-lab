@@ -26,13 +26,17 @@ priv fn track_label(t: als.Track) -> str {
 priv fn device_chain(t: als.Track) -> str {
     let names: Vec<str> = []
     for d in t.devices {
-        names.push(if d.name.is_empty() || d.name == d.kind { d.kind.clone() } else { "${d.name} (${d.kind})" })
+        let label = if d.name.is_empty() || d.name == d.kind { d.kind.clone() } else { "${d.name} (${d.kind})" }
+        if !d.patch.is_empty() && d.name != d.patch { label.push(" [${d.patch}]") }
+        if d.depth > 0 { label.push(" [depth ${d.depth}]") }
+        names.push(move label)
     }
     std.text.join(names, " → ")
 }
 
 priv fn clip_label(c: als.Clip) -> str {
-    "${c.lane} · ${c.kind} ${c.name} · beats ${beat_number(c.start)}–${beat_number(c.end)}"
+    let lane = if c.slot == 0 { c.lane.clone() } else { "${c.lane} scene ${c.slot}" }
+    "$lane · ${c.kind} ${c.name} · beats ${beat_number(c.start)}–${beat_number(c.end)}"
 }
 
 priv fn sample_label(r: als.Ref) -> str {
@@ -60,11 +64,25 @@ priv fn only_here(here: Vec<str>, there: Vec<str>) -> str {
     std.text.join(delta, "  /  ")
 }
 
-priv fn compare_track(mut rows: Vec<Change>, a: als.Track, b: als.Track) {
+priv fn group_label(song: als.Song, id: str) -> str {
+    if id.is_empty() { return "" }
+    let label = ""
+    for t in song.tracks {
+        if t.kind == "group" && t.id == id {
+            if !label.is_empty() { return "#$id" }
+            label = track_label(t)
+        }
+    }
+    if label.is_empty() { "#$id" } else { label }
+}
+
+priv fn compare_track(mut rows: Vec<Change>, a: als.Track, b: als.Track, before: als.Song, after: als.Song) {
     let track = track_label(b)
     changed(mut rows, Change { track: track.clone(), field: "Name", before: a.name.clone(), after: b.name.clone() })
     changed(mut rows, Change { track: track.clone(), field: "Type", before: a.kind.clone(), after: b.kind.clone() })
-    changed(mut rows, Change { track: track.clone(), field: "Group", before: a.parent.clone(), after: b.parent.clone() })
+    if a.parent != b.parent {
+        rows.push(Change { track: track.clone(), field: "Group", before: group_label(before, a.parent), after: group_label(after, b.parent) })
+    }
     changed(mut rows, Change { track: track.clone(), field: "Devices", before: device_chain(a), after: device_chain(b) })
     let old_clips = [clip_label(c) for c in a.clips]
     let new_clips = [clip_label(c) for c in b.clips]
@@ -92,6 +110,7 @@ priv fn mark_duplicate_ids(mut duplicates: Set<str>, song: als.Song) {
 }
 
 priv fn track_key(t: als.Track, duplicates: Set<str>) -> str {
+    if t.kind == "main" { return "main" }
     if t.id.is_empty() || duplicates.contains(t.id) { return "exact ${std.json.encode(t)}" }
     "id ${t.id}"
 }
@@ -107,23 +126,32 @@ pub fn compare(before: als.Song, after: als.Song) -> Vec<Change> {
         available.push_entry(track_key(after.tracks[i], duplicates), i)
     }
     let matched = Vec.filled<bool>(after.tracks.len(), false)
+    let old_order: Vec<str> = []
+    let new_order: Vec<str> = []
     for t in before.tracks {
         let key = track_key(t, duplicates)
         let position = available.index_of_opt(key)
         if position is .Some(p) {
             if (try available.pop_at(p)) is .Ok(i) {
                 matched[i] = true
-                compare_track(mut rows, t, after.tracks[i])
+                if key.starts_with("id ") { old_order.push("#${t.id}") }
+                compare_track(mut rows, t, after.tracks[i], before, after)
                 continue
             }
         }
         rows.push(Change { track: track_label(t), field: "Track removed", before: t.kind.clone(), after: "" })
     }
     for i in 0..after.tracks.len() {
+        let t = after.tracks[i]
         if !matched[i] {
-            let t = after.tracks[i]
             rows.push(Change { track: track_label(t), field: "Track added", before: "", after: t.kind.clone() })
+        } else if t.kind != "main" && !t.id.is_empty() && !duplicates.contains(t.id) {
+            new_order.push("#${t.id}")
         }
     }
+    changed(mut rows, Change {
+        track: "Set", field: "Track order",
+        before: std.text.join(old_order, " → "), after: std.text.join(new_order, " → ")
+    })
     rows
 }

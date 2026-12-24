@@ -25,12 +25,15 @@ pub struct Clip {
     pub lane: str
     pub start: f64
     pub end: f64
+    pub slot: u64 = 0
 }
 
 @derive(std.Json, Eq, Show)
 pub struct Device {
     pub kind: str
     pub name: str
+    pub depth: u64 = 0
+    pub patch: str = ""
 }
 
 @derive(std.Json, Eq, Show)

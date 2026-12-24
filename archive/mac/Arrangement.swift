@@ -137,7 +137,8 @@ struct TrackDetails: View {
                         let d = track.devices[i]
                         HStack {
                             Text(String(format: "%02d", i + 1)).code().foregroundStyle(Color.dust)
-                            Text(d.name).help(d.kind)
+                            Text(d.name).help(d.patch.isEmpty ? d.kind : "\(d.kind) · \(d.patch)")
+                                .padding(.leading, CGFloat(min(d.depth, 6)) * 12)
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -149,7 +150,7 @@ struct TrackDetails: View {
                         HStack {
                             Text(clip.name.isEmpty ? clip.kind : clip.name)
                             Spacer()
-                            Text(clip.lane == "session" ? "Session" : "\(clip.start.formatted()) – \(clip.end.formatted())")
+                            Text(clip.lane == "session" ? "Scene \(clip.slot)" : "\(clip.start.formatted()) – \(clip.end.formatted())")
                                 .code().foregroundStyle(Color.dust)
                         }
                     }
