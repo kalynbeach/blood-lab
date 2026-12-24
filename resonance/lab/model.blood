@@ -1,0 +1,78 @@
+namespace lab
+
+@derive(std.Json)
+struct Experiment {
+    version: u64
+    plate: waves.Plate
+    seed: u64
+    ticks: u64
+    offset: u64
+    spatial: bool
+    tilt: f32
+    grains: bool
+    angle: f32
+    lift: f32
+    rate: u64
+}
+
+pub struct App {
+    study: Experiment
+    w: f32 = 1300.0
+    h: f32 = 860.0
+    playing: bool = false
+    reduced: bool = false
+    fraction: f64 = 0.0
+    notice: str = ""
+    field: waves.Field = waves.Field { samples: [], modes: [], peak: 0.0 }
+    cloud: Vec<Grain> = []
+    dirty: bool = true
+    trace: Vec<Point> = []
+    focus: Control = .None
+    hover: Control = .None
+    wheel: f32 = 0.0
+    drag: Option<Hit> = .None
+    last_drag: Point = Point { x: 0.0, y: 0.0 }
+    origin: f32 = 0.0
+    base: f64 = 0.0
+    second: bool = false
+    sweeping: bool = false
+    help: bool = false
+    transitioning: bool = false
+}
+
+fn cycle(e: Experiment) -> u64 { (e.ticks + e.offset) % 240 }
+
+fn initial() -> Experiment {
+    Experiment {
+        version: 1, plate: waves.Plate { hz: waves.frequency(1.0, 5, 7), ax: 0.5, ay: 0.5, damping: 0.0025, bx: 0.32, by: 0.68, ..waves.Plate.new() }
+        seed: 173, ticks: 300, offset: 0, spatial: false, tilt: 0.0, grains: true, angle: -0.43, lift: 0.12, rate: 1
+    }
+}
+
+pub fn start(reduced: bool) -> App {
+    let e = initial()
+    if !reduced { e.ticks = 0 }
+    App { study: move e, playing: !reduced, reduced }
+}
+
+pub fn save(a: App) -> str { std.json.encode(a.study) }
+
+priv fn valid(e: Experiment) -> bool {
+    let p: view waves.Plate = e.plate
+    e.offset < 240 && e.tilt >= 0.0 && e.tilt <= 1.0 && e.version == 1 && e.seed <= 999999 && e.ticks <= 1000000000 && e.rate <= 2 &&
+    e.angle >= -std.f32.PI && e.angle <= std.f32.PI && e.lift >= 0.0 && e.lift <= 0.20 &&
+    p.aspect >= 1.0 && p.aspect <= 1.5 && p.hz >= 25.0 && p.hz <= 1800.0 &&
+    p.damping >= 0.001 && p.damping <= 0.05 && p.phase >= 0.0 && p.phase <= 360.0 &&
+    p.gain >= 0.0 && p.gain <= 1.0 && p.ax >= 0.01 && p.ax <= 0.99 && p.ay >= 0.01 && p.ay <= 0.99 &&
+    p.bx >= 0.01 && p.bx <= 0.99 && p.by >= 0.01 && p.by <= 0.99
+}
+
+pub fn load(mut a: App, bytes: [u8]) -> bool {
+    a.notice = "Invalid experiment"
+    if bytes.len() > 65536 { return false }
+    let data = std.text.from_utf8_slice(bytes) ?? return false
+    let e = std.json.decode<Experiment>(data) ?? return false
+    if !valid(e) { return false }
+    a = App { study: move e, w: a.w, h: a.h, reduced: a.reduced, notice: "Opened at saved frame" }
+    true
+}

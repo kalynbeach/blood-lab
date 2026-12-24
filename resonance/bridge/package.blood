@@ -1,0 +1,1 @@
+Package { name: "resonance", deps: [Dep { name: "lab", source: .Path { path: "../lab" } }], ffi: Ffi { symbols: ["rs_*"] } }

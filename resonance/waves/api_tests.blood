@@ -1,0 +1,100 @@
+namespace waves
+
+test "aluminium plate frequencies split by height" {
+    assert (frequency(1.0, 1, 1) - 30.35419421).abs() < 0.00000001
+    assert (frequency(1.0, 2, 5) - 440.13581604).abs() < 0.00000001
+    assert frequency(1.0, 2, 5) == frequency(1.0, 5, 2)
+    assert (frequency(1.5, 2, 1) - 94.85685691).abs() < 0.00000001
+    assert (frequency(1.5, 1, 2) - 151.77097105).abs() < 0.00000001
+}
+
+test "central unit load at resonance gives quadrature response and inverse damping" {
+    let p = Plate { ax: 0.5, ay: 0.5, hz: 30.354194209795498, damping: 0.005, ..Plate.new() }
+    let field = solve(p, 17)
+    let mode = field.modes[0]
+    assert mode.m == 1 && mode.n == 1
+    assert (mode.amplitude - 0.02545535106).abs() < 0.0000000001
+    let reduced = solve(Plate { damping: 0.01, ..p }, 17)
+    assert (2.0 * reduced.modes[0].amplitude - mode.amplitude).abs() < 0.0000000001
+    let center = field.samples[8 * 17 + 8]
+    assert center.im < -0.999
+    assert (center.im.to_f64() * field.peak + mode.amplitude).abs() < 0.000001
+}
+
+test "mirrored opposing loads select the second horizontal mode and bisect the plate" {
+    let p = Plate { hz: 75.88548552, ax: 0.25, ay: 0.5, bx: 0.75, by: 0.5, gain: 1.0, phase: 180.0, ..Plate.new() }
+    let field = solve(p, 17)
+    let strongest = field.modes[0]
+    assert strongest.m == 2 && strongest.n == 1
+    assert field.samples[8 * 17 + 4].im < -0.999
+    assert field.samples[8 * 17 + 12].im > 0.999
+    for y in 0..17 {
+        for x in 0..17 {
+            let a = field.samples[y * 17 + x]
+            let b = field.samples[y * 17 + 16 - x]
+            assert (a.re + b.re).abs() < 0.000001
+            assert (a.im + b.im).abs() < 0.000001
+            if x == 0 || y == 0 || x == 16 || y == 16 {
+                assert a.re == 0.0 && a.im == 0.0
+            }
+        }
+    }
+}
+
+test "equal and opposite coincident drivers leave no field to normalize" {
+    let p = Plate { ax: 0.23, ay: 0.74, bx: 0.23, by: 0.74, gain: 1.0, phase: 180.0, ..Plate.new() }
+    let cancelled = solve(p, 17)
+    assert cancelled.peak == 0.0
+    assert cancelled.modes[0].amplitude == 0.0
+    for z in cancelled.samples { assert z.re == 0.0 && z.im == 0.0 }
+    let single = solve(Plate { gain: 0.0, ..p.clone() }, 17)
+    let doubled = solve(Plate { phase: 0.0, ..p }, 17)
+    assert single.peak > 0.0
+    assert (doubled.peak / single.peak - 2.0).abs() < 0.0000001
+}
+
+test "off-axis drivers match a direct 14 by 14 polar modal sum" {
+    let p = Plate {
+        aspect: 1.25, hz: 724.7, damping: 0.006
+        ax: 0.31, ay: 0.68, bx: 0.78, by: 0.29, gain: 0.73, phase: 72.0
+    }
+    let field = solve(p, 17)
+    assert (field.peak - 0.000027849282658).abs() < 0.000000000001
+    let z = field.samples[10 * 17 + 5]
+    assert (z.re.to_f64() * field.peak - 0.0000026532110).abs() < 0.000000000001
+    assert (z.im.to_f64() * field.peak + 0.0000007665665).abs() < 0.000000000001
+}
+
+test "tuning across geometry and damping extremes keeps normalized samples finite" {
+    for aspect in [1.0f64, 1.5] {
+        for damping in [0.001f64, 0.05] {
+            for hz in [25.0f64, 440.0, 1123.10518576, 1800.0] {
+                let field = solve(Plate { aspect, damping, hz, ..Plate.new() }, 17)
+                assert field.peak > 0.0 && field.peak.is_finite()
+                let largest = 0.0f32
+                for z in field.samples {
+                    let power = z.re * z.re + z.im * z.im
+                    assert power <= 1.000001
+                    largest = std.f32.max(largest, power)
+                }
+                assert largest > 0.999999
+                for i in 1..field.modes.len() {
+                    assert field.modes[i - 1].amplitude >= field.modes[i].amplitude
+                }
+            }
+        }
+    }
+}
+
+test "response sweep equals spatial RMS of the complex field" {
+    let p = Plate { ax: 0.33, gain: 0.72, phase: 104.0, ..Plate.new() }
+    let hz: Vec<f64> = [30.354, 131.0, 439.7, 1123.1]
+    let curve = rms(p, hz)
+    for i in 0..hz.len() {
+        let field = solve(Plate { hz: hz[i], ..p.clone() }, 33)
+        let power = 0.0
+        for z in field.samples { power += (z.re * z.re + z.im * z.im).to_f64() }
+        let measured = field.peak * (power / 1024.0).sqrt()
+        assert (curve[i] / measured - 1.0).abs() < 0.000001
+    }
+}

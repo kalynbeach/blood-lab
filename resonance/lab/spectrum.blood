@@ -1,0 +1,68 @@
+namespace lab
+
+const BINS: u64 = 320
+
+fn spectrum(p: waves.Plate) -> Vec<Point> {
+    let frequencies: Vec<f64> = Vec.with_capacity(BINS + 1 + waves.ORDER * waves.ORDER)
+    for i in 0..=BINS { frequencies.push(25.0 + 1775.0 * i.to_f64() / BINS.to_f64()) }
+    for m in 1..=waves.ORDER {
+        for n in 1..=waves.ORDER {
+            let hz = waves.frequency(p.aspect, m, n)
+            if hz >= 25.0 && hz <= 1800.0 { frequencies.push(hz) }
+            let offset = hz * p.damping
+            while offset > 0.0 && offset < 1775.0 / BINS.to_f64() {
+                if hz - offset > 25.0 && hz - offset < 1800.0 { frequencies.push(hz - offset) }
+                if hz + offset > 25.0 && hz + offset < 1800.0 { frequencies.push(hz + offset) }
+                offset *= 2.0
+            }
+        }
+    }
+    frequencies.sort_by { a, b =>
+        if a < b { .Less } else if a > b { .Greater } else { .Equal }
+    }
+    let levels = waves.rms(p, frequencies)
+    let top = 0.0
+    for b in levels { top = std.f64.max(top, b) }
+    let points: Vec<Point> = Vec.with_capacity(levels.len())
+    for i in 0..levels.len() {
+        if i > 0 && frequencies[i] == frequencies[i - 1] { continue }
+        let y = if levels[i] > 0.0 { (1.0 + 0.25 * (levels[i] / top).log10()).clamp(0.0, 1.0) } else { 0.0 }
+        points.push(Point { x: ((frequencies[i] - 25.0) / 1775.0).to_f32(), y: y.to_f32() })
+    }
+    points
+}
+
+fn ruler(mut f: Frame, a: App, b: Rect) {
+    let y = b.y + b.h - 20.0
+    let x = b.x
+    f.rect(x, b.y, b.w, y - b.y, BLACK)
+    for i in 0..=18 {
+        let hz = i.to_f32() * 100.0
+        let u = if i == 0 { x } else { x + b.w * (hz - 25.0) / 1775.0 }
+        f.rect(u.round(), b.y, 1.0, y - b.y, "#20262d")
+        if i % 2 == 0 { f.text(u, y + 12.0, if i == 0 { "25" } else { "${i * 100}" }, 10.0, SUB, 2.0, if i == 0 { 0.0 } else if i == 18 { 2.0 } else { 1.0 }) }
+    }
+    let height = y - b.y - 3.0
+    for i in 1..a.trace.len() {
+        let left = a.trace[i - 1]
+        let right = a.trace[i]
+        f.line(x + left.x * b.w, y - left.y * height, x + right.x * b.w, y - right.y * height, "#8da9ba", 1.3)
+    }
+    let pin = x + b.w * control_value(a.study.plate, .Tune, a.study.lift).to_f32()
+    f.rect(pin - 1.0, b.y - 2.0, 2.0, y - b.y + 6.0, GOLD)
+    f.rect(pin - 4.0, b.y - 3.0, 8.0, 5.0, GOLD)
+}
+
+fn mode_row(mut f: Frame, a: App, b: Rect, i: u64) {
+    let m = a.field.modes[i]
+    let y = b.y + b.h * 0.5
+    let enabled = selectable(a, .Mode(i))
+    if enabled && a.hover == .Mode(i) { f.rect(b.x, b.y, b.w, b.h, "#242a31", 3.0) }
+    let valid = m.amplitude > 0.0
+    let level = if valid { (m.amplitude / a.field.modes[0].amplitude).to_f32() } else { 0.0f32 }
+    let c = if !enabled { "#858c94" } else if i == 0 { GOLD } else { SUB }
+    f.text(b.x + 2.0, y, if valid { "(${m.m},${m.n})" } else { "—" }, 12.0, if valid { LIT } else { SUB }, 2.0)
+    f.rect(b.x + 65.0, y - 2.0, 105.0, 4.0, LINE)
+    f.rect(b.x + 65.0, y - 2.0, level * 105.0, 4.0, c)
+    if valid { f.text(b.x + b.w - 2.0, y, "${frequency_text(m.hz)} Hz", 12.0, c, 2.0, 2.0) }
+}

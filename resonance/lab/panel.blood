@@ -1,0 +1,145 @@
+namespace lab
+
+priv fn marker(mut f: Frame, c: Camera, x: f64, y: f64, tag: str, color: str, selected: bool) {
+    let p = c.project(x.to_f32(), y.to_f32(), 0.0)
+    f.ring(p.x, p.y, 8.0, BLACK, 3.5)
+    f.ring(p.x, p.y, 8.0, color, if selected { 2.0 } else { 1.0 })
+    f.ring(p.x, p.y, 2.0, color)
+    let label = if x < 0.94 { p.x + 16.0 } else { p.x - 16.0 }
+    f.rect(label - 6.0, p.y - 19.0, 13.0, 14.0, BLACK, 2.0)
+    f.text(label, p.y - 12.0, tag, 10.0, color, 3.0, 1.0)
+}
+
+priv fn specimen(mut f: Frame, a: App, c: Camera) {
+    let p: view waves.Plate = a.study.plate
+    let right = rail(a) - 24.0
+    let mode = if !a.study.spatial && a.study.tilt > 0.0 { "Select Plan to flatten" } else if a.study.spatial { "Drag to rotate" } else if a.second { "Drag to place B" } else { "Drag to place A" }
+    f.text(24.0, 74.0, "400 × ${decimal(400.0 / p.aspect, 0)} × 1 mm    ALUMINUM", 11.0, SUB, 2.0)
+    f.text(right, 74.0, mode, 12.0, TEXT, 0.0, 2.0)
+    if a.study.tilt == 0.0 {
+        let l = c.cx - c.width * 0.5
+        let t = c.cy - c.height * 0.5
+        for i in 0..=10 {
+            let u = i.to_f32() * 0.1
+            let x = l + c.width * u
+            let y = t + c.height * u
+            let len: f32 = if i % 5 == 0 { 8.0 } else { 3.0 }
+            f.rect(x, t - len - 4.0, 1.0, len, "#59636e")
+            f.rect(x, t + c.height + 4.0, 1.0, len, "#59636e")
+            f.rect(l - len - 4.0, y, len, 1.0, "#59636e")
+            f.rect(l + c.width + 4.0, y, len, 1.0, "#59636e")
+        }
+        marker(mut f, c, p.ax, p.ay, "A", GOLD, !a.second)
+        if p.gain > 0.0 || a.second { marker(mut f, c, p.bx, p.by, "B", ICE, a.second) }
+    }
+    let mode_text = if a.field.peak == 0.0 { "Drivers cancel" } else if a.study.grains { "48,000 grains" } else { "± displacement" }
+    let y = a.h - 158.0
+    f.text(24.0, y, mode_text, 11.0, if a.field.peak == 0.0 { GOLD } else { SUB }, 2.0)
+    let phase = decimal(cycle(a.study).to_f64() * 1.5)
+    f.text(right, y, "φ $phase°", 11.0, if a.hover is .Clock { GOLD } else { TEXT }, 2.0, 2.0)
+}
+
+priv fn chrome(mut f: Frame, a: App) {
+    let x = rail(a)
+    f.rect(0.0, 0.0, a.w, 55.0, "#111419")
+    f.rect(0.0, 55.0, a.w, 1.0, LINE)
+    for i in 0..3 { f.ring(34.0, 28.0, 3.0 + i.to_f32() * 4.0, GOLD, 1.5) }
+    f.text(56.0, 28.0, "Resonance", 20.0, LIT, 1.0)
+    f.rect(185.0, 18.0, 1.0, 20.0, LINE)
+    f.text(203.0, 29.0, "PLATE LAB", 11.0, SUB, 3.0)
+    if !a.notice.is_empty() { f.text(a.w - 359.0, 28.0, a.notice, 12.0, GOLD, 0.0, 2.0) }
+    f.rect(x, 56.0, a.w - x, a.h - 56.0, PANEL)
+    f.rect(x, 56.0, 1.0, a.h - 56.0, LINE)
+    let u = (a.h - 56.0) / 624.0
+    let l = x + 22.0
+    let r = a.w - 22.0
+    for i in [61.0f32, 358.0, 491.0, 567.0] { f.rect(x, (56.0 + i * u).round(), a.w - x, 1.0, LINE) }
+    f.text(l, 56.0 + 75.0 * u, "EXCITATION", 11.0, SUB, 3.0)
+    f.text(r, 56.0 + 75.0 * u, "x, y", 11.0, SUB, 2.0, 2.0)
+    f.text(l, 56.0 + 375.0 * u, "MODES", 11.0, SUB, 3.0)
+    f.text(r, 56.0 + 375.0 * u, "Peak  ${decimal(a.field.peak * 1000000.0, 2)} µm/N", 11.0, TEXT, 2.0, 2.0)
+    f.text(l, 56.0 + 393.0 * u, "sin(mπx) sin(nπy)", 11.0, SUB, 2.0)
+    f.text(r, 56.0 + 393.0 * u, "Natural Hz", 11.0, SUB, 2.0, 2.0)
+    f.text(l, 56.0 + 511.0 * u, "STUDIES", 11.0, SUB, 3.0)
+    f.text(r, 56.0 + 511.0 * u, "1 – 4", 11.0, SUB, 2.0, 2.0)
+    f.text(l, 56.0 + 577.0 * u + 15.0, "Seed   ${a.study.seed}", 12.0, TEXT, 2.0)
+    f.rect(0.0, a.h - 145.0, x, 145.0, "#101318")
+    f.rect(0.0, a.h - 145.0, x, 1.0, LINE)
+    if x > 800.0 {
+        let phase = cycle(a.study).to_f32() * std.f32.TAU / 240.0
+        let cx = x - 366.0
+        let cy = a.h - 115.0
+        f.ring(cx, cy, 12.0, "#45505b", 1.0)
+        f.line(cx, cy, cx + 12.0 * phase.sin(), cy - 12.0 * phase.cos(), GOLD, 1.5)
+        f.text(cx + 21.0, cy, if a.playing { "RUNNING" } else { "PAUSED" }, 11.0, TEXT, 2.0)
+    }
+}
+
+priv fn guide(mut f: Frame, a: App) {
+    let x = (a.w - 660.0) * 0.5
+    let y = (a.h - 544.0) * 0.5
+    f.rect(x - 1.0, y - 1.0, 662.0, 546.0, "#58616c", 9.0)
+    f.rect(x, y, 660.0, 544.0, "#14191f", 8.0)
+    f.text(x + 30.0, y + 36.0, "Reading the plate", 22.0, LIT, 1.0)
+    f.text(x + 630.0, y + 36.0, "Esc or click to close", 12.0, SUB, 0.0, 2.0)
+    let notes: Vec<str> = [
+        "Drag the frequency or trace. The curve shows relative response across the plate."
+        "Select a mode to tune to it. Its numbers count half waves along x and y."
+        "Drag A on the plate. Add B, then vary B’s phase to reinforce or cancel motion."
+        "The four edges are simply supported. Changing the aspect shortens the plate."
+        "Field shows normalized displacement. Blue rises, copper falls. Height is exaggerated."
+        "Grains follow a stylized path to low vibration. Scatter to watch them settle again."
+        "Drag φ to scrub one cycle. At 1×, a steady-state cycle takes four seconds on screen."
+        "Save records this frame. Open restores it paused. PNG exports just the plate."
+    ]
+    for i in 0..notes.len() { f.text(x + 30.0, y + 84.0 + i.to_f32() * 28.0, notes[i], 14.0, TEXT) }
+    f.rect(x + 30.0, y + 311.0, 600.0, 1.0, LINE)
+    let keys: Vec<str> = ["Space   /   .", "R   /   N", "V   /   G", "1 – 4", "Tab   /   Enter", "Arrows", "⌘ or Ctrl + S, O, E"]
+    let actions: Vec<str> = ["Play or pause   /   Step one frame", "Scatter   /   Change seed", "Plan or spatial   /   Grains or field", "Load a study", "Focus a control   /   Activate it", "Adjust • Shift for coarse, Alt for 0.1 Hz", "Save, open, export a 3200 × 3200 PNG"]
+    for i in 0..keys.len() {
+        let top = y + 339.0 + i.to_f32() * 28.0
+        f.text(x + 30.0, top, keys[i], 13.0, GOLD, 2.0)
+        f.text(x + 242.0, top, actions[i], 14.0, TEXT)
+    }
+}
+
+fn panel(mut f: Frame, a: App, c: Camera) {
+    chrome(mut f, a)
+    specimen(mut f, a, c)
+    for h in controls(a) {
+        match h.id {
+            .Tune => ruler(mut f, a, h.box)
+            .Dial => {
+                let col = if a.hover is .Dial { LIT } else { GOLD }
+                f.text(25.0, a.h - 115.0, frequency_text(a.study.plate.hz), 35.0, col, 2.0)
+                f.text(197.0, a.h - 110.0, "Hz", 15.0, SUB, 2.0, 2.0)
+            }
+            .Gain | .Phase | .Aspect | .Damping | .Lift => slider(mut f, a, h)
+            .Mode(i) => mode_row(mut f, a, h.box, i)
+            .Plate | .Clock => {}
+            _ => button(mut f, a, h)
+        }
+        if a.focus == h.id { f.outline(h.box, ICE) }
+    }
+    let id = if a.drag is .Some(d) { d.id } else { a.hover }
+    f.cursor = match id {
+        .None => "default"
+        .Plate => if a.study.spatial { if a.drag.is_some() { "grabbing" } else { "grab" } } else { "crosshair" }
+        .Tune | .Dial | .Clock | .Gain | .Phase | .Aspect | .Damping | .Lift => "ew-resize"
+        _ => "pointer"
+    }
+    let transport = if a.playing { "Playing" } else { "Paused" }
+    let view = if a.study.spatial { "Spatial" } else { "Plan" }
+    let layer = if a.study.grains { "Grains" } else { "Field" }
+    let focus = match a.focus {
+        .None => ""
+        .Tune | .Dial | .A | .B | .Gain | .Phase | .Aspect | .Lift | .Damping | .Rate | .Clock =>
+            " ${control_name(a.focus)} ${readout(a, a.focus)}."
+        .Play | .Sweep => " ${readout(a, a.focus)}."
+        .Mode(i) => " Mode ${i + 1}, ${frequency_text(a.field.modes[i].hz)} Hz."
+        _ => " ${control_name(a.focus)}."
+    }
+    f.status = "Resonance. $transport. ${readout(a, .Tune)}. $view. $layer.$focus ${a.notice}"
+    if a.field.peak == 0.0 { f.status.push(" Drivers cancel.") }
+    if a.help { guide(mut f, a); f.status = "Reading the plate. Escape to close." }
+}

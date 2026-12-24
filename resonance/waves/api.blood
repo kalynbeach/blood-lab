@@ -1,0 +1,160 @@
+namespace waves
+
+@derive(std.Json)
+pub struct Plate {
+    pub aspect: f64
+    pub hz: f64
+    pub damping: f64
+    pub ax: f64
+    pub ay: f64
+    pub bx: f64
+    pub by: f64
+    pub gain: f64
+    pub phase: f64
+}
+
+pub fn Plate.new() -> Plate {
+    Plate {
+        aspect: 1.0, hz: 440.0, damping: 0.005
+        ax: 0.37, ay: 0.41, bx: 0.63, by: 0.59, gain: 0.0, phase: 0.0
+    }
+}
+
+@derive(Copy)
+pub struct Sample { pub re: f32, pub im: f32 }
+
+@derive(Copy)
+pub struct Mode { pub m: u64, pub n: u64, pub hz: f64, pub amplitude: f64 }
+
+pub struct Field {
+    pub samples: Vec<Sample>
+    pub peak: f64
+    pub modes: Vec<Mode>
+}
+
+pub const ORDER: u64 = 14
+pub const WIDTH: f64 = 0.4
+pub const THICKNESS: f64 = 0.001
+priv const DENSITY: f64 = 2700.0
+priv const MODULUS: f64 = 69000000000.0
+priv const POISSON: f64 = 0.33
+
+pub fn frequency(aspect: f64, m: u64, n: u64) -> f64 {
+    let rigidity = MODULUS * THICKNESS * THICKNESS * THICKNESS / (12.0 * (1.0 - POISSON * POISSON))
+    let bend = (rigidity / (DENSITY * THICKNESS)).sqrt()
+    let x = m.to_f64() / WIDTH
+    let y = n.to_f64() * aspect / WIDTH
+    std.f64.HALF_PI * bend * (x * x + y * y)
+}
+
+@derive(Copy)
+priv struct Phasor { re: f64 = 0.0, im: f64 = 0.0 }
+
+priv fn Phasor.power(z: Phasor) -> f64 { z.re * z.re + z.im * z.im }
+
+priv fn sine(half_turns: f64) -> f64 {
+    if half_turns == half_turns.round() { return 0.0 }
+    (std.f64.PI * half_turns).sin()
+}
+
+priv fn basis(t: f64, order: u64) -> f64 { sine(t * order.to_f64()) }
+
+@derive(Copy)
+priv struct Drive { m: u64, n: u64, hz: f64, natural: f64, force: Phasor }
+
+priv fn drivers(p: Plate) -> Vec<Drive> {
+    let mass = DENSITY * THICKNESS * WIDTH * WIDTH / (4.0 * p.aspect)
+    let b = Phasor { re: p.gain * sine(p.phase / 180.0 + 0.5), im: p.gain * sine(p.phase / 180.0) }
+    let loads: Vec<Drive> = Vec.with_capacity(ORDER * ORDER)
+    for m in 1..=ORDER {
+        for n in 1..=ORDER {
+            let hz = frequency(p.aspect, m, n)
+            let coupling = basis(p.bx, m) * basis(p.by, n)
+            let force = Phasor {
+                re: (basis(p.ax, m) * basis(p.ay, n) + b.re * coupling) / mass
+                im: b.im * coupling / mass
+            }
+            loads.push(Drive { m, n, hz, natural: std.f64.TAU * hz, force })
+        }
+    }
+    loads
+}
+
+priv fn impedance(load: Drive, drive: f64, damping: f64) -> Phasor {
+    Phasor {
+        re: load.natural * load.natural - drive * drive
+        im: 2.0 * damping * load.natural * drive
+    }
+}
+
+pub fn rms(p: Plate, frequencies: [f64]) -> Vec<f64> requires p.aspect > 0.0 && p.damping > 0.0 {
+    let loads = drivers(p)
+    let levels: Vec<f64> = Vec.with_capacity(frequencies.len())
+    for hz in frequencies {
+        let power = 0.0
+        for load in loads {
+            let z = impedance(load, std.f64.TAU * hz, p.damping)
+            power += load.force.power() / z.power()
+        }
+        levels.push(power.sqrt() * 0.5)
+    }
+    levels
+}
+
+priv fn response(p: Plate, mut modes: Vec<Mode>) -> Vec<Phasor> {
+    let coefficients: Vec<Phasor> = Vec.with_capacity(ORDER * ORDER)
+    for load in drivers(p) {
+        let z = impedance(load, std.f64.TAU * p.hz, p.damping)
+        let force = load.force
+        let v = Phasor {
+            re: (force.re * z.re + force.im * z.im) / z.power()
+            im: (force.im * z.re - force.re * z.im) / z.power()
+        }
+        coefficients.push(v)
+        modes.push(Mode { m: load.m, n: load.n, hz: load.hz, amplitude: v.power().sqrt() })
+    }
+    modes.sort_by { a, b =>
+        if a.amplitude > b.amplitude { .Less }
+        else if a.amplitude < b.amplitude { .Greater }
+        else { .Equal }
+    }
+    coefficients
+}
+
+priv fn project(weights: [Phasor], sines: [f64]) -> Phasor {
+    let z = Phasor {}
+    for i in 0..ORDER {
+        z.re += weights[i].re * sines[i]
+        z.im += weights[i].im * sines[i]
+    }
+    z
+}
+
+pub fn solve(p: Plate, side: u64) -> Field requires side >= 2 && p.aspect > 0.0 && p.damping > 0.0 {
+    let modes: Vec<Mode> = Vec.with_capacity(ORDER * ORDER)
+    let coefficients = response(p, mut modes)
+    let sines: Vec<f64> = Vec.with_capacity(side * ORDER)
+    for i in 0..side {
+        let t = i.to_f64() / (side - 1).to_f64()
+        for k in 1..=ORDER { sines.push(basis(t, k)) }
+    }
+    let row: Vec<Phasor> = Vec.with_capacity(ORDER)
+    let grid: Vec<Phasor> = Vec.with_capacity(side * side)
+    let max_power = 0.0
+    for y in 0..side {
+        row.clear()
+        let vertical = sines.view_of()[y * ORDER..(y + 1) * ORDER]
+        for m in 0..ORDER {
+            row.push(project(coefficients.view_of()[m * ORDER..(m + 1) * ORDER], vertical))
+        }
+        for x in 0..side {
+            let z = project(row, sines.view_of()[x * ORDER..(x + 1) * ORDER])
+            max_power = std.f64.max(max_power, z.power())
+            grid.push(z)
+        }
+    }
+    let peak = max_power.sqrt()
+    let scale = if peak > 0.0 { 1.0 / peak } else { 0.0 }
+    let samples = [Sample { re: (z.re * scale).to_f32(), im: (z.im * scale).to_f32() } for z in grid]
+    Field { samples, peak, modes }
+}
