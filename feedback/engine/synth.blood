@@ -10,6 +10,7 @@ pub struct Synth {
     priv phase_b: f64 = 0.0
     priv elapsed: f64 = 0.0
     priv credit: f64 = 0.0
+    priv steps: u32 = 0
     priv pending: Pass = .Seed
     pub paused: bool = false
 }
@@ -22,6 +23,7 @@ priv fn Synth.restart(mut s: Synth) {
     s.phase_a = 0.0
     s.phase_b = 0.0
     s.elapsed = 0.0
+    s.steps = 0
     s.credit = 0.0
     s.pending = .Seed
 }
@@ -60,6 +62,7 @@ pub fn Synth.route(mut s: Synth, channel: u64, route: Route) -> bool {
 }
 
 pub fn Synth.clear(mut s: Synth) {
+    s.steps = 0
     s.credit = 0.0
     s.pending = .Clear
 }
@@ -73,15 +76,16 @@ pub fn Synth.refresh(mut s: Synth) { s.restart() }
 
 pub fn Synth.step(mut s: Synth) {
     s.paused = true
-    if s.pending == .Hold { s.pending = .Draw }
+    s.steps = std.num.min(8, s.steps + 1)
 }
 
 pub fn Synth.due(mut s: Synth, seconds: f64) -> u32 {
-    if s.pending != .Hold { return 1 }
+    if s.pending != .Hold { return 1 + s.steps }
+    if s.steps > 0 { return s.steps }
     if s.paused || !seconds.is_finite() || seconds <= 0.0 { return 0 }
-    s.credit = std.num.min(2.0, s.credit + seconds * 60.0)
-    let count = s.credit.floor()
-    s.credit -= count
+    s.credit += std.num.min(2.0, seconds * 60.0)
+    let count = std.num.min(2.0, (s.credit + 0.000000001).floor())
+    s.credit = std.num.max(0.0, s.credit - count)
     count.to_u32()
 }
 
@@ -94,6 +98,7 @@ pub const WORDS: u64 = 24
 pub fn Synth.render(mut s: Synth, mut out: [f32]) -> Pass {
     if out.len() < WORDS { return .Hold }
     let pass = s.pending
+    if pass == .Hold && s.steps > 0 { s.steps -= 1 }
     s.pending = .Hold
     if pass == .Clear { return .Clear }
     if pass != .Seed {

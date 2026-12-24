@@ -63,3 +63,41 @@ test "a paused transport accepts a single step, clear, or new seed without catch
     assert s.due(1.0 / 120.0) == 1
     assert s.due(70.0) == 2
 }
+
+test "uneven callbacks preserve fractional ticks up to the two-frame catch-up limit" {
+    let s = Synth.new()
+    let out = Vec.filled<f32>(WORDS, 0.0)
+    let _ = s.render(mut out)
+    let frames: u32 = 0
+    for i in 0..32 {
+        let count = s.due(1.0 / 32.0)
+        for j in 0..count.to_u64() { let _ = s.render(mut out) }
+        frames += count
+    }
+    assert frames == 60
+    assert out[10] == 1.0
+}
+
+test "a clear and rapid steps before the next display callback are ordered" {
+    let s = Synth.new()
+    let out = Vec.filled<f32>(WORDS, 0.0)
+    let _ = s.render(mut out)
+    s.clear()
+    s.step()
+    s.step()
+    assert s.due(0.0) == 3
+    assert s.render(mut out) == .Clear
+    assert s.render(mut out) == .Draw
+    assert s.render(mut out) == .Draw
+    assert s.due(1.0) == 0
+}
+
+test "subframe rounding does not push a two-tick callback over budget" {
+    let s = Synth.new()
+    let out = Vec.filled<f32>(WORDS, 0.0)
+    let _ = s.render(mut out)
+    let draws: u32 = 0
+    for i in 0..5 { draws += s.due(0.01) }
+    assert draws == 3
+    assert s.due(1.0 / 30.0) == 2
+}
