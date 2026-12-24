@@ -14,21 +14,29 @@ priv fn seek_phase(mut a: App, steps: i64) {
     a.study.offset = ((steps % 240 + 480 - (a.study.ticks % 240).to_i64()) % 240).to_u64()
 }
 
-priv fn advance(mut a: App, dt: f32) {
+priv fn advance(mut a: App, dt: f64) {
     if a.transitioning {
-        let step = 3.0 * dt
+        let step = 3.0 * dt.to_f32()
         a.study.tilt = (a.study.tilt + (if a.study.spatial { step } else { -step })).clamp(0.0, 1.0)
-        a.transitioning = a.study.tilt != (if a.study.spatial { 1.0 } else { 0.0 })
+        let target: f32 = if a.study.spatial { 1.0 } else { 0.0 }
+        a.transitioning = (a.study.tilt - target).abs() > 1e-6
+        if !a.transitioning { a.study.tilt = target }
     }
     if !a.playing { return }
     let rate: f64 = match a.study.rate { 0 => 15.0, 1 => 60.0, _ => 120.0 }
-    a.fraction += rate * dt.to_f64()
-    let ticks = a.fraction.floor().to_u64()
-    a.fraction -= ticks.to_f64()
-    tick(mut a, ticks)
-    if a.sweeping && ticks > 0 {
-        tune(mut a, a.study.plate.hz + ticks.to_f64() * 0.2)
-        if a.study.plate.hz == 1800.0 { a.sweeping = false; a.playing = false }
+    a.fraction += rate * dt
+    let ticks = (a.fraction + 1e-9).floor().to_u64()
+    a.fraction = std.f64.max(0.0, a.fraction - ticks.to_f64())
+    if !a.sweeping { tick(mut a, ticks); return }
+    for _ in 0..ticks {
+        tick(mut a, 1)
+        tune(mut a, a.study.plate.hz + 0.2)
+        if a.study.plate.hz == 1800.0 {
+            a.sweeping = false
+            a.playing = false
+            a.fraction = 0.0
+            break
+        }
     }
 }
 
@@ -49,7 +57,7 @@ priv fn adjacent(mut a: App, up: bool) {
     for m in 1..=waves.ORDER {
         for n in 1..=waves.ORDER {
             let f = waves.frequency(a.study.plate.aspect, m, n)
-            if f > 1800.0 || f < 25.0 { continue }
+            if f > 1800.0 || f < 25.0 || (f - hz).abs() < 1e-9 { continue }
             if (up && f > hz && f < best) || (!up && f < hz && f > best) { best = f }
         }
     }
@@ -69,7 +77,7 @@ priv fn activate(mut a: App, id: Control) -> u32 {
         .Save => return 1
         .Export => return 3
         .Help => { a.help = !a.help; a.focus = .None }
-        .Play => { a.playing = !a.playing; a.sweeping = false }
+        .Play => { a.playing = !a.playing; a.sweeping = false; a.fraction = 0.0 }
         .Step => { a.playing = false; a.sweeping = false; tick(mut a, 1); a.fraction = 0.0 }
         .Rate => a.study.rate = (a.study.rate + 1) % 3
         .Reset | .Seed => {
@@ -83,6 +91,7 @@ priv fn activate(mut a: App, id: Control) -> u32 {
         .Sweep => {
             a.sweeping = !a.sweeping
             a.playing = a.sweeping
+            a.fraction = 0.0
             if a.sweeping && a.study.plate.hz >= 1800.0 { tune(mut a, 25.0) }
         }
         .Prev | .Next => { a.sweeping = false; adjacent(mut a, id is .Next) }
@@ -204,10 +213,14 @@ priv fn pointer(mut a: App, kind: u32, x: f32, y: f32, mods: u32) -> u32 {
         }
     }
     if a.drag is .Some(d) {
+        if kind != 3 || x != a.last_drag.x || (d.id is .Plate && y != a.last_drag.y) {
+            drag(mut a, d, x, y, mods)
+            a.last_drag = Point { x, y }
+        }
         if kind == 3 {
             a.drag = .None
             if h.id == d.id { return activate(mut a, d.id) }
-        } else { drag(mut a, d, x, y, mods) }
+        }
     }
     0
 }
@@ -256,8 +269,9 @@ priv fn nudge(mut a: App, id: Control, code: u32, mods: u32) {
 }
 
 priv fn key(mut a: App, code: u32, mods: u32) -> u32 {
+    a.drag = .None
     a.notice = ""
-    if code == 27 { a.help = false; a.focus = .None; a.drag = .None; return 0 }
+    if code == 27 { a.help = false; a.focus = .None; return 0 }
     if mods & 2 != 0 {
         a.help = false
         return match code { 83 => 1, 79 => 2, 69 => 3, _ => 0 }
@@ -275,10 +289,17 @@ priv fn key(mut a: App, code: u32, mods: u32) -> u32 {
     activate(mut a, id)
 }
 
-pub fn event(mut a: App, kind: u32, x: f32, y: f32, mods: u32) -> u32 {
+pub fn event(mut a: App, kind: u32, value: f64, y: f32, mods: u32) -> u32 {
+    let x = value.to_f32()
     if !x.is_finite() || !y.is_finite() { return 0 }
     match kind {
-        0 => { a.w = std.f32.max(960.0, x); a.h = std.f32.max(680.0, y) }
+        0 => {
+            let width = std.f32.max(960.0, x)
+            let height = std.f32.max(680.0, y)
+            if a.w != width || a.h != height { a.drag = .None; a.hover = .None }
+            a.w = width
+            a.h = height
+        }
         1 | 2 | 3 => return pointer(mut a, kind, x, y, mods)
         4 => return key(mut a, x.to_u32_sat(), mods)
         5 => if !a.help && a.hover is .Tune | .Dial | .Clock | .Gain | .Phase | .Aspect | .Damping | .Lift {
@@ -289,7 +310,7 @@ pub fn event(mut a: App, kind: u32, x: f32, y: f32, mods: u32) -> u32 {
                 a.wheel += if down { -20.0 } else { 20.0 }
             }
         }
-        6 => advance(mut a, x.clamp(0.0, 0.1))
+        6 => advance(mut a, value.clamp(0.0, 0.1))
         7 => {
             a.reduced = x > 0.0
             if a.reduced { a.sweeping = false; a.playing = false; spatial(mut a, a.study.spatial) }

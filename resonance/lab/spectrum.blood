@@ -9,6 +9,12 @@ fn spectrum(p: waves.Plate) -> Vec<Point> {
         for n in 1..=waves.ORDER {
             let hz = waves.frequency(p.aspect, m, n)
             if hz >= 25.0 && hz <= 1800.0 { frequencies.push(hz) }
+            let offset = hz * p.damping
+            while offset > 0.0 && offset < 1775.0 / BINS.to_f64() {
+                if hz - offset > 25.0 && hz - offset < 1800.0 { frequencies.push(hz - offset) }
+                if hz + offset > 25.0 && hz + offset < 1800.0 { frequencies.push(hz + offset) }
+                offset *= 2.0
+            }
         }
     }
     frequencies.sort_by { a, b =>

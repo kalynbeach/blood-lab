@@ -35,7 +35,9 @@ The HTML file works offline in a desktop browser with WebGL 2. To serve the same
 
 The four edges of the 400 mm wide aluminum plate are simply supported. Changing the aspect ratio shortens the plate. **Damping** is the fraction of critical damping for each mode. A is the reference force. B's strength is relative to A and its phase is a lead at the same frequency.
 
-The graph shows the spatial RMS response on a relative decibel scale. Its marker follows the drive. The chevrons jump to neighboring natural frequencies, including modes that the chosen drivers cannot excite. The strongest three contributions appear under **Modes**. Their bars are relative to the strongest coefficient. Click an in-range row to tune to its unrounded frequency. **Peak** is the largest sampled response amplitude per newton at A.
+The graph shows the spatial RMS response on a relative decibel scale. Its marker follows the drive. The chevrons jump to neighboring natural frequencies, including modes that the chosen drivers cannot excite. The strongest three contributions appear under **Modes**. Their bars are relative to the strongest coefficient. **Peak** is the largest sampled response amplitude per newton at A.
+
+Sweep advances 0.2 Hz per tick and stops at 1800 Hz. Start it again to wrap to 25 Hz. A narrow resonance can fall between steps, especially at low damping. Click a mode row or use the chevrons to tune to the unrounded natural frequency. Try the first mode at 0.10% damping and compare its peak with the response at 30.4 Hz.
 
 The [Blood solver](waves/README.md) sums 196 complex plate modes at steady state. Each sweep step solves a new equilibrium. The model omits ring-down, support compliance and the mass of the grains. It cannot predict a free-edged, center-clamped plate.
 

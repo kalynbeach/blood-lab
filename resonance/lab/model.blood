@@ -31,6 +31,7 @@ pub struct App {
     hover: Control = .None
     wheel: f32 = 0.0
     drag: Option<Hit> = .None
+    last_drag: Point = Point { x: 0.0, y: 0.0 }
     origin: f32 = 0.0
     base: f64 = 0.0
     second: bool = false

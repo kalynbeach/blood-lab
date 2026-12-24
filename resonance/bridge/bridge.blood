@@ -11,7 +11,7 @@ pub fn close(handle: u64) {
 }
 
 @export("rs_event")
-pub fn event(handle: u64, kind: u32, x: f32, y: f32, mods: u32) -> u32 {
+pub fn event(handle: u64, kind: u32, x: f64, y: f32, mods: u32) -> u32 {
     let app = std.hot.box_take<lab.App>(handle)
     defer { std.hot.box_put(handle, move app) }
     lab.event(mut app, kind, x, y, mods)

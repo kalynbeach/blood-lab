@@ -74,10 +74,10 @@ func proof(_ folder: URL) throws {
     try key("v")
     try key(" ")
     try key(" ", repeating: true)
-    for _ in 0..<10 { view.send(6, 0.1) }
+    for _ in 0..<50 { view.send(6, 0.02) }
     try key(" ")
     let tilted = try state()
-    guard tilted.ticks > swept.ticks else { throw Failure("Play did not advance time.") }
+    guard tilted.ticks == swept.ticks + 60 else { throw Failure("One second did not advance exactly 60 ticks.") }
     try capture("spatial")
     try key("g")
     try key(".")

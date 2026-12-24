@@ -160,7 +160,7 @@ final class Instrument: NSView {
 
     func send(_ kind: UInt32, _ x: CGFloat = 0, _ y: CGFloat = 0, _ mods: UInt32 = 0) {
         guard !choosingFile else { return }
-        let command = rs_event(renderer.handle, kind, Float(x), Float(y), mods)
+        let command = rs_event(renderer.handle, kind, Double(x), Float(y), mods)
         defer { link?.isPaused = false; choosingFile = false }
         guard command != 0, NSApp.activationPolicy() == .regular else { return }
         choosingFile = true

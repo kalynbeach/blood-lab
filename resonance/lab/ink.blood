@@ -53,7 +53,7 @@ fn active(a: App, id: Control) -> bool {
 }
 
 fn frequency_text(hz: f64) -> str {
-    decimal(hz, if hz < 100.0 { 3 } else if hz < 1000.0 { 2 } else { 1 })
+    decimal(hz, if hz < 100.0 { 3 } else { 2 })
 }
 
 fn readout(a: App, id: Control) -> str {

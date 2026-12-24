@@ -41,7 +41,7 @@ $$
 - `field.peak` is the largest magnitude of the summed complex response on the sampled grid, in m/N.
 - `field.samples[y * side + x]` holds the complex response divided by that peak. Exact cancellation returns a zero grid. At drive phase θ, the normalized displacement is `re * cos(θ) - im * sin(θ)`. A node stays at zero throughout a cycle.
 
-The model assumes small deflections. A large compliance near resonance does not imply that a real plate stays linear under a full newton. The finite mode count limits detail near point loads. The solver omits transients and grain mechanics.
+The model assumes small deflections. A large compliance near resonance does not imply that a real plate stays linear under a full newton. The finite mode count limits detail near point loads, especially away from resonances. For example, at 1450 Hz on the square plate with a central driver and 0.25% damping, the response at the driver differs from a 60 × 60 mode calculation by about 21% of that calculation’s peak. The solver omits transients and grain mechanics.
 
 See Arthur Leissa's [Vibration of Plates](https://ntrs.nasa.gov/citations/19700009156) for the natural modes. [El Khannoussi et al., equations 1–4](https://congress.cimne.com/eccomas/proceedings/compdyn2011/compdyn2011_full/160.pdf#page=3) give the supported boundary conditions and modal expansion for a distributed load. Waves uses point loads and a common damping ratio.
 
@@ -49,4 +49,4 @@ See Arthur Leissa's [Vibration of Plates](https://ntrs.nasa.gov/citations/197000
 
 `waves.rms(plate, frequencies)` returns one spatial root mean square amplitude per drive frequency, in m/N. Orthogonality of the sine modes makes the value half the square root of the sum of squared coefficient magnitudes. This describes the whole plate. A probe at one location can miss a mode when the probe lies on a node.
 
-The instrument samples a uniform frequency grid and each natural frequency in range. The graph spans 80 dB relative to the highest sampled RMS value. Its height differs from the **Peak** readout, which measures the greatest sampled displacement amplitude at the selected frequency. The horizontal position of a peak can shift slightly with damping.
+The instrument samples a uniform frequency grid and each natural frequency in range. To resolve narrow peaks it samples on either side of each mode, starting at a distance of `damping × natural frequency` and doubling that distance until it reaches the grid spacing. The graph spans 80 dB relative to the highest sampled RMS value. Its height differs from the **Peak** readout, which measures the greatest sampled displacement amplitude at the selected frequency. The horizontal position of a peak can shift slightly with damping.
