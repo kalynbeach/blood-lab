@@ -263,6 +263,7 @@ pub struct Live {
     pub cued: Option<Cue> = .None
     pub promised: Set<TrackId> = Set.new()
     pub failed: Vec<TrackId> = []
+    pub tallies: u64 = 0
 }
 
 impl bind.Pack for Live {

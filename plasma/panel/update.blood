@@ -6,13 +6,14 @@ const READING: f64 = 6.0
 fn send(mut a: App, move msg: player.Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
     let effect = reach(a, msg)
     let was = mode(a)
+    let tallies = a.player.live.tallies
     player.on(mut a.player, move msg, mut out)
     a.lit.toward(a.now, if a.player.transport is .Playing { 1.0 } else { 0.0 }, 4.3, a.reduced)
     if mode(a) != was {
         enter(mut a)
         cmds.focus(home(a))
     }
-    match effect {
+    match if a.player.live.tallies != tallies { Reach.Library } else { effect } {
         .None => ()
         .Rows => refresh(mut a)
         .Library => catch_up(mut a, mut cmds)

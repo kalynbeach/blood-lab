@@ -588,6 +588,7 @@ fn count_play(mut m: Model, track: Option<TrackId>) {
     let .Some(i) = position(m, id) else { return }
     m.library.tracks[i].plays += 1
     m.library.tracks[i].played_ms = m.now_ms
+    m.live.tallies += 1
     reconcile(mut m)
 }
 
@@ -597,5 +598,6 @@ fn count_skip(mut m: Model, track: Option<TrackId>) {
     let .Some(i) = position(m, id) else { return }
     m.library.tracks[i].skips += 1
     m.library.tracks[i].skipped_ms = m.now_ms
+    m.live.tallies += 1
     reconcile(mut m)
 }

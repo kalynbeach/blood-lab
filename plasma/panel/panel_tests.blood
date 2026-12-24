@@ -246,3 +246,27 @@ test "reduced motion holds the light still and steps the playhead once a second"
     a.reduced = true
     assert !stirring(a) && position_ms(a) == 12000
 }
+
+test "an open smart playlist and its count keep up as songs are heard and skipped" {
+    let a = demo.app()
+    let never = a.player.library.lists.find { l => l.name == "Never Played" } ?? fail std.NotFound {}
+    choose_source(mut a, .List(never.id))
+    let was = a.rows.len()
+    let first = a.rows[0].track
+    demo.tell(mut a, .Player(.Start { source: a.source, rows: a.rows.clone(), at: 0 }))
+    demo.tell(mut a, .Player(.Host(.Loaded { track: first, duration_ms: 100000 })))
+    demo.tell(mut a, .Player(.Host(.Position { track: first, ms: 79000, heard_ms: 79000 })))
+    assert a.rows.len() == was && a.total == was
+    demo.tell(mut a, .Player(.Host(.Position { track: first, ms: 80000, heard_ms: 80000 })))
+    assert a.rows.len() == was - 1 && a.total == was - 1
+    assert !a.rows.any { r => r.track == first }
+    let least = player.Smart { rules: [.Number { field: .Skips, op: .Is(0) }] }
+    demo.tell(mut a, .Player(.NewSmart { name: "Never Skipped", smart: least }))
+    let kept = a.counts[a.counts.len() - 1]
+    demo.tell(mut a, .Player(.Start { source: .Music, rows: demo.app().rows, at: 0 }))
+    let next = a.player.queue.current ?? fail std.NotFound {}
+    demo.tell(mut a, .Player(.Host(.Loaded { track: next.track, duration_ms: 100000 })))
+    demo.tell(mut a, .Player(.Host(.Position { track: next.track, ms: 5000, heard_ms: 5000 })))
+    demo.tell(mut a, .Player(.Next))
+    assert a.counts[a.counts.len() - 1] == kept - 1
+}
