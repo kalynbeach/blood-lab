@@ -1,0 +1,9 @@
+Package {
+    name: "archive"
+    caps: [.Fs]
+    deps: [Dep { name: "als", source: .Path { path: "../reader" } }]
+    ffi: Ffi {
+        symbols: ["archive_files_*"]
+        macos: Link { c_sources: ["native/files.c"], libs: ["z"], frameworks: ["CoreFoundation"] }
+    }
+}

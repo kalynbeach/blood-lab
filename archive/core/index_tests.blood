@@ -1,0 +1,50 @@
+namespace archive
+
+priv fn example(files: Inventory, rel: str, abs: str) -> Usage needs { Files } {
+    let track = als.Track { id: "5", name: "Break", kind: "audio", parent: "", clips: [], devices: [], refs: [] }
+    let sample = als.Ref { relative: rel.clone(), absolute: abs.clone(), name: "Tone.wav", context: "clip:Intro" }
+    usage(files, "/Sets", "Mix/Backup/Early.als", track, sample)
+}
+
+test "a Backup copy keeps the original project base and reports conflicting absolute paths" {
+    provide { Files } {
+        let files = Inventory {}
+        let _ = files.projects.insert("Mix")
+        files.add("Mix/Samples/Tone.wav")
+        files.add("Mix/Backup/Samples/Tone.wav")
+        let hit = example(files, "Samples/Tone.wav", "/Old/Mix/Samples/Tone.wav")
+        assert hit.path == "Mix/Samples/Tone.wav"
+        assert hit.evidence == "project-relative"
+        let disputed = example(files, "Samples/Tone.wav", "/Sets/Mix/Backup/Samples/Tone.wav")
+        assert disputed.state == "ambiguous"
+        assert disputed.path.is_empty()
+        assert disputed.candidates.len() == 2
+        files.add("Mix/Library/Tone.wav")
+        assert example(files, "../Library/Tone.wav", "").state == "missing"
+    }
+}
+
+test "only skipped branches weaken absence and a name alone cannot establish identity" {
+    provide { Files } {
+        let files = Inventory {}
+        files.add("Tone.wav")
+        assert example(files, "", "").state == "unresolved"
+        assert example(files, "../../../../Tone.wav", "/Sets2/Tone.wav").state == "unresolved"
+        files.skipped.push("Other")
+        assert example(files, "Samples/Tone.wav", "").state == "missing"
+        files.skipped.push("Mix/Samples")
+        assert example(files, "Samples/Tone.wav", "").state == "unresolved"
+    }
+}
+
+test "preserve on-disk spelling across Unicode compositions and volume case rules" {
+    provide { Files } {
+        let files = Inventory { insensitive: true }
+        files.add("Mix/Cafe\u{301}.wv")
+        assert example(files, "Café.WV", "").path == "Mix/Cafe\u{301}.wv"
+        let sensitive = Inventory {}
+        sensitive.add("Mix/Kick.wav")
+        assert example(sensitive, "kick.WAV", "").state == "missing"
+        assert example(sensitive, "Tone.unsupported", "").state == "unresolved"
+    }
+}

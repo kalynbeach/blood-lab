@@ -1,0 +1,60 @@
+namespace archive
+
+priv fn revision_track(id: str, name: str) -> als.Track {
+    als.Track { id: id.clone(), name: name.clone(), kind: "AudioTrack", parent: "", devices: [], clips: [], refs: [] }
+}
+
+priv fn revision(move tracks: Vec<als.Track>) -> als.Song {
+    als.Song { creator: "Ableton Live 12", tempo: 118.0, tracks }
+}
+
+test "track IDs survive reorder and rename without conflating names" {
+    let a = revision([revision_track("1", "Loop"), revision_track("2", "Loop"), revision_track("3", "Keys")])
+    let b = revision([revision_track("2", "Break"), revision_track("1", "Loop"), revision_track("4", "Keys")])
+    b.tempo = 120.5
+    let changes = compare(a, b)
+    assert changes.len() == 4
+    assert changes[0].before == "118 BPM"
+    assert changes[0].after == "120.5 BPM"
+    assert changes[1].track == "Break #2"
+    assert changes[1].before == "Loop"
+    assert changes[1].after == "Break"
+    assert changes[2].field == "Track removed"
+    assert changes[2].track == "Keys #3"
+    assert changes[3].field == "Track added"
+    assert changes[3].track == "Keys #4"
+}
+
+test "missing and duplicate IDs only cancel identical tracks one for one" {
+    let a = revision([revision_track("", "A"), revision_track("3", "B"), revision_track("3", "B")])
+    let b = revision([revision_track("3", "B"), revision_track("", "C")])
+    assert compare(a, a).is_empty()
+    let changes = compare(a, b)
+    assert changes.len() == 3
+    assert changes[0].field == "Track removed"
+    assert changes[0].track == "A"
+    assert changes[1].track == "B #3"
+    assert changes[2].field == "Track added"
+    assert changes[2].track == "C"
+}
+
+test "versions preserve device order and isolate changed beats and same-name sample paths" {
+    let t = revision_track("1", "Pulse")
+    t.devices = [als.Device { kind: "Echo", name: "" }, als.Device { kind: "Gate", name: "" }]
+    t.clips = [als.Clip { kind: "Audio", name: "Loop", lane: "arrangement", start: 0.0, end: 16.0 }]
+    let kick = als.Ref { relative: "A/Kick.wav", absolute: "", context: "Loop", name: "Kick.wav" }
+    t.refs = [kick.clone(), kick]
+    let a = revision([t])
+    let b = a.clone()
+    b.tracks[0].clips[0].start = 0.125
+    b.tracks[0].devices = [als.Device { kind: "Gate", name: "" }, als.Device { kind: "Echo", name: "" }]
+    b.tracks[0].refs[0].relative = "B/Kick.wav"
+    let changes = compare(a, b)
+    assert changes.len() == 3
+    assert changes[0].before == "Echo → Gate"
+    assert changes[0].after == "Gate → Echo"
+    assert changes[1].before.contains("beats 0–16")
+    assert changes[1].after.contains("beats 0.125–16")
+    assert changes[2].before == "Loop · A/Kick.wav"
+    assert changes[2].after == "Loop · B/Kick.wav"
+}

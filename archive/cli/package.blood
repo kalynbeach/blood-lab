@@ -1,0 +1,9 @@
+Package {
+    name: "archive_cli"
+    entry: "archive_cli.main"
+    ffi: Ffi { symbols: ["umask"] }
+    deps: [
+        Dep { name: "archive", source: .Path { path: "../core" }, caps: [.Fs], allow_ffi: true }
+        Dep { name: "als", source: .Path { path: "../reader" } }
+    ]
+}

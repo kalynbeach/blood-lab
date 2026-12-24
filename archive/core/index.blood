@@ -1,0 +1,213 @@
+namespace archive
+
+const FORMAT: u64 = 2
+const READER: u64 = 1
+
+@derive(std.Json)
+pub struct Document {
+    pub path: str
+    pub project: str
+    pub stamp: str
+    pub modified: i64
+    pub song: als.Song
+}
+
+@derive(std.Json)
+pub struct Issue { pub path: str, pub reason: str }
+
+@derive(std.Json)
+pub struct Usage {
+    pub name: str
+    pub path: str
+    pub state: str
+    pub evidence: str
+    pub candidates: Vec<str>
+    pub setPath: str
+    pub track: str
+    pub trackId: str
+    pub context: str
+    pub relative: str
+    pub absolute: str
+}
+
+@derive(std.Json)
+pub struct Report {
+    pub parsed: u64 = 0
+    pub reused: u64 = 0
+    pub removed: u64 = 0
+    pub issues: Vec<Issue> = []
+}
+
+@derive(std.Json)
+pub struct Catalog {
+    pub version: u64 = FORMAT
+    pub reader: u64 = READER
+    pub root: str = ""
+    pub sets: Vec<Document> = []
+    pub audio: Vec<str> = []
+    pub uses: Vec<Usage> = []
+    pub report: Report = Report {}
+}
+
+struct Inventory {
+    paths: Set<str> = Set.new()
+    names: Map<str, Vec<str>> = Map.new()
+    projects: Set<str> = Set.new()
+    insensitive: bool = false
+    aliases: Map<str, Vec<str>> = Map.new()
+    skipped: Vec<str> = []
+}
+
+fn Inventory.uncertain(files: Inventory, path: str) -> bool {
+    for prefix in files.skipped {
+        if prefix == "." || path == prefix || path.starts_with("$prefix/") { return true }
+    }
+    false
+}
+
+priv fn Inventory.key(files: Inventory, path: str) -> str needs { Files } {
+    let bytes: [u8; 4096] = [0; 4096]
+    let n = Files.normalize(path, mut bytes)
+    let key = if n == 0 { path.clone() } else { std.text.from_utf8_slice(bytes[..n]) ?? path.clone() }
+    if files.insensitive { std.text.lower(key) } else { key }
+}
+
+fn Inventory.add(mut files: Inventory, path: str) needs { Files } {
+    let key = files.key(path)
+    files.aliases.push_entry(move key, path.clone())
+    let name = std.path.file_name(path) ?? path.clone()
+    files.names.push_entry(move name, path.clone())
+    let _ = files.paths.insert(path.clone())
+}
+
+fn Inventory.project(files: Inventory, path: str) -> str {
+    let folder = std.path.parent(path) ?? ""
+    let dir = folder.clone()
+    while !dir.is_empty() && dir != "." {
+        if files.projects.contains(dir) { return dir }
+        dir = std.path.parent(dir) ?? ""
+    }
+    if files.projects.contains("") { return "." }
+    if (std.path.file_name(folder) ?? "") == "Backup" { return std.path.parent(folder) ?? "." }
+    if folder.is_empty() { "." } else { folder }
+}
+
+priv fn local(root: str, raw: str) -> str {
+    if !raw.starts_with("/") { return "" }
+    let full = std.path.normalize(raw)
+    if !full.starts_with("$root/") { return "" }
+    std.path.relative(root, full)
+}
+
+priv enum Match {
+    Found { path: str, basis: str }
+    Conflict(Vec<str>)
+    Missing(str)
+    Unknown
+}
+
+priv fn resolve(files: Inventory, root: str, set_path: str, sample: als.Ref, name: str) -> Match needs { Files } {
+    let absolute = local(root, sample.absolute)
+    let dir = std.path.parent(set_path) ?? ""
+    let project = files.project(set_path)
+    let relative = ""
+    let collected = ""
+    if !sample.relative.is_empty() && !sample.relative.starts_with("/") {
+        if (std.path.file_name(dir) ?? "") != "Backup" { relative = local(root, "$root/$dir/${sample.relative}") }
+        if project != dir { collected = local(root, "$root/$project/${sample.relative}") }
+    }
+    let candidates: Vec<str> = []
+    for path in [absolute.clone(), relative.clone(), collected.clone()] {
+        if path.is_empty() { continue }
+        if files.paths.contains(path) {
+            if !candidates.contains(path) { candidates.push(path.clone()) }
+        } else if files.aliases.get_view(files.key(path)) is .Some(options) {
+            for option in options.view_of() {
+                if !candidates.contains(option) { candidates.push(option.clone()) }
+            }
+        }
+    }
+    if candidates.len() > 1 { return .Conflict(move candidates) }
+    if candidates.len() == 1 {
+        let path = candidates[0].clone()
+        let basis = if absolute == path {
+            if relative == path || collected == path { "absolute + relative" } else { "absolute" }
+        } else if relative == path { "set-relative" }
+        else if collected == path { "project-relative" }
+        else { "normalized path" }
+        return .Found { path, basis }
+    }
+    if !files.uncertain(relative) && !files.uncertain(absolute) && !files.uncertain(collected) {
+        for path in [relative, absolute, collected] {
+            if !path.is_empty() && (file_kind(path) ?? "") == "audio" { return .Missing(path.clone()) }
+        }
+    }
+    if files.names.get_view(name) is .Some(paths) {
+        if paths.len() > 1 { return .Conflict(paths.to_owned()) }
+    }
+    .Unknown
+}
+
+fn usage(files: Inventory, root: str, set_path: str, track: als.Track, sample: als.Ref) -> Usage needs { Files } {
+    let raw = if !sample.relative.is_empty() { sample.relative.clone() } else { sample.absolute.clone() }
+    let name = if sample.name.is_empty() { std.path.file_name(raw.replace("\\", "/")) ?? "" } else { sample.name.clone() }
+    let hit = Usage {
+        name: name.clone(), path: "", state: "unresolved", evidence: "no verified local path",
+        candidates: [], setPath: set_path.clone(), track: track.name.clone(), trackId: track.id.clone(),
+        context: sample.context.clone(), relative: sample.relative.clone(), absolute: sample.absolute.clone()
+    }
+    match move resolve(files, root, set_path, sample, name) {
+        .Found { path, basis } => {
+            hit.path = move path
+            hit.state = "resolved"
+            hit.evidence = move basis
+            hit.name = std.path.file_name(hit.path) ?? name.clone()
+        }
+        .Missing(path) => {
+            hit.state = "missing"
+            hit.evidence = "absent from inventory: $path"
+        }
+        .Conflict(paths) => {
+            hit.state = "ambiguous"
+            hit.evidence = "multiple candidates"
+            hit.candidates = move paths
+        }
+        .Unknown => {
+            hit.candidates = files.names.get(name) ?? []
+            if !files.skipped.is_empty() { hit.evidence = "no verified path in partial inventory" }
+        }
+    }
+    hit
+}
+
+pub fn sample_path(catalog: Catalog, query: str) -> str fails { std.NotFound } {
+    let path = if query.starts_with("/") { local(catalog.root, query) } else { query.clone() }
+    if !catalog.audio.contains(path) { fail std.NotFound {} }
+    path
+}
+
+pub fn candidates(catalog: Catalog, path: str) -> Vec<Usage> {
+    let rows: Vec<Usage> = []
+    for hit in catalog.uses {
+        if hit.candidates.contains(path) { rows.push(hit.clone()) }
+    }
+    rows
+}
+
+pub fn lookup(catalog: Catalog, query: str, exact: bool) -> Vec<Usage> {
+    let path = if query.starts_with("/") { local(catalog.root, query) } else { query.clone() }
+    let found: Vec<Usage> = []
+    for hit in catalog.uses {
+        if !query.is_empty() && (if exact || query.contains("/") { !path.is_empty() && hit.path == path } else { hit.name == query }) {
+            found.push(hit.clone())
+        }
+    }
+    found
+}
+
+pub fn find_set(catalog: Catalog, path: str) -> Option<view Document> from { catalog } {
+    for item in catalog.sets {
+        if item.path == path { return .Some(item) }
+    }
+    .None
+}

@@ -1,0 +1,58 @@
+namespace archive
+
+pub fn load(dir: str) -> Catalog needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let path = "$dir/catalog.json"
+    let stat = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, path: failed } => {
+            if kind is .NotFound { return Catalog {} }
+            fail std.sys.io(kind, failed)
+        }
+    }
+    if !(stat.kind is .File) { fail Problem { message: "expected a regular catalog file" } }
+    let invalid = "damaged or incompatible catalog, choose the folder again to rebuild"
+    let text = std.sys.Fs.read_text(path) catch { std.Malformed { .. } => fail Problem { message: invalid }, _ => ? }
+    let catalog = std.json.decode<Catalog>(text) catch { std.json.Bad => fail Problem { message: invalid } }
+    if catalog.version != FORMAT || catalog.root.is_empty() { fail Problem { message: invalid } }
+    catalog
+}
+
+pub fn update(dir: str, selected: str) -> Catalog needs { Files, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if !dir.starts_with("/") || dir == "/" || dir != std.path.normalize(dir) {
+        fail Problem { message: "choose an absolute index directory" }
+    }
+    let folder = std.text.lower(dir)
+    let root = std.text.lower(selected)
+    if !selected.is_empty() && (root == folder || folder.starts_with("$root/")) {
+        fail Problem { message: "keep the index outside the music folder" }
+    }
+    let current = ""
+    for component in dir.split("/") {
+        if component.is_empty() { continue }
+        current.push("/$component")
+        let stat = std.sys.Fs.lstat(current) catch {
+            std.sys.IoError { kind, path } => {
+                if kind is .NotFound { break }
+                fail std.sys.io(kind, path)
+            }
+        }
+        if !(stat.kind is .Dir) { fail Problem { message: "index directory must not traverse links" } }
+    }
+    std.sys.Fs.make_dir_all(dir)?
+    let fd = std.sys.Fs.open(dir, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+    let prior = load(dir) catch {
+        Problem { message } => {
+            if selected.is_empty() { fail Problem { message } }
+            let stat = std.sys.Fs.lstat("$dir/catalog.json")?
+            if !(stat.kind is .File) { fail Problem { message } }
+            Catalog {}
+        }
+        _ => ?
+    }
+    let source = if selected.is_empty() { prior.root.clone() } else { selected.clone() }
+    if source.is_empty() { fail Problem { message: "scan a folder first" } }
+    let next = scan(source, prior)?
+    std.sys.Fs.write_atomic("$dir/catalog.json", std.bytes.of_str(std.json.encode(next)))?
+    next
+}

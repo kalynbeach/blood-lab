@@ -1,0 +1,320 @@
+namespace als
+
+priv const CHUNK: u64 = 262_144
+
+@derive(Copy)
+priv enum Owner { Track, Clip { at: u64 }, Device { at: u64 } }
+
+@derive(Copy)
+priv struct Frame {
+    role: Role
+    owner: Owner
+    at: u64
+    name_at: u64
+}
+
+priv struct ClipDraft {
+    name: str = ""
+    kind: str
+    lane: str
+    start: f64 = std.f64.NAN
+    end: f64 = std.f64.NAN
+}
+
+priv struct DeviceDraft {
+    tag: str
+    label: str = ""
+    format: str = ""
+    plugin: str = ""
+}
+
+priv struct FileDraft {
+    absolute: str = ""
+    relative: str = ""
+    name: str = ""
+    steps: Vec<str> = []
+    has_relative: bool = false
+    elsewhere: bool = false
+}
+
+priv struct RefDraft { file: Ref, owner: Owner }
+
+priv struct TrackDraft {
+    id: str = ""
+    kind: str = ""
+    label: str = ""
+    effective: str = ""
+    parent: str = ""
+    clips: Vec<ClipDraft> = []
+    devices: Vec<DeviceDraft> = []
+    refs: Vec<RefDraft> = []
+}
+
+priv struct Reader {
+    origin: u64
+    frames: Vec<Frame> = []
+    names: std.bytes.Bytes = std.bytes.Bytes.new()
+    closed: bool = false
+    creator: str = ""
+    tempo: Option<f64> = .None
+    tracks: Vec<Track> = []
+    track: TrackDraft = TrackDraft {}
+    file: FileDraft = FileDraft {}
+}
+
+priv fn read(text: str) -> Song fails { std.Malformed } {
+    let size = text.len()
+    let origin: u64 = if text.starts_with("\u{FEFF}") { 3 } else { 0 }
+    let scanner = xml.Scanner.with_options(xml.Options { max_token_bytes: size + 1 })
+    let reader = Reader { origin }
+    let fed = origin
+    loop {
+        let step = try { scanner.next()? } catch {
+            xml.Error.Malformed { at, .. } | xml.Error.Truncated { at } | xml.Error.TooLarge { at, .. }
+                | xml.Error.TooManyAttributes { at, .. } | xml.Error.WrongState { at } =>
+                fail std.Malformed { at: origin + at },
+        }
+        match step {
+            .Token { token } => {
+                let at = origin + scanner.offset() - (token.end - token.start)
+                reader.accept(token, scanner.buffer(), at)?
+            },
+            .NeedMore => {
+                if fed == size { scanner.finish() } else {
+                    let end = text.floor_char_boundary(std.num.min(fed + CHUNK, size))
+                    scanner.push(text[fed..end])
+                    fed = end
+                }
+            },
+            .Eof => break,
+        }
+    }
+    if !reader.closed { fail std.Malformed { at: size } }
+    let .Some(tempo) = reader.tempo else { fail std.Malformed { at: size } }
+    let Reader { creator, tracks, .. } = move reader
+    Song { creator, tempo, tracks }
+}
+
+priv fn Reader.top(r: Reader) -> Option<Frame> {
+    if r.frames.is_empty() { .None } else { .Some(r.frames[r.frames.len() - 1]) }
+}
+
+priv fn Reader.accept(mut r: Reader, token: xml.Token, buf: [u8], at: u64) fails { std.Malformed } {
+    match token.kind {
+        .StartTag => {
+            check_references(token, buf, at)?
+            r.open(token, buf, at)?
+        },
+        .EmptyTag => {
+            check_references(token, buf, at)?
+            r.open(token, buf, at)?
+            r.close()?
+        },
+        .EndTag => {
+            let .Some(frame) = r.top() else { fail std.Malformed { at } }
+            let open = r.names.view_range(frame.name_at, r.names.len())
+            if !std.bytes.eq(open, token.qualified(buf)) { fail std.Malformed { at } }
+            r.close()?
+        },
+        .Text => {
+            check_references(token, buf, at)?
+            if r.frames.is_empty() && !blank(token.content(buf)) { fail std.Malformed { at } }
+        },
+        .Cdata => if r.frames.is_empty() { fail std.Malformed { at } },
+        .Pi => {
+            if named(token.qualified(buf), "xml") && at != r.origin { fail std.Malformed { at } }
+        },
+        .Declaration => fail std.Malformed { at },
+        .Comment => {},
+    }
+}
+
+priv fn Reader.open(mut r: Reader, token: xml.Token, buf: [u8], at: u64) fails { std.Malformed } {
+    let name = token.qualified(buf)
+    let role: Role = .Root
+    let owner: Owner = .Track
+    if r.top() is .Some(parent) {
+        r.scalar(parent, token, buf, at)?
+        role = child(parent.role, name)
+        owner = parent.owner
+        match role {
+            .Track => {
+                let kind = track_kind(name)
+                if kind.is_empty() { fail std.Malformed { at } }
+                r.track = TrackDraft { id: attribute(token, buf, "Id"), kind }
+            },
+            .Clip => {
+                let lane = match parent.role {
+                    .Arrangement => "arrangement",
+                    .Session => "session",
+                    _ => "",
+                }
+                owner = .Clip { at: r.track.clips.len() }
+                r.track.clips.push(ClipDraft {
+                    kind: if named(name, "AudioClip") { "audio" } else { "midi" }, lane
+                })
+            },
+            .Device => {
+                owner = .Device { at: r.track.devices.len() }
+                r.track.devices.push(DeviceDraft { tag: text_of(name) })
+            },
+            .Info => if owner is .Device { at: device } { r.track.devices[device].format = plugin_format(name) },
+            .File => { r.file = FileDraft {} },
+            _ => {},
+        }
+    } else {
+        if r.closed || !named(name, "Ableton") { fail std.Malformed { at } }
+        r.creator = attribute(token, buf, "Creator")
+    }
+    let name_at = r.names.len()
+    r.names.push_bytes(name)
+    r.frames.push(Frame { role, owner, at, name_at })
+}
+
+priv fn Reader.scalar(mut r: Reader, parent: Frame, token: xml.Token, buf: [u8], at: u64) fails { std.Malformed } {
+    let name = token.qualified(buf)
+    match parent.role {
+        .Track => if named(name, "TrackGroupId") {
+            let group = attribute(token, buf, "Value")
+            if group != "-1" { r.track.parent = group }
+        },
+        .Title => {
+            if named(name, "UserName") { r.track.label = attribute(token, buf, "Value") }
+            else if named(name, "EffectiveName") { r.track.effective = attribute(token, buf, "Value") }
+        },
+        .Tempo => if r.track.kind == "main" && named(name, "Manual") {
+            let tempo = number(token, buf, at)?
+            if tempo <= 0.0 { fail std.Malformed { at } }
+            r.tempo = .Some(tempo)
+        },
+        .Clip => if parent.owner is .Clip { at: clip } {
+            if named(name, "Name") { r.track.clips[clip].name = attribute(token, buf, "Value") }
+            else if named(name, "CurrentStart") { r.track.clips[clip].start = number(token, buf, at)? }
+            else if named(name, "CurrentEnd") { r.track.clips[clip].end = number(token, buf, at)? }
+        },
+        .Device => if parent.owner is .Device { at: device } {
+            if named(name, "UserName") { r.track.devices[device].label = attribute(token, buf, "Value") }
+        },
+        .Info => if parent.owner is .Device { at: device } {
+            if named(name, "Name") || named(name, "PlugName") {
+                r.track.devices[device].plugin = attribute(token, buf, "Value")
+            }
+        },
+        .File => {
+            if named(name, "Path") { r.file.absolute = attribute(token, buf, "Value") }
+            else if named(name, "RelativePath") { r.file.relative = attribute(token, buf, "Value") }
+            else if named(name, "Name") { r.file.name = attribute(token, buf, "Value") }
+            else if named(name, "HasRelativePath") {
+                r.file.has_relative = attribute(token, buf, "Value") == "true"
+            }
+            else if named(name, "RelativePathType") {
+                let base = attribute(token, buf, "Value")
+                r.file.elsewhere = base != "1" && base != "3"
+            }
+        },
+        .Steps => if named(name, "RelativePathElement") {
+            let step = attribute(token, buf, "Dir")
+            r.file.steps.push(if step.is_empty() { ".." } else { step })
+        },
+        _ => {},
+    }
+}
+
+priv fn Reader.close(mut r: Reader) fails { std.Malformed } {
+    let .Some(frame) = r.frames.try_pop() else { return }
+    r.names.truncate(frame.name_at)
+    match frame.role {
+        .Root => {
+            if r.tempo is .None { fail std.Malformed { at: frame.at } }
+            r.closed = true
+        },
+        .Track => r.tracks.push(finish_track(std.mem.replace(mut r.track, TrackDraft {}))),
+        .Clip => if frame.owner is .Clip { at: clip } {
+            if std.f64.is_nan(r.track.clips[clip].start) || std.f64.is_nan(r.track.clips[clip].end) {
+                fail std.Malformed { at: frame.at }
+            }
+        },
+        .File => if finish_file(std.mem.replace(mut r.file, FileDraft {})) is .Some(file) {
+            r.track.refs.push(RefDraft { file, owner: frame.owner })
+        },
+        _ => {},
+    }
+}
+
+priv fn finish_track(move draft: TrackDraft) -> Track {
+    let TrackDraft { id, kind, label, effective, parent, clips: takes, devices: chain, refs: files } = move draft
+    let devices = [finish_device(device) for device in chain]
+    let refs: Vec<Ref> = []
+    for item in move files {
+        let RefDraft { file, owner } = move item
+        file.context = match owner {
+            .Clip { at } => "clip:${takes[at].name}",
+            .Device { at } => "device:${devices[at].name}",
+            .Track => "",
+        }
+        refs.push(move file)
+    }
+    let clips: Vec<Clip> = []
+    for take in move takes {
+        if take.lane.is_empty() { continue }
+        let ClipDraft { name, kind, lane, start, end } = move take
+        clips.push(Clip { name, kind, lane, start, end })
+    }
+    Track { id, name: if label.is_empty() { effective } else { label }, kind, parent, clips, devices, refs }
+}
+
+priv fn finish_device(draft: DeviceDraft) -> Device {
+    let name = if !draft.plugin.is_empty() { draft.plugin.clone() }
+        else if !draft.label.is_empty() { draft.label.clone() }
+        else { device_name(draft.tag) }
+    Device { kind: if draft.format.is_empty() { draft.tag.clone() } else { draft.format.clone() }, name }
+}
+
+priv fn finish_file(move draft: FileDraft) -> Option<Ref> {
+    let FileDraft { absolute, relative, name, steps, has_relative, elsewhere } = move draft
+    if relative.is_empty() && !name.is_empty() && (has_relative || !steps.is_empty()) {
+        steps.push(name.clone())
+        relative = std.text.join(steps, "/")
+    }
+    if name.is_empty() { name = file_name(if absolute.is_empty() { relative } else { absolute }) }
+    if elsewhere { relative = "" }
+    if absolute.is_empty() && relative.is_empty() && name.is_empty() { return .None }
+    .Some(Ref { relative, absolute, name, context: "" })
+}
+
+priv fn file_name(path: str) -> str {
+    let separator = if path.contains("/") { "/" } else { "\\" }
+    let at = std.text.rfind(path, separator) catch { std.NotFound => return path.clone() }
+    path[at + 1..path.len()].clone()
+}
+
+priv fn attribute(token: xml.Token, buf: [u8], name: str) -> str {
+    if token.attr_qualified(buf, name) is .Some(found) { found.value(buf) } else { "" }
+}
+
+priv fn number(token: xml.Token, buf: [u8], at: u64) -> f64 fails { std.Malformed } {
+    let value = std.num.parse_f64(attribute(token, buf, "Value")) catch { std.Malformed { .. } => fail std.Malformed { at } }
+    if !std.f64.is_finite(value) { fail std.Malformed { at } }
+    value
+}
+
+priv fn text_of(name: [u8]) -> str { std.text.from_utf8_lossy(name) }
+
+priv fn blank(bytes: [u8]) -> bool {
+    for b in bytes {
+        if b != ' ' && b != '\t' && b != '\n' && b != '\r' { return false }
+    }
+    true
+}
+
+priv fn check_references(token: xml.Token, buf: [u8], at: u64) fails { std.Malformed } {
+    let from = std.bytes.find_byte(buf, token.start, token.end, '&')
+    while from < token.end {
+        let end = std.bytes.find_byte(buf, from, token.end, ';')
+        let bad = std.Malformed { at: at + from - token.start }
+        if end == token.end { fail bad }
+        let reference = buf[from..end + 1]
+        if std.bytes.eq(xml.decode(reference), reference) { fail bad }
+        from = std.bytes.find_byte(buf, end, token.end, '&')
+    }
+}
