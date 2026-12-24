@@ -274,6 +274,12 @@ try {
     assert.deepEqual((await shade(0.02, 0.4)).slice(0, 3), [0, 0, 0], 'black beside the film')
     await key(' ', 'Space')
     await until('navigator.mediaSession.playbackState === "paused"')
+    const place = 'events.findLast(e => e.type === "Position")'
+    const { heard } = await run(place)
+    await click(680, 704)
+    await until(place + '.ms > 3000 && !document.querySelector("video").seeking')
+    await Bun.sleep(100)
+    assert((await run(place)).heard - heard < 100, 'a seek is not time listened')
     await mode(1)
     await run('drop(["Take.wav", 1, 1000], ["Take.wav", 2, 2000])')
     await until('events.filter(e => e.type === "Done").length === 2')

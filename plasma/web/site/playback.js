@@ -11,16 +11,20 @@ export function playback({ resolve, notify, warning, video }) {
     notify(event)
   }
   const audio = unavailable() ? null : openAudio({ emit, video })
-  let elapsed = 0, last = 0, loading
+  let elapsed = 0, last = 0, jumping = false, loading
   function time() {
     if (!video.src || !current) return
     const ms = Math.round(video.currentTime * 1000)
-    if (!video.seeking) elapsed += Math.max(0, ms - last)
+    if (!jumping && !video.seeking) elapsed += Math.max(0, ms - last)
     last = ms
     emit({ type: 'Position', track: current, ms, heard: elapsed })
   }
   video.ontimeupdate = time
-  video.onseeked = () => { last = Math.round(video.currentTime * 1000) }
+  video.onseeking = () => { jumping = true }
+  video.onseeked = () => {
+    jumping = video.seeking
+    last = Math.round(video.currentTime * 1000)
+  }
   video.onended = () => emit({ type: 'Ended', track: current })
   video.onerror = () => {
     if (video.src) emit({ type: 'Failed', track: current, missing: false })
@@ -70,6 +74,7 @@ export function playback({ resolve, notify, warning, video }) {
       else if (audio && !command.video) await audio.load({ ...command, file, at, play: playing })
       else {
         elapsed = 0
+        jumping = false
         last = at
         if (!audio) video.volume = level
         video.onloadedmetadata = () => {
