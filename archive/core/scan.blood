@@ -34,7 +34,7 @@ pub fn scan(root: str, previous: Catalog) -> Catalog needs { Files } fails { Pro
             }
             "error" => {
                 if row.path == "." && rows.len() == 1 { fail Problem { message: row.stamp.clone() } }
-                files.skipped.push(row.path.clone())
+                files.skip(row.path)
                 next.report.issues.push(Issue { path: row.path.clone(), reason: row.stamp.clone() })
             }
             _ => ()

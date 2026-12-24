@@ -30,10 +30,27 @@ test "only skipped branches weaken absence and a name alone cannot establish ide
         files.add("Tone.wav")
         assert example(files, "", "").state == "unresolved"
         assert example(files, "../../../../Tone.wav", "/Sets2/Tone.wav").state == "unresolved"
-        files.skipped.push("Other")
+        files.skip("Other")
         assert example(files, "Samples/Tone.wav", "").state == "missing"
-        files.skipped.push("Mix/Samples")
+        files.skip("Mix/Samples")
         assert example(files, "Samples/Tone.wav", "").state == "unresolved"
+    }
+}
+
+test "partial coverage respects volume spelling and component boundaries" {
+    provide { Files } {
+        let files = Inventory { insensitive: true }
+        files.skip("Mix/Samples")
+        assert example(files, "samples/Tone.wav", "").state == "unresolved"
+        assert example(files, "", "/Sets/MIX/SAMPLES/Kit/Tone.wav").state == "unresolved"
+        assert example(files, "samples2/Tone.wav", "").state == "missing"
+        assert files.uncertain("mix/SAMPLES")
+        let sensitive = Inventory {}
+        sensitive.skip("Mix/Cafe\u{301}")
+        assert example(sensitive, "Café/Tone.wav", "").state == "unresolved"
+        assert example(sensitive, "café/Tone.wav", "").state == "missing"
+        sensitive.skip(".")
+        assert example(sensitive, "Other/Tone.wav", "").state == "unresolved"
     }
 }
 

@@ -55,12 +55,21 @@ struct Inventory {
     projects: Set<str> = Set.new()
     insensitive: bool = false
     aliases: Map<str, Vec<str>> = Map.new()
-    skipped: Vec<str> = []
+    skipped: Set<str> = Set.new()
 }
 
-fn Inventory.uncertain(files: Inventory, path: str) -> bool {
-    for prefix in files.skipped {
-        if prefix == "." || path == prefix || path.starts_with("$prefix/") { return true }
+fn Inventory.skip(mut files: Inventory, path: str) needs { Files } {
+    let key = files.key(path)
+    let _ = files.skipped.insert(move key)
+}
+
+fn Inventory.uncertain(files: Inventory, path: str) -> bool needs { Files } {
+    if files.skipped.is_empty() || path.is_empty() { return false }
+    if files.skipped.contains(".") { return true }
+    let prefix = files.key(path)
+    while !prefix.is_empty() && prefix != "." {
+        if files.skipped.contains(prefix) { return true }
+        prefix = std.path.parent(prefix) ?? ""
     }
     false
 }
