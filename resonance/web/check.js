@@ -1,0 +1,264 @@
+import assert from "node:assert/strict"
+import { pathToFileURL } from "node:url"
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises"
+import { homedir, tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { isDeepStrictEqual } from "node:util"
+import { serve } from "./serve.ts"
+
+const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell")
+if (!await Bun.file(shell).exists()) throw Error("Set CHROMIUM_HEADLESS_SHELL to chrome-headless-shell")
+const portable = Bun.argv.includes("--portable")
+const out = join(import.meta.dir, "../build/proof", portable ? "portable" : "web")
+await mkdir(out, { recursive: true })
+const profile = await mkdtemp(join(tmpdir(), "resonance-web-"))
+const downloads = join(profile, "files")
+await mkdir(downloads)
+const server = portable ? null : serve(0)
+const browser = Bun.spawn([shell, "--remote-debugging-port=0", "--mute-audio", "--enable-gpu", "--use-angle=metal",
+  "--ignore-gpu-blocklist", "--window-size=1300,860", "--user-data-dir=" + profile, "about:blank"], { stderr: "pipe" })
+const timeout = setTimeout(() => browser.kill(), 60000)
+const errors = []
+let chooser
+let completed
+
+async function connect() {
+  let line = ""
+  for await (const bytes of browser.stderr) {
+    line += new TextDecoder().decode(bytes)
+    if (/ws:\/\/\S+/.test(line)) break
+  }
+  const port = new URL(line.match(/ws:\/\/\S+/)[0]).port
+  const pages = await (await fetch("http://127.0.0.1:" + port + "/json/list")).json()
+  const socket = new WebSocket(pages.find(p => p.type === "page").webSocketDebuggerUrl)
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject })
+  let serial = 0
+  const requests = new Map()
+  socket.onmessage = ({ data }) => {
+    const { id, error, result, method, params } = JSON.parse(data)
+    if (method === "Runtime.exceptionThrown") errors.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text)
+    if (method === "Runtime.consoleAPICalled" && params.type === "error") errors.push(params.args.map(x => x.description ?? x.value).join(" "))
+    if (method === "Page.fileChooserOpened") chooser = params.backendNodeId
+    if (method === "Browser.downloadProgress" && params.state === "completed") completed = params.receivedBytes
+    if (error) requests.get(id)?.reject(Error(error.message))
+    else requests.get(id)?.resolve(result)
+    requests.delete(id)
+  }
+  socket.onclose = () => { for (const { reject } of requests.values()) reject(Error("Chromium exited")) }
+  return (method, params = {}) => new Promise((resolve, reject) => {
+    requests.set(++serial, { resolve, reject })
+    socket.send(JSON.stringify({ id: serial, method, params }))
+  })
+}
+
+try {
+  const call = await connect()
+  await call("Page.enable")
+  await call("Runtime.enable")
+  await call("Page.setInterceptFileChooserDialog", { enabled: true })
+  await call("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads, eventsEnabled: true })
+  await call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
+  const run = async expression => {
+    const { result, exceptionDetails } = await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })
+    if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
+    return result.value
+  }
+  async function until(test, label) {
+    for (let attempt = 0; attempt < 150; attempt++) {
+      assert.deepEqual(errors, [])
+      const value = await test()
+      if (value) return value
+      await Bun.sleep(40)
+    }
+    throw Error("Timed out waiting for " + label)
+  }
+  async function frames() {
+    await run("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+    assert.deepEqual(errors, [])
+  }
+  async function key(key, modifiers = 0) {
+    for (const type of ["keyDown", "keyUp"]) await call("Input.dispatchKeyEvent", { type, key, modifiers })
+  }
+  async function drag(x, y, dx, dy) {
+    for (const [type, t] of [["mousePressed", 0], ["mouseMoved", 0.5], ["mouseMoved", 1], ["mouseReleased", 1]]) {
+      await call("Input.dispatchMouseEvent", { type, x: x + t * dx, y: y + t * dy, button: "left", clickCount: 1 })
+    }
+    await frames()
+  }
+  async function capture(name) {
+    await frames()
+    const { data } = await call("Page.captureScreenshot", { format: "png" })
+    await Bun.write(join(out, name + ".png"), Buffer.from(data, "base64"))
+    console.info(name, await run("document.querySelector('main').ariaLabel"))
+  }
+  async function download(name, suffix) {
+    const previous = new Set(await readdir(downloads))
+    completed = 0
+    await key(suffix === ".png" ? "e" : "s", 4)
+    await until(() => completed > 0, name + " download completion")
+    const file = await until(async () => (await readdir(downloads)).find(f => !previous.has(f) && f.endsWith(suffix)), name + suffix)
+    const path = join(out, name + suffix)
+    const bytes = await Bun.file(join(downloads, file)).bytes()
+    assert.equal(bytes.byteLength, completed)
+    await Bun.write(path, bytes)
+    return path
+  }
+  async function save(name) {
+    return Bun.file(await download(name, ".resonance.json")).json()
+  }
+  async function reopen(path) {
+    chooser = undefined
+    await key("o", 4)
+    const backendNodeId = await until(() => chooser, "file picker")
+    await call("DOM.setFileInputFiles", { backendNodeId, files: [path] })
+    await frames()
+  }
+  async function png(name) {
+    const path = await download(name, ".png")
+    const { root } = await call("DOM.getDocument")
+    const { nodeId } = await call("DOM.querySelector", { nodeId: root.nodeId, selector: "#inspect" })
+    await call("DOM.setFileInputFiles", { nodeId, files: [path] })
+    const image = await run(`(async () => {
+      const bitmap = await createImageBitmap(document.querySelector("#inspect").files[0])
+      const ctx = new OffscreenCanvas(512, 512).getContext("2d")
+      ctx.drawImage(bitmap, 0, 0, 512, 512)
+      const { data } = ctx.getImageData(0, 0, 512, 512)
+      const colors = new Set(new Uint32Array(data.buffer))
+      const result = [bitmap.width, bitmap.height, colors.size, data.every((c, i) => i % 4 !== 3 || c === 255)]
+      bitmap.close()
+      return result
+    })()`)
+    assert.equal(image[0], 3200)
+    assert.equal(image[1], 3200)
+    assert.ok(image[2] > 32, "empty export")
+    assert.equal(image[3], true, "transparent pixels")
+    return Bun.file(path).bytes()
+  }
+
+  await call("Page.navigate", { url: server?.url.href ?? pathToFileURL(join(import.meta.dir, "../build/Resonance.html")).href })
+  await until(() => run("document.querySelector('#notice')?.hidden && document.querySelector('main').ariaLabel !== 'Resonance'"), "first frame")
+  await run(`document.body.insertAdjacentHTML("beforeend", '<input id="inspect" type="file" hidden>')`)
+  await capture("initial")
+  const initial = await save("initial")
+  const first = await png("initial-plate")
+  await key("Tab")
+  await capture("focus")
+  for (let i = 0; i < 40; i++) await key("ArrowRight")
+  await capture("swept")
+  const swept = await save("swept")
+  assert.ok(Math.abs(swept.plate.hz - initial.plate.hz - 40) < 0.001)
+  assert.equal(swept.ticks, initial.ticks, "reduced motion advanced")
+  const second = await png("swept-plate")
+  await reopen(join(out, "initial.resonance.json"))
+  assert.deepEqual(await save("restored"), initial)
+  assert.ok(Buffer.compare(first, await png("restored-plate")) === 0, "restored PNG differs")
+  await capture("restored")
+  assert.ok(Buffer.compare(first, second) !== 0, "the frequency sweep left the image unchanged")
+  const broken = join(profile, "invalid.json")
+  await Bun.write(broken, JSON.stringify({ ...initial, plate: { ...initial.plate, damping: -1 } }))
+  await reopen(broken)
+  await capture("invalid")
+  assert.deepEqual(await save("after-invalid"), initial)
+  await run(`(() => {
+    const study = ${JSON.stringify(initial)}
+    const p = study.plate
+    Object.assign(p, { bx: p.ax, by: p.ay, phase: 180, gain: 1 })
+    const dataTransfer = new DataTransfer()
+    dataTransfer.items.add(new File([JSON.stringify(study)], "cancellation.resonance.json"))
+    dispatchEvent(new DragEvent("drop", { dataTransfer, cancelable: true }))
+  })()`)
+  await capture("cancellation")
+  const cancelled = await save("cancellation")
+  assert.equal(cancelled.plate.gain, 1)
+  assert.equal(cancelled.plate.phase, 180)
+  await reopen(join(out, "initial.resonance.json"))
+  await key("?")
+  await capture("help")
+  await key("Escape")
+  await key("v")
+  await capture("spatial")
+  assert.equal((await save("spatial")).spatial, true)
+  await png("spatial-plate")
+  await key("g")
+  await capture("field")
+  assert.equal((await save("field")).grains, false)
+  await drag(914, 702, -90, 0)
+  const scrub = await save("scrub")
+  assert.equal(scrub.offset, 150)
+  assert.equal(scrub.ticks, initial.ticks)
+  await drag(489, 393, 180, 0)
+  const orbit = await save("orbit")
+  assert.notEqual(orbit.angle, initial.angle)
+  await capture("orbit")
+  await reopen(join(out, "orbit.resonance.json"))
+  assert.deepEqual(await save("restored-orbit"), orbit)
+  await key("r")
+  assert.equal((await save("reset")).ticks, 0)
+  await key(".")
+  const stepped = await save("stepped")
+  assert.ok(stepped.ticks > 0)
+  await key(" ")
+  await frames()
+  await frames()
+  await key(" ")
+  const paused = await save("paused")
+  assert.ok(paused.ticks > stepped.ticks, "clock failed to advance")
+  await key("n")
+  assert.notEqual((await save("new-seed")).seed, initial.seed)
+  await reopen(join(out, "initial.resonance.json"))
+  await drag(489, 393, 70, 35)
+  const moved = await save("drag")
+  assert.notEqual(moved.plate.ax, initial.plate.ax)
+  assert.notEqual(moved.plate.ay, initial.plate.ay)
+  await capture("drag")
+  await drag(96, 745, 100, 0)
+  const tuned = await save("dial")
+  assert.ok(Math.abs(tuned.plate.hz - moved.plate.hz - 10) < 0.001)
+  await capture("dial")
+  await drag(330, 745, 0, 0)
+  await frames()
+  await capture("sweeping")
+  await drag(330, 745, 0, 0)
+  const stopped = await save("stopped")
+  assert.ok(stopped.plate.hz > tuned.plate.hz && stopped.ticks > tuned.ticks)
+  await frames()
+  assert.deepEqual(await save("still"), stopped)
+  await reopen(join(out, "initial.resonance.json"))
+  await key("3")
+  const split = await save("split")
+  assert.equal(split.plate.phase, 180)
+  assert.equal(split.plate.gain, 1)
+  await capture("split")
+  await drag(1139, 311, -69, 0)
+  const quarter = await save("quarter")
+  assert.ok(Math.abs(quarter.plate.phase - 90) <= 1)
+  await capture("quarter")
+  await drag(1001, 371, 137, 0)
+  await drag(1065, 430, 120, 0)
+  const rectangle = await save("rectangle")
+  assert.ok(rectangle.plate.aspect > 1.2 && rectangle.plate.damping > initial.plate.damping)
+  await capture("rectangle")
+  await reopen(join(out, "initial.resonance.json"))
+  for (const scale of [1, 2]) {
+    await call("Emulation.setDeviceMetricsOverride", { width: 960, height: 680, deviceScaleFactor: scale, mobile: false })
+    await until(() => run(`document.querySelector('#plate').width === ${960 * scale} && document.querySelector('#panel').height === ${680 * scale}`), "compact layout")
+    await capture(scale === 1 ? "compact" : "retina")
+  }
+  await call("Emulation.clearDeviceMetricsOverride")
+  if (Bun.argv[2] && !portable) {
+    const path = resolve(Bun.argv[2])
+    const native = await Bun.file(path).json()
+    await reopen(path)
+    assert.deepEqual(await save("from-mac"), native)
+    await capture("from-mac")
+    const imported = await png("from-mac-plate")
+    if (isDeepStrictEqual(native, swept)) assert.equal(Buffer.compare(imported, second), 0, "native save changed the image")
+  }
+  assert.deepEqual(errors, [])
+} finally {
+  clearTimeout(timeout)
+  browser.kill()
+  await browser.exited
+  server?.stop(true)
+  await rm(profile, { recursive: true, force: true })
+}
