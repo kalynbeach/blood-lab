@@ -1,0 +1,84 @@
+namespace lab
+
+const SIDE: u64 = 161
+const LAST: f32 = 160.0
+const COUNT: u64 = 48000
+
+@derive(Copy)
+struct Point { x: f32, y: f32 }
+
+@derive(Copy)
+struct Grain { start: Point, end: Point, light: f32, speed: f32 }
+
+@overflow(wrap)
+priv fn random(mut seed: u32) -> f32 {
+    seed = seed * 1664525 + 1013904223
+    (seed >> 8).to_f32() / 16777216.0
+}
+
+priv fn cell(p: Point) -> u64 { p.x.to_u64() + p.y.to_u64() * SIDE }
+
+priv fn mix(a: waves.Sample, b: waves.Sample, t: f32) -> waves.Sample {
+    waves.Sample { re: a.re + (b.re - a.re) * t, im: a.im + (b.im - a.im) * t }
+}
+
+priv fn delta(a: waves.Sample, b: waves.Sample) -> waves.Sample {
+    waves.Sample { re: a.re - b.re, im: a.im - b.im }
+}
+
+priv fn dot(a: waves.Sample, b: waves.Sample) -> f32 { a.re * b.re + a.im * b.im }
+
+fn value(samples: [waves.Sample], p: Point) -> waves.Sample {
+    let i = cell(p)
+    let fx = p.x.fract()
+    mix(mix(samples[i], samples[i + 1], fx), mix(samples[i + SIDE], samples[i + SIDE + 1], fx), p.y.fract())
+}
+
+priv fn bounded(x: f32) -> f32 { x.clamp(0.4, LAST - 0.4) }
+
+priv fn settle(samples: [waves.Sample], start: Point, aspect: f32, steps: u64) -> Point {
+    let p = start
+    for _ in 0..steps {
+        let i = cell(p)
+        let a = samples[i]
+        let b = samples[i + 1]
+        let c = samples[i + SIDE]
+        let d = samples[i + SIDE + 1]
+        let top = mix(a, b, p.x.fract())
+        let bottom = mix(c, d, p.x.fract())
+        let z = mix(top, bottom, p.y.fract())
+        let dx = delta(mix(b, d, p.y.fract()), mix(a, c, p.y.fract()))
+        let dy = delta(bottom, top)
+        let scale = 0.65 / (dot(dx, dx) + aspect * aspect * dot(dy, dy) + 0.00002)
+        let x = dot(z, dx) * scale
+        let y = dot(z, dy) * scale * aspect * aspect
+        let limit = 1.0 / (1.0 + (x * x + y * y) * 0.09).sqrt()
+        p = Point { x: bounded(p.x - x * limit), y: bounded(p.y - y * limit) }
+        if x * x + y * y < 0.0004 { break }
+    }
+    p
+}
+
+fn scatter(field: waves.Field, e: Experiment, count: u64) -> Vec<Grain> {
+    let seed = e.seed.to_u32()
+    let grains: Vec<Grain> = Vec.with_capacity(count)
+    for _ in 0..count {
+        let start = Point { x: 0.4 + random(mut seed) * (LAST - 0.8), y: 0.4 + random(mut seed) * (LAST - 0.8) }
+        let light = random(mut seed)
+        let speed = random(mut seed)
+        let end = settle(field.samples, start, e.plate.aspect.to_f32(), 3 + (speed * 10.0).to_u64())
+        let spread = 0.35 + 1.9 * (1.0 - speed) * (1.0 - speed)
+        let rest = Point {
+            x: bounded(end.x + spread * (random(mut seed) - 0.5))
+            y: bounded(end.y + spread * (random(mut seed) - 0.5))
+        }
+        grains.push(Grain { start, end: if field.peak == 0.0 { start } else { rest }, light, speed })
+    }
+    grains
+}
+
+fn position(g: Grain, age: f32) -> Point {
+    let t = std.f32.min(1.0, age * (1.0 + 1.25 * g.speed))
+    let r = (1.0 - t) * (1.0 - t)
+    Point { x: g.end.x + (g.start.x - g.end.x) * r, y: g.end.y + (g.start.y - g.end.y) * r }
+}

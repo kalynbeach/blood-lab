@@ -1,0 +1,304 @@
+namespace lab
+
+fn moving(a: App) -> bool { a.playing || a.transitioning }
+
+priv fn tick(mut a: App, count: u64) {
+    a.study.ticks += count
+    if a.study.ticks > 1000000000 { a.study.ticks = 240 + a.study.ticks % 240 }
+}
+
+priv fn seek_phase(mut a: App, steps: i64) {
+    a.sweeping = false
+    a.playing = false
+    a.fraction = 0.0
+    a.study.offset = ((steps % 240 + 480 - (a.study.ticks % 240).to_i64()) % 240).to_u64()
+}
+
+priv fn advance(mut a: App, dt: f32) {
+    if a.transitioning {
+        let step = 3.0 * dt
+        a.study.tilt = (a.study.tilt + (if a.study.spatial { step } else { -step })).clamp(0.0, 1.0)
+        a.transitioning = a.study.tilt != (if a.study.spatial { 1.0 } else { 0.0 })
+    }
+    if !a.playing { return }
+    let rate: f64 = match a.study.rate { 0 => 15.0, 1 => 60.0, _ => 120.0 }
+    a.fraction += rate * dt.to_f64()
+    let ticks = a.fraction.floor().to_u64()
+    a.fraction -= ticks.to_f64()
+    tick(mut a, ticks)
+    if a.sweeping && ticks > 0 {
+        tune(mut a, a.study.plate.hz + ticks.to_f64() * 0.2)
+        if a.study.plate.hz == 1800.0 { a.sweeping = false; a.playing = false }
+    }
+}
+
+priv fn changed(mut a: App) {
+    a.trace.clear()
+    a.dirty = true
+}
+
+priv fn tune(mut a: App, hz: f64, exact: bool = false) {
+    let bounded = hz.clamp(25.0, 1800.0)
+    let next = if exact { bounded } else { (bounded * 10.0).round() / 10.0 }
+    if a.study.plate.hz != next { a.study.plate.hz = next; a.dirty = true }
+}
+
+priv fn adjacent(mut a: App, up: bool) {
+    let hz = a.study.plate.hz
+    let best = if up { 1801.0 } else { 24.0 }
+    for m in 1..=waves.ORDER {
+        for n in 1..=waves.ORDER {
+            let f = waves.frequency(a.study.plate.aspect, m, n)
+            if f > 1800.0 || f < 25.0 { continue }
+            if (up && f > hz && f < best) || (!up && f < hz && f > best) { best = f }
+        }
+    }
+    if best >= 25.0 && best <= 1800.0 { tune(mut a, best, true) }
+    else { a.notice = if up { "No higher mode in range" } else { "No lower mode in range" } }
+}
+
+priv fn spatial(mut a: App, on: bool) {
+    a.study.spatial = on
+    a.transitioning = !a.reduced && a.study.tilt != (if on { 1.0 } else { 0.0 })
+    if a.reduced { a.study.tilt = if on { 1.0 } else { 0.0 } }
+}
+
+priv fn activate(mut a: App, id: Control) -> u32 {
+    match id {
+        .Open => return 2
+        .Save => return 1
+        .Export => return 3
+        .Help => { a.help = !a.help; a.focus = .None }
+        .Play => { a.playing = !a.playing; a.sweeping = false }
+        .Step => { a.playing = false; a.sweeping = false; tick(mut a, 1); a.fraction = 0.0 }
+        .Rate => a.study.rate = (a.study.rate + 1) % 3
+        .Reset | .Seed => {
+            if id is .Seed { a.study.seed = (a.study.seed + 1) % 1000000; a.cloud.clear() }
+            a.study.ticks = 0
+            a.study.offset = 0
+            a.fraction = 0.0
+            a.sweeping = false
+            a.playing = !a.reduced
+        }
+        .Sweep => {
+            a.sweeping = !a.sweeping
+            a.playing = a.sweeping
+            if a.sweeping && a.study.plate.hz >= 1800.0 { tune(mut a, 25.0) }
+        }
+        .Prev | .Next => { a.sweeping = false; adjacent(mut a, id is .Next) }
+        .Mode(i) => {
+            if selectable(a, .Mode(i)) {
+                a.sweeping = false
+                let hz = a.field.modes[i].hz
+                tune(mut a, hz, true)
+            }
+        }
+        .Study(i) => {
+            a.study.plate = preset(i)
+            changed(mut a)
+            a.study.ticks = 300
+            a.study.offset = 0
+            a.fraction = 0.0
+            a.second = false
+            a.sweeping = false
+        }
+        .A | .B => {
+            a.second = id is .B
+            if a.second && a.study.plate.gain == 0.0 { a.study.plate.gain = 1.0; changed(mut a) }
+            if a.study.tilt > 0.0 || a.study.spatial { spatial(mut a, false) }
+        }
+        .Flat | .Spatial => spatial(mut a, id is .Spatial)
+        .Grains | .Field => a.study.grains = id is .Grains
+        _ => {}
+    }
+    0
+}
+
+priv fn set(mut a: App, id: Control, t: f64) {
+    let f = t.clamp(0.0, 1.0)
+    match id {
+        .Aspect => a.study.plate.aspect = 1.0 + (f * 100.0).round() / 200.0
+        .Damping => a.study.plate.damping = (10.0 * 50.0f64.pow(f)).round() / 10000.0
+        .Gain => {
+            a.study.plate.gain = (100.0 * f).round() / 100.0
+            if a.study.plate.gain == 0.0 { a.second = false }
+        }
+        .Phase => a.study.plate.phase = (360.0 * f).round()
+        .Lift => {
+            a.study.lift = f.to_f32() * 0.2
+            if !a.study.spatial { spatial(mut a, true) }
+            return
+        }
+        _ => { a.sweeping = false; tune(mut a, 25.0 + 1775.0 * f); return }
+    }
+    changed(mut a)
+}
+
+priv fn place(mut a: App, second: bool, x: f64, y: f64) {
+    let u = (x.clamp(0.01, 0.99) * 1000.0).round() / 1000.0
+    let v = (y.clamp(0.01, 0.99) * 1000.0).round() / 1000.0
+    if second { a.study.plate.bx = u; a.study.plate.by = v }
+    else { a.study.plate.ax = u; a.study.plate.ay = v }
+    changed(mut a)
+}
+
+priv fn rotate(mut a: App, angle: f64) {
+    a.study.angle = (angle.to_f32() + std.f32.PI).rem_euclid(std.f32.TAU) - std.f32.PI
+}
+
+priv fn drag(mut a: App, h: Hit, x: f32, y: f32, mods: u32) {
+    match h.id {
+        .Plate => {
+            if a.study.spatial { rotate(mut a, a.base + (x - a.origin).to_f64() / 170.0) }
+            else {
+                let c = camera(a, false)
+                let u = ((x - c.cx) / c.width + 0.5).to_f64()
+                let v = ((y - c.cy) / c.height + 0.5).to_f64()
+                let second = a.second
+                place(mut a, second, u, v)
+            }
+        }
+        .Clock => seek_phase(mut a, (a.base + (x - a.origin).to_f64()).round().to_i64())
+        .Dial => {
+            a.sweeping = false
+            let speed = if mods & 1 != 0 { 1.0 } else { 0.1 }
+            tune(mut a, a.base + (x - a.origin).to_f64().round() * speed, true)
+        }
+        .Gain | .Phase | .Lift | .Aspect | .Damping | .Tune => set(mut a, h.id, ((x - h.box.x) / h.box.w).to_f64())
+        _ => {}
+    }
+}
+
+priv fn target(a: App, x: f32, y: f32) -> Hit {
+    let none = hit(.None, 0.0, 0.0, 0.0, 0.0)
+    if a.help { return hit(.Help, 0.0, 0.0, a.w, a.h) }
+    for h in controls(a) {
+        if !h.box.has(x, y) || !selectable(a, h.id) { continue }
+        if h.id is .Plate && !a.study.spatial {
+            let c = camera(a, false)
+            if a.study.tilt > 0.0 || (x - c.cx).abs() > c.width * 0.5 || (y - c.cy).abs() > c.height * 0.5 { return none }
+        }
+        return h
+    }
+    none
+}
+
+priv fn pointer(mut a: App, kind: u32, x: f32, y: f32, mods: u32) -> u32 {
+    let h = target(a, x, y)
+    if h.id != a.hover { a.wheel = 0.0 }
+    a.hover = h.id
+    if kind == 1 {
+        a.focus = .None
+        a.notice = ""
+        a.origin = x
+        a.base = if h.id is .Clock { cycle(a.study).to_f64() } else if h.id is .Plate { a.study.angle.to_f64() } else { a.study.plate.hz }
+        a.drag = .Some(h)
+        if h.id is .Plate && !a.study.spatial {
+            let c = camera(a, false)
+            let p: view waves.Plate = a.study.plate
+            let b = c.project(p.bx.to_f32(), p.by.to_f32(), 0.0)
+            let first = c.project(p.ax.to_f32(), p.ay.to_f32(), 0.0)
+            let near_b = p.gain > 0.0 && (b.x - x).abs() < 11.0 && (b.y - y).abs() < 11.0
+            let near_a = (first.x - x).abs() < 11.0 && (first.y - y).abs() < 11.0
+            if near_b != near_a { a.second = near_b }
+        }
+    }
+    if a.drag is .Some(d) {
+        if kind == 3 {
+            a.drag = .None
+            if h.id == d.id { return activate(mut a, d.id) }
+        } else { drag(mut a, d, x, y, mods) }
+    }
+    0
+}
+
+priv fn tab(mut a: App, reverse: bool) {
+    let hits = controls(a)
+    let n = hits.len()
+    for i in 0..n {
+        if hits[i].id == a.focus {
+            for j in 1..=n {
+                let id = hits[(i + (if reverse { n - j } else { j })) % n].id
+                if selectable(a, id) { a.focus = id; break }
+            }
+            return
+        }
+    }
+    a.focus = hits[if reverse { n - 1 } else { 0 }].id
+}
+
+priv fn nudge(mut a: App, id: Control, code: u32, mods: u32) {
+    let sign = if code == 37 || code == 40 { -1.0 } else { 1.0 }
+    let d = sign * (if mods & 1 != 0 { 10.0 } else if mods & 4 != 0 { 0.1 } else { 1.0 })
+    match id {
+        .A | .B | .Plate => {
+            if id is .Plate && a.study.spatial { rotate(mut a, a.study.angle.to_f64() + d * 0.04); return }
+            let second = id is .B || (id is .Plate && a.second)
+            let p: view waves.Plate = a.study.plate
+            let x = if second { p.bx } else { p.ax }
+            let y = if second { p.by } else { p.ay }
+            let horizontal = code == 37 || code == 39
+            place(mut a, second, if horizontal { x + d * 0.01 } else { x }, if horizontal { y } else { y - d * 0.01 })
+        }
+        .Clock => seek_phase(mut a, cycle(a.study).to_i64() + (if mods & 1 != 0 { 10 } else { 1 }) * sign.to_i64())
+        .Damping => {
+            let delta = if mods & 1 != 0 { 0.001 } else { 0.0001 }
+            a.study.plate.damping = (a.study.plate.damping + sign * delta).clamp(0.001, 0.05)
+            changed(mut a)
+        }
+        .Gain | .Phase | .Aspect | .Lift => {
+            let now = control_value(a.study.plate, id, a.study.lift)
+            let step = if id is .Phase { 1.0 / 360.0 } else { 0.01 }
+            set(mut a, id, now + (if mods & 1 != 0 { d } else { sign }) * step)
+        }
+        _ => { a.sweeping = false; tune(mut a, a.study.plate.hz + d, true) }
+    }
+}
+
+priv fn key(mut a: App, code: u32, mods: u32) -> u32 {
+    a.notice = ""
+    if code == 27 { a.help = false; a.focus = .None; a.drag = .None; return 0 }
+    if mods & 2 != 0 {
+        a.help = false
+        return match code { 83 => 1, 79 => 2, 69 => 3, _ => 0 }
+    }
+    if a.help { if code == 63 || code == 13 { a.help = false }; return 0 }
+    let id: Control = match code {
+        9 => { tab(mut a, mods & 1 != 0); return 0 }
+        13 => a.focus, 32 => .Play, 46 => .Step, 82 => .Reset, 78 => .Seed, 63 => .Help
+        86 => if a.study.spatial { .Flat } else { .Spatial }
+        71 => if a.study.grains { .Field } else { .Grains }
+        49 | 50 | 51 | 52 => .Study(code.to_u64() - 49)
+        37 | 38 | 39 | 40 => { nudge(mut a, a.focus, code, mods); return 0 }
+        _ => .None
+    }
+    activate(mut a, id)
+}
+
+pub fn event(mut a: App, kind: u32, x: f32, y: f32, mods: u32) -> u32 {
+    if !x.is_finite() || !y.is_finite() { return 0 }
+    match kind {
+        0 => { a.w = std.f32.max(960.0, x); a.h = std.f32.max(680.0, y) }
+        1 | 2 | 3 => return pointer(mut a, kind, x, y, mods)
+        4 => return key(mut a, x.to_u32_sat(), mods)
+        5 => if !a.help && a.hover is .Tune | .Dial | .Clock | .Gain | .Phase | .Aspect | .Damping | .Lift {
+            a.wheel += x.clamp(-80.0, 80.0)
+            while a.wheel.abs() >= 20.0 {
+                let down = a.wheel > 0.0
+                nudge(mut a, a.hover, if down { 37 } else { 39 }, mods)
+                a.wheel += if down { -20.0 } else { 20.0 }
+            }
+        }
+        6 => advance(mut a, x.clamp(0.0, 0.1))
+        7 => {
+            a.reduced = x > 0.0
+            if a.reduced { a.sweeping = false; a.playing = false; spatial(mut a, a.study.spatial) }
+        }
+        8 => a.notice = match x.to_u32_sat() {
+            1 => "Experiment saved", 2 => "PNG exported", 3 => "Save failed", _ => "Could not open file"
+        }
+        9 => { a.drag = .None; a.hover = .None }
+        _ => {}
+    }
+    0
+}

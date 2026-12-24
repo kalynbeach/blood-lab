@@ -1,0 +1,84 @@
+namespace lab
+
+@derive(Copy)
+struct Rect { x: f32, y: f32, w: f32, h: f32 }
+
+@derive(Copy)
+struct Camera {
+    cx: f32, cy: f32, width: f32, height: f32
+    sin: f32, cos: f32, tilt: f32, lift: f32
+    wave: f32, quadrature: f32
+}
+
+fn stage(a: App) -> Rect { Rect { x: 26.0, y: 96.0, w: a.w - 374.0, h: a.h - 268.0 } }
+
+fn camera(a: App, exporting: bool) -> Camera {
+    let area = if exporting { Rect { x: 90.0, y: 90.0, w: 3020.0, h: 3020.0 } } else { stage(a) }
+    let aspect = a.study.plate.aspect.to_f32()
+    let t = a.study.tilt * a.study.tilt * (3.0 - 2.0 * a.study.tilt)
+    let (sin, cos) = (a.study.angle * t).sin_cos()
+    let tilt = 1.0 - t * 0.46
+    let lift = a.study.lift * t
+    let size = std.f32.min(area.w / (cos.abs() + sin.abs() / aspect),
+        area.h / (tilt * (sin.abs() + cos.abs() / aspect) + 2.0 * lift))
+    let (q, w) = (cycle(a.study).to_f32() * (std.f32.TAU / 240.0)).sin_cos()
+    Camera {
+        cx: area.x + area.w * 0.5, cy: area.y + area.h * 0.5, width: size, height: size / aspect
+        sin, cos, tilt, lift, wave: w, quadrature: q
+    }
+}
+
+fn Camera.project(c: Camera, u: f32, v: f32, z: f32) -> Point {
+    let x = (u - 0.5) * c.width
+    let y = (v - 0.5) * c.height
+    Point { x: c.cx + x * c.cos - y * c.sin, y: c.cy + (x * c.sin + y * c.cos) * c.tilt - c.width * z * c.lift }
+}
+
+priv fn vertex(mut out: [f32], i: u64, c: Camera, u: f32, v: f32, z: f32, grain: bool) {
+    let p = c.project(u, v, z)
+    out[i] = p.x
+    out[i + 1] = p.y
+    let depth = (u - 0.5) * c.sin + (v - 0.5) * c.cos * c.height / c.width
+    out[i + 2] = 0.5 - depth * 0.5 - z * c.lift * 0.3 - (if grain { 0.004 } else { 0.0 })
+}
+
+fn displacement(c: Camera, v: waves.Sample) -> f32 { v.re * c.wave - v.im * c.quadrature }
+
+fn mesh(mut out: [f32], c: Camera, field: waves.Field, grains: bool) {
+    for i in 0..field.samples.len() {
+        let f = field.samples[i]
+        let z = displacement(c, f)
+        let j = i * 8
+        vertex(mut out, j, c, (i % SIDE).to_f32() / LAST, (i / SIDE).to_f32() / LAST, z, false)
+        let power = f.re * f.re + f.im * f.im
+        let node = if field.peak == 0.0 { 0.0f32 } else { 1.0 / (1.0 + 130.0 * power) }
+        let gain: f32 = if grains { 0.35 } else { 1.0 }
+        let crest = std.f32.max(0.0, z)
+        let trough = std.f32.max(0.0, -z)
+        let ink = gain * (0.19 * node + 0.11 * power.sqrt())
+        out[j + 3] = 0.046 + ink * 0.38 + gain * (0.17 * crest + 0.69 * trough)
+        out[j + 4] = 0.077 + ink * 0.76 + gain * (0.64 * crest + 0.19 * trough)
+        out[j + 5] = 0.112 + ink + gain * (0.86 * crest + 0.055 * trough)
+        out[j + 6] = 1.0
+        out[j + 7] = if grains { 0.0 } else { 8.0 * z }
+    }
+}
+
+fn dust(mut out: [f32], c: Camera, a: App) {
+    let age = std.f32.min(1.0, a.study.ticks.to_f32() / 144.0)
+    let diameter = std.f32.max(1.25, c.width / 335.0)
+    for i in 0..a.cloud.len() {
+        let g = a.cloud[i]
+        let p = position(g, age)
+        let f = value(a.field.samples, p)
+        let z = displacement(c, f)
+        let j = (SIDE * SIDE + i) * 8
+        vertex(mut out, j, c, p.x / LAST, p.y / LAST, z, true)
+        let b = g.light
+        out[j + 3] = 0.60 + 0.40 * b
+        out[j + 4] = 0.72 + 0.28 * b
+        out[j + 5] = 0.90 + 0.10 * b
+        out[j + 6] = 0.33 + 0.65 * b
+        out[j + 7] = diameter * (0.68 + b * 0.93)
+    }
+}

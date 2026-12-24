@@ -1,0 +1,45 @@
+namespace resonance
+
+@export("rs_open")
+pub fn open(reduced: u32) -> u64 {
+    std.hot.box_new<lab.App>(lab.start(reduced != 0))
+}
+
+@export("rs_close")
+pub fn close(handle: u64) {
+    std.hot.box_drop<lab.App>(handle)
+}
+
+@export("rs_event")
+pub fn event(handle: u64, kind: u32, x: f32, y: f32, mods: u32) -> u32 {
+    let app = std.hot.box_take<lab.App>(handle)
+    defer { std.hot.box_put(handle, move app) }
+    lab.event(mut app, kind, x, y, mods)
+}
+
+priv fn write(text: str, mut bytes: [u8]) -> u32 {
+    if text.len() > bytes.len() { return 0 }
+    for i in 0..text.len() { bytes[i] = text.byte(i) }
+    text.len().to_u32()
+}
+
+@export("rs_frame")
+pub fn frame(handle: u64, mut vertices: [f32], mut bytes: [u8], exporting: u32) -> u32 {
+    let app = std.hot.box_take<lab.App>(handle)
+    defer { std.hot.box_put(handle, move app) }
+    write(lab.render(mut app, mut vertices, exporting != 0), mut bytes)
+}
+
+@export("rs_save")
+pub fn save(handle: u64, mut bytes: [u8]) -> u32 {
+    let app = std.hot.box_take<lab.App>(handle)
+    defer { std.hot.box_put(handle, move app) }
+    write(lab.save(app), mut bytes)
+}
+
+@export("rs_load")
+pub fn load(handle: u64, bytes: [u8]) -> u32 {
+    let app = std.hot.box_take<lab.App>(handle)
+    defer { std.hot.box_put(handle, move app) }
+    if lab.load(mut app, bytes) { 1 } else { 0 }
+}

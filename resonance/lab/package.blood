@@ -1,0 +1,1 @@
+Package { name: "lab", deps: [Dep { name: "waves", source: .Path { path: "../waves" } }] }
