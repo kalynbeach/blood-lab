@@ -3,6 +3,39 @@ namespace feedback
 @derive(Copy, Eq)
 pub enum Pass { Hold, Draw, Seed, Clear }
 
+@derive(Copy)
+priv struct Point { x: f32, y: f32 }
+
+@derive(Copy)
+priv struct Stroke { start: Point, end: Point, lifted: bool = false }
+
+pub fn Synth.paint(mut s: Synth, x: f32, y: f32) -> bool {
+    if !x.is_finite() || !y.is_finite() || x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0 { return false }
+    let end = Point { x, y }
+    let start = end
+    if s.stroke is .Some(previous) && !previous.lifted { start = previous.start }
+    s.stroke = .Some(Stroke { start, end })
+    true
+}
+
+pub fn Synth.lift(mut s: Synth) {
+    if s.stroke is .Some(line) {
+        s.stroke = .Some(Stroke { start: line.start, end: line.end, lifted: true })
+    }
+}
+
+priv fn Synth.ink(mut s: Synth, mut out: [f32]) {
+    let .Some(line) = s.stroke else {
+        for i in 24..28 { out[i] = -1.0 }
+        return
+    }
+    out[24] = line.start.x
+    out[25] = line.start.y
+    out[26] = line.end.x
+    out[27] = line.end.y
+    s.stroke = if line.lifted { .None } else { .Some(Stroke { start: line.end, end: line.end }) }
+}
+
 pub struct Synth {
     priv patch: Patch
     priv limits: Vec<Dial>
@@ -10,6 +43,7 @@ pub struct Synth {
     priv phase_b: f64 = 0.0
     priv elapsed: f64 = 0.0
     priv credit: f64 = 0.0
+    priv stroke: Option<Stroke> = .None
     priv pulse: u32 = 0
     priv steps: u32 = 0
     priv pending: Pass = .Seed
@@ -22,6 +56,7 @@ pub fn Synth.save(s: Synth) -> str { std.json.encode(s.patch) }
 
 priv fn Synth.restart(mut s: Synth) {
     s.pulse = 0
+    s.stroke = .None
     s.phase_a = 0.0
     s.phase_b = 0.0
     s.elapsed = 0.0
@@ -73,6 +108,7 @@ pub fn Synth.pulse(mut s: Synth) { s.pulse = 30 }
 
 pub fn Synth.clear(mut s: Synth) {
     s.pulse = 0
+    s.stroke = .None
     s.steps = 0
     s.credit = 0.0
     s.pending = .Clear
@@ -104,7 +140,7 @@ priv fn signal(phase: f64) -> f32 { (phase * 6.283185307179586).sin().to_f32() }
 
 priv fn advance(phase: f64, r: Route) -> f64 { (phase + r.rate.to_f64() / 6000.0).fract() }
 
-pub const WORDS: u64 = 24
+pub const WORDS: u64 = 28
 
 pub fn Synth.render(mut s: Synth, mut out: [f32]) -> Pass {
     if out.len() < WORDS { return .Hold }
@@ -150,5 +186,6 @@ pub fn Synth.render(mut s: Synth, mut out: [f32]) -> Pass {
     out[21] = shift.sin() * 0.577350269
     out[22] = (1.0 - out[20]) / 3.0
     out[23] = s.patch.blend.to_f32()
+    s.ink(mut out)
     if pass == .Seed { .Seed } else { .Draw }
 }

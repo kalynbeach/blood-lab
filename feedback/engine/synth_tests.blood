@@ -121,3 +121,27 @@ test "pulse adds a bounded half second of feed without changing the patch" {
     assert s.save() == saved
     assert !s.load(saved.replace("\"blend\":2", "\"blend\":42"))
 }
+
+test "pen joins subframe motion, lifts between strokes and clears with history" {
+    let s = Synth.new()
+    let out = Vec.filled<f32>(WORDS, 0.0)
+    let saved = s.save()
+    let _ = s.render(mut out)
+    assert !s.paint(-0.1, 0.0)
+    assert s.paint(0.1, 0.2)
+    assert s.paint(0.4, 0.6)
+    let _ = s.render(mut out)
+    assert out[24] == 0.1 && out[26] == 0.4
+    assert s.paint(0.7, 0.8)
+    s.lift()
+    let _ = s.render(mut out)
+    assert out[24] == 0.4 && out[27] == 0.8
+    let _ = s.render(mut out)
+    assert out[24] < 0.0
+    assert s.paint(0.8, 0.4)
+    s.clear()
+    assert s.render(mut out) == .Clear
+    let _ = s.render(mut out)
+    assert out[24] < 0.0
+    assert s.save() == saved
+}
