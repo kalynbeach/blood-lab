@@ -1,0 +1,652 @@
+namespace panel
+
+const IDLE: f64 = 2.5
+const READING: f64 = 6.0
+
+fn send(mut a: App, move msg: player.Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    let effect = reach(a, msg)
+    let was = mode(a)
+    let tallies = a.player.live.tallies
+    player.on(mut a.player, move msg, mut out)
+    a.lit.toward(a.now, if a.player.transport is .Playing { 1.0 } else { 0.0 }, 4.3, a.reduced)
+    if mode(a) != was {
+        enter(mut a)
+        cmds.focus(home(a))
+    }
+    match if a.player.live.tallies != tallies { Reach.Library } else { effect } {
+        .None => ()
+        .Rows => refresh(mut a)
+        .Library => catch_up(mut a, mut cmds)
+    }
+}
+
+@derive(Copy, Eq)
+enum Reach { None, Rows, Library }
+
+priv fn reach(a: App, msg: player.Msg) -> Reach {
+    match msg {
+        .Edit { .. } | .Remove(_) | .NewList { .. } | .NewSmart { .. } | .EditSmart { .. } | .Delete(_) | .Rename { .. }
+        | .AddTo { .. } | .RemoveFrom { .. } | .MoveIn { .. } | .Unrepeat(_) | .Rate { .. } => .Library
+        .Host(.Scanned { .. }) | .Host(.ScanDone { .. }) | .Host(.Failed { .. }) | .Host(.Advanced { .. }) | .Host(.Ended { .. }) => .Library
+        .Settings(s) => if s.sort == a.player.settings.sort { .None } else { .Rows }
+        _ => .None
+    }
+}
+
+fn enter(mut a: App) {
+    a.show = Ease { from: if a.reduced { 1.0 } else { 0.0 }, to: 1.0, at: a.now + 0.1, rate: 9.0 }
+    a.menu = .None
+    a.drag = .None
+    a.hud = Ease { from: 1.0, to: 1.0 }
+    a.stirred = a.now
+}
+
+fn catch_up(mut a: App, mut cmds: ui.Cmds<Msg>) {
+    if a.player.scan.is_some() && a.now - a.refreshed < 0.5 {
+        if !a.waiting {
+            a.waiting = true
+            cmds.after(std.time.millis(500), .Catch)
+        }
+        return
+    }
+    a.waiting = false
+    tally(mut a)
+    refresh(mut a)
+    a.refreshed = a.now
+}
+
+pub fn install(mut a: App, move model: player.Model) {
+    a.player = move model
+    tally(mut a)
+    refresh(mut a)
+    a.refreshed = a.now
+}
+
+fn tally(mut a: App) {
+    if a.source is .List(id) && list_of(a, id).is_none() {
+        a.source = .Music
+        a.filter = player.Filter {}
+    }
+    let counts: Vec<u64> = []
+    for l in a.player.library.lists {
+        counts.push(match l.body {
+            .Manual(entries) => entries.len()
+            .Smart(s) => player.matching(a.player, s)
+        })
+    }
+    a.counts = counts
+}
+
+fn source_total(a: App) -> u64 {
+    if a.source is .List(id) {
+        for i in 0..a.player.library.lists.len() {
+            if a.player.library.lists[i].id == id { return a.counts.get_cloned(i) ?? 0 }
+        }
+    }
+    a.player.library.tracks.len()
+}
+
+pub fn refresh(mut a: App) {
+    let kept: Set<u64> = Set.new()
+    if a.picked.count > 0 {
+        for i in 0..a.rows.len() { if a.picked.marks.get_cloned(i) ?? false { let _ = kept.insert(row_key(a.rows[i])) } }
+    }
+    let focus = a.rows.get_cloned(a.picked.cursor)
+    let filter = a.filter.clone()
+    a.choices = player.cascade(a.player, a.source, mut filter)
+    a.filter = filter
+    a.rows = player.rows(a.player, a.source, a.filter, sort_of(a))
+    a.total = source_total(a)
+    let ms: u64 = 0
+    let marks: Vec<bool> = []
+    let count: u64 = 0
+    let cursor: u64 = 0
+    let anchor: u64 = 0
+    for i in 0..a.rows.len() {
+        let item = a.rows[i]
+        if track(a, item.track) is .Some(t) { ms += t.file.duration_ms }
+        let on = !kept.is_empty() && kept.contains(row_key(item))
+        marks.push(on)
+        if on {
+            if count == 0 { anchor = i; cursor = i }
+            count += 1
+            if focus is .Some(f) && f == item { cursor = i }
+        }
+    }
+    a.seconds = ms / 1000
+    a.picked = Picked { marks, count, anchor, cursor }
+    settle_scroll(mut a)
+}
+
+priv fn row_key(item: player.Item) -> u64 {
+    match item.entry { .Some(e) => e.raw * 2 + 1, .None => item.track.raw * 2 }
+}
+
+fn picks(a: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if a.picked.count == 0 { return out }
+    for i in 0..a.picked.marks.len() { if a.picked.marks[i] { out.push(i) } }
+    out
+}
+
+fn picked_tracks(a: App) -> Vec<player.TrackId> {
+    if a.pane is .Queue {
+        if a.queued is .Some(i) && queue_item(a, queue_line(a, i)) is .Some(item) { return [item.track] }
+        return []
+    }
+    picks(a).map { i => a.rows[i].track }
+}
+
+fn pick_none(mut a: App) {
+    a.picked = Picked { marks: a.picked.marks.map { _ => false } }
+}
+
+fn pick_only(mut a: App, i: u64) {
+    pick_none(mut a)
+    if i >= a.picked.marks.len() { return }
+    a.picked.marks[i] = true
+    a.picked.count = 1
+    a.picked.anchor = i
+    a.picked.cursor = i
+}
+
+fn pick_range(mut a: App, to: u64) {
+    let from = a.picked.anchor
+    let (lo, hi) = if from < to { (from, to) } else { (to, from) }
+    let count: u64 = 0
+    for i in 0..a.picked.marks.len() {
+        let on = i >= lo && i <= hi
+        a.picked.marks[i] = on
+        if on { count += 1 }
+    }
+    a.picked.count = count
+    a.picked.cursor = to
+}
+
+fn pick_toggle(mut a: App, i: u64) {
+    if i >= a.picked.marks.len() { return }
+    let on = !a.picked.marks[i]
+    a.picked.marks[i] = on
+    if on { a.picked.count += 1 } else { a.picked.count -= 1 }
+    a.picked.anchor = i
+    a.picked.cursor = i
+}
+
+fn pane_rect(l: Layout, pane: Pane) -> Option<light.Rect> {
+    match pane {
+        .Table => if l.table is .Some(t) { .Some(box(t.x + 1.0, t.y + HEAD, t.w - 2.0, t.h - HEAD - 1.0)) } else { .None }
+        .Side => if l.side is .Some(s) { .Some(box(s.x, s.y + 30.0, s.w, s.h - 62.0)) } else { .None }
+        .Genre => choice_rect(l, 0.0)
+        .Artist => choice_rect(l, 1.0)
+        .Album => choice_rect(l, 2.0)
+        .Queue => l.queue
+    }
+}
+
+priv fn choice_rect(l: Layout, i: f32) -> Option<light.Rect> {
+    let .Some(b) = l.browser else { return .None }
+    .Some(box(b.x + i * b.w / 3.0 + 6.0, b.y + 32.0, b.w / 3.0 - 12.0, 110.0))
+}
+
+fn extent(a: App, pane: Pane) -> f32 {
+    match pane {
+        .Table => a.rows.len().to_f32() * ROW + 6.0
+        .Side => side_height(a)
+        .Genre => (a.choices.genres.len() + 1).to_f32() * CHOICE
+        .Artist => (a.choices.artists.len() + 1).to_f32() * CHOICE
+        .Album => (a.choices.albums.len() + 1).to_f32() * CHOICE
+        .Queue => queue_count(a).to_f32() * ROW
+    }
+}
+
+fn offset(a: App, l: Layout, pane: Pane) -> f32 {
+    let .Some(r) = pane_rect(l, pane) else { return 0.0 }
+    std.f32.clamp(a.scroll[lane(pane)], 0.0, std.f32.max(0.0, extent(a, pane) - r.h))
+}
+
+fn scroll(mut a: App, pane: Pane, by: f32) {
+    a.scroll[lane(pane)] += by
+    a.scroll[lane(pane)] = offset(a, layout(a), pane)
+}
+
+fn turn(mut a: App, x: f32, y: f32, dy: f32) {
+    if !(a.sheet is .None) { a.sunk = sunken(a, a.sunk + dy); return }
+    let l = layout(a)
+    let panes: [Pane; 6] = [.Table, .Side, .Genre, .Artist, .Album, .Queue]
+    for p in panes { if pane_rect(l, p) is .Some(r) && inside(r, x, y) { scroll(mut a, p, dy) } }
+}
+
+fn settle_scroll(mut a: App) {
+    let l = layout(a)
+    let panes: [Pane; 6] = [.Table, .Side, .Genre, .Artist, .Album, .Queue]
+    for p in panes { if pane_rect(l, p).is_some() { a.scroll[lane(p)] = offset(a, l, p) } }
+}
+
+fn reveal(mut a: App, pane: Pane, top: f32, h: f32) {
+    let l = layout(a)
+    let .Some(r) = pane_rect(l, pane) else { return }
+    let y = offset(a, l, pane)
+    let to = if top < y { top } else if top + h > y + r.h { top + h - r.h } else { y }
+    a.scroll[lane(pane)] = to
+    a.scroll[lane(pane)] = offset(a, l, pane)
+}
+
+fn page(a: App, pane: Pane) -> u64 {
+    if pane_rect(layout(a), pane) is .Some(r) { std.num.max(1u64, (r.h / ROW).to_u64() - 1) } else { 1 }
+}
+
+fn bar(a: App, l: Layout, pane: Pane) -> Option<light.Rect> {
+    let .Some(r) = pane_rect(l, pane) else { return .None }
+    let all = extent(a, pane)
+    if all <= r.h + 0.5 { return .None }
+    let h = std.f32.max(24.0, r.h * r.h / all)
+    let room = r.h - h - 4.0
+    .Some(box(r.x + r.w - 8.0, r.y + 2.0 + room * offset(a, l, pane) / (all - r.h), 5.0, h))
+}
+
+fn table_spot(a: App, l: Layout, x: f32, y: f32) -> Spot {
+    let .Some(t) = l.table else { return .None }
+    let .Some(r) = pane_rect(l, .Table) else { return .None }
+    let cells = columns(a, t.w)
+    if y < r.y {
+        for i in 1..cells.len() {
+            let c = cells[i]
+            if i > 1 && (t.x + c.x - x).abs() < 4.0 { return .Edge(c.column) }
+        }
+        for c in cells { if x >= t.x + c.x && x < t.x + c.x + c.w { return .Head(c.column) } }
+        return .None
+    }
+    if bar(a, l, .Table).is_some() && x > r.x + r.w - 11.0 { return .Bar }
+    let row = ((y - r.y + offset(a, l, .Table)) / ROW).to_u64()
+    if row >= a.rows.len() { return .None }
+    for c in cells {
+        if c.column is .Rating && x >= t.x + c.x + 18.0 && x < t.x + c.x + c.w {
+            let star = std.f32.clamp((x - t.x - c.x - 21.0) / STAR, 0.0, 4.0).to_u64() + 1
+            return .Star { row, stars: star.to_u8() }
+        }
+    }
+    .Row(row)
+}
+
+fn list_spot(a: App, l: Layout, pane: Pane, x: f32, y: f32) -> Spot {
+    if pane is .Table { return table_spot(a, l, x, y) }
+    let .Some(r) = pane_rect(l, pane) else { return .None }
+    if bar(a, l, pane).is_some() && x > r.x + r.w - 11.0 { return .Bar }
+    let at = y - r.y + offset(a, l, pane)
+    if at < 0.0 { return .None }
+    let (i, count) = match pane {
+        .Side => {
+            if side_at(a, at) is .Some(i) { return .Row(i) }
+            return .None
+        }
+        .Queue => ((at / ROW).to_u64(), queue_count(a))
+        .Genre => ((at / CHOICE).to_u64(), a.choices.genres.len() + 1)
+        .Artist => ((at / CHOICE).to_u64(), a.choices.artists.len() + 1)
+        .Album => ((at / CHOICE).to_u64(), a.choices.albums.len() + 1)
+        .Table => (0u64, 0u64)
+    }
+    if i < count { .Row(i) } else { .None }
+}
+
+priv fn additive(a: App, mods: ui.Mods) -> bool { mods.cmd || (a.platform is .Web && mods.ctrl) }
+
+fn grab(mut a: App, pane: Pane, x: f32, y: f32, clicks: u32, given: ui.Mods, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    let mods = ui.Mods { cmd: given.cmd || a.mods.cmd, shift: given.shift || a.mods.shift, opt: given.opt || a.mods.opt, ctrl: given.ctrl || a.mods.ctrl }
+    let l = layout(a)
+    let spot = list_spot(a, l, pane, x, y)
+    a.pane = if pane is .Queue { .Queue } else { .Table }
+    if a.platform is .Mac && mods.ctrl && !mods.cmd {
+        open_menu(mut a, x, y)
+        return
+    }
+    match spot {
+        .None => { if pane is .Table { pick_none(mut a) } }
+        .Bar => {
+            let .Some(thumb) = bar(a, l, pane) else { return }
+            let grip = if y >= thumb.y && y <= thumb.y + thumb.h { y - thumb.y } else { thumb.h / 2.0 }
+            a.drag = .Bar { pane, grip }
+            hover(mut a, pane, x, y)
+        }
+        .Head(column) => sort_by(mut a, column, mut out, mut cmds)
+        .Edge(column) => a.drag = .Edge { column, x }
+        .Star { row, stars } => rate_row(mut a, row, stars, mut out, mut cmds)
+        .Row(i) => match pane {
+            .Table => {
+                if clicks >= 2 { start_row(mut a, i, mut out, mut cmds); return }
+                if mods.shift { pick_range(mut a, i) }
+                else if additive(a, mods) { pick_toggle(mut a, i) }
+                else if !(a.picked.marks.get_cloned(i) ?? false) { pick_only(mut a, i) }
+                a.drag = .Rows { pane, from: i, x, y, live: false, plain: !mods.shift && !additive(a, mods) }
+            }
+            .Queue => {
+                let line = queue_line(a, i)
+                if queue_item(a, line).is_none() { return }
+                a.queued = .Some(i)
+                if clicks >= 2 { start_line(mut a, line, mut out, mut cmds); return }
+                if line is .Next(_) { a.drag = .Rows { pane, from: i, x, y, live: false, plain: true } }
+            }
+            .Side => choose_source(mut a, side_source(a, i))
+            .Genre | .Artist | .Album => choose(mut a, pane, i, additive(a, mods))
+        }
+    }
+}
+
+fn hover(mut a: App, pane: Pane, x: f32, y: f32) {
+    match a.drag {
+        .None => {
+            a.over = .Some(pane)
+            a.spot = list_spot(a, layout(a), pane, x, y)
+        }
+        .Rows { pane: from, from: i, x: x0, y: y0, live, plain } => {
+            let far = (x - x0).abs() + (y - y0).abs() > 5.0
+            a.drag = .Rows { pane: from, from: i, x: if live || far { x } else { x0 }, y: if live || far { y } else { y0 }, live: live || far, plain }
+        }
+        .Edge { column, x: x0 } => {
+            let dx = x - x0
+            let cells = columns(a, (layout(a).table ?? box(0.0, 0.0, 0.0, 0.0)).w)
+            let old = a.widths
+            a.widths.set(column, old.of(column) - dx)
+            let moved = old.of(column) - a.widths.of(column)
+            for i in 2..cells.len() {
+                if cells[i].column == column && i > 2 {
+                    let before = cells[i - 1].column
+                    a.widths.set(before, old.of(before) + moved)
+                }
+            }
+            a.drag = .Edge { column, x: x0 + moved }
+        }
+        .Bar { pane: p, grip } => {
+            let l = layout(a)
+            let .Some(r) = pane_rect(l, p) else { return }
+            let .Some(thumb) = bar(a, l, p) else { return }
+            let room = r.h - thumb.h - 4.0
+            let k = std.f32.clamp((y - grip - r.y - 2.0) / std.f32.max(1.0, room), 0.0, 1.0)
+            a.scroll[lane(p)] = k * (extent(a, p) - r.h)
+        }
+    }
+}
+
+fn drop_row(a: App, pane: Pane, y: f32) -> Option<u64> {
+    let l = layout(a)
+    let .Some(r) = pane_rect(l, pane) else { return .None }
+    let at = (y - r.y + offset(a, l, pane)) / ROW
+    if at < 0.0 { return .Some(0) }
+    .Some(std.f32.round(at).to_u64())
+}
+
+fn inside(r: light.Rect, x: f32, y: f32) -> bool { at(r).contains(x, y) }
+
+fn drop_list(a: App, x: f32, y: f32) -> Option<player.ListId> {
+    let l = layout(a)
+    let .Some(r) = pane_rect(l, .Side) else { return .None }
+    if !inside(r, x, y) { return .None }
+    let .Some(i) = side_at(a, y - r.y + offset(a, l, .Side)) else { return .None }
+    if side_source(a, i) is .List(id) && list_of(a, id) is .Some(p) && p.body is .Manual(_) { return .Some(id) }
+    .None
+}
+
+fn drop_queue(a: App, x: f32, y: f32) -> bool {
+    layout(a).queue is .Some(q) && inside(q, x, y)
+}
+
+fn reorders(a: App) -> bool {
+    let s = sort_of(a)
+    manual(a) && s.column is .Order && !s.down && !narrowed(a)
+}
+
+fn release(mut a: App, x: f32, y: f32, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    let drag = a.drag
+    a.drag = .None
+    let .Rows { pane, from, live, plain, .. } = drag else { return }
+    if !live {
+        if pane is .Table && plain && a.picked.count > 1 { pick_only(mut a, from) }
+        return
+    }
+    if pane is .Queue {
+        let .Next(i) = queue_line(a, from) else { return }
+        let .Some(to) = drop_row(a, .Queue, y) else { return }
+        let last = a.player.queue.up_next.len()
+        let at = std.num.min(if to > 0 { to - 1 } else { 0 }, last)
+        let to = if at > i { at - 1 } else { at }
+        if to != i {
+            send(mut a, .MoveQueued { from: i, to }, mut out, mut cmds)
+            a.queued = .Some(to + 1)
+        }
+        return
+    }
+    if drop_list(a, x, y) is .Some(list) {
+        add_to(mut a, list, picked_tracks(a), mut out, mut cmds)
+        return
+    }
+    if drop_queue(a, x, y) {
+        send(mut a, .Enqueue(picked_tracks(a)), mut out, mut cmds)
+        return
+    }
+    let .Some(table) = layout(a).table else { return }
+    if a.source is .List(list) && reorders(a) && inside(table, x, y) && drop_row(a, .Table, y) is .Some(to) {
+        let moved = picks(a)
+        let above: u64 = 0
+        let below: u64 = 0
+        for i in moved {
+            if i < to {
+                player.on(mut a.player, .MoveIn { list, from: i - above, to: std.num.min(to, a.rows.len()) - 1 }, mut out)
+                above += 1
+            } else {
+                player.on(mut a.player, .MoveIn { list, from: i, to: to + below }, mut out)
+                below += 1
+            }
+        }
+        catch_up(mut a, mut cmds)
+    }
+}
+
+fn rate_row(mut a: App, row: u64, stars: u8, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    let id = a.rows[row].track
+    let now = if track(a, id) is .Some(t) { t.rating } else { 0 }
+    send(mut a, .Rate { tracks: [id], stars: if now == stars { 0 } else { stars } }, mut out, mut cmds)
+}
+
+fn start_row(mut a: App, at: u64, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    if at >= a.rows.len() { return }
+    let msg = player.Msg.Start { source: a.source, rows: a.rows.clone(), at }
+    send(mut a, move msg, mut out, mut cmds)
+}
+
+fn start_line(mut a: App, line: Line, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    match line {
+        .Next(i) => send(mut a, .StartQueued(i), mut out, mut cmds)
+        .Context(i) => send(mut a, .StartContext(i), mut out, mut cmds)
+        .Row(i) => start_row(mut a, i, mut out, mut cmds)
+        _ => ()
+    }
+}
+
+fn sort_by(mut a: App, column: player.Column, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    if column is .Order && a.source is .Music { return }
+    let now = sort_of(a)
+    let next = player.Sort { column, down: now.column == column && !now.down }
+    match a.source {
+        .List(id) => {
+            a.sorts.insert(id, next)
+            refresh(mut a)
+        }
+        .Music => {
+            let s = a.player.settings.clone()
+            s.sort = next
+            send(mut a, .Settings(s), mut out, mut cmds)
+        }
+    }
+}
+
+fn choose_source(mut a: App, source: player.Source) {
+    if a.source == source { return }
+    a.source = source
+    a.filter = player.Filter {}
+    a.scroll[lane(.Table)] = 0.0
+    a.picked = Picked {}
+    refresh(mut a)
+}
+
+fn choose(mut a: App, pane: Pane, i: u64, add: bool) {
+    let name = if i == 0 { "" } else {
+        match pane {
+            .Genre => a.choices.genres[i - 1].clone()
+            .Artist => a.choices.artists[i - 1].clone()
+            _ => a.choices.albums[i - 1].clone()
+        }
+    }
+    let list = match pane { .Genre => a.filter.genres.clone(), .Artist => a.filter.artists.clone(), _ => a.filter.albums.clone() }
+    let had = list.contains(name)
+    if i == 0 { list.clear() }
+    else if !add { list = [name] }
+    else if had { list.retain { n => n != name } }
+    else { list.push(name) }
+    match pane { .Genre => a.filter.genres = list, .Artist => a.filter.artists = list, _ => a.filter.albums = list }
+    a.scroll[lane(.Table)] = 0.0
+    refresh(mut a)
+}
+
+fn add_to(mut a: App, list: player.ListId, move tracks: Vec<player.TrackId>, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    if tracks.is_empty() { return }
+    let twice = player.duplicates(a.player, list, tracks).len()
+    if twice > 0 {
+        a.sheet = .Ask(.Repeats { list, tracks, twice })
+        return
+    }
+    send(mut a, .AddTo { list, tracks, repeats: true }, mut out, mut cmds)
+}
+
+fn slide(mut a: App, which: Slide, to: f32, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    let k = std.f32.clamp(to, 0.0, 1.0)
+    match which {
+        .Seek => { if length_ms(a) > 0 && a.player.queue.current.is_some() { a.scrub = .Some(k) } }
+        .Volume => send(mut a, .Volume(k), mut out, mut cmds)
+        .Crossfade => send(mut a, .Crossfade(std.f32.round(k * 12.0).to_u32()), mut out, mut cmds)
+        .Preamp => gain(mut a, which, decibels(k), mut out, mut cmds)
+        .Band(_) => gain(mut a, which, decibels(k), mut out, mut cmds)
+    }
+}
+
+priv fn decibels(k: f32) -> f32 {
+    let db = std.f32.round((k * 24.0 - 12.0) * 10.0) / 10.0
+    if db.abs() < 0.5 { 0.0 } else { db }
+}
+
+fn gain(mut a: App, which: Slide, db: f32, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    let near = std.f32.clamp(db, -12.0, 12.0)
+    match which {
+        .Band(index) => send(mut a, .Band { index, db: near }, mut out, mut cmds)
+        _ => send(mut a, .Preamp(near), mut out, mut cmds)
+    }
+}
+
+fn slide_by(mut a: App, which: Slide, steps: f32, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    let s = a.player.settings
+    match which {
+        .Seek => send(mut a, .Nudge((steps * 5000.0).to_i64()), mut out, mut cmds)
+        .Volume => send(mut a, .Volume(std.f32.clamp(s.volume + steps * 0.05, 0.0, 1.0)), mut out, mut cmds)
+        .Crossfade => send(mut a, .Crossfade(std.f32.clamp(s.crossfade_s.to_f32() + steps, 0.0, 12.0).to_u32()), mut out, mut cmds)
+        .Preamp => gain(mut a, which, s.eq.preamp + steps * 0.5, mut out, mut cmds)
+        .Band(i) => gain(mut a, which, s.eq.bands[i] + steps * 0.5, mut out, mut cmds)
+    }
+}
+
+fn enabled(a: App, act: Act) -> bool {
+    match act {
+        .Previous | .Next | .Stop => a.player.queue.current.is_some()
+        .Play => a.player.queue.current.is_some() || !empty(a)
+        .Browser | .Equalizer => mode(a) != .Library || !empty(a)
+        _ => true
+    }
+}
+
+fn perform(mut a: App, act: Act, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    if !enabled(a, act) { return }
+    match act {
+        .Previous => send(mut a, .Previous, mut out, mut cmds)
+        .Next => send(mut a, .Next, mut out, mut cmds)
+        .Stop => send(mut a, .Stop, mut out, mut cmds)
+        .Shuffle => send(mut a, .Shuffle, mut out, mut cmds)
+        .Repeat => send(mut a, .Repeat, mut out, mut cmds)
+        .Mute => send(mut a, .Mute, mut out, mut cmds)
+        .Play => {
+            let chosen: Option<u64> = if a.picked.count > 0 { .Some(a.picked.cursor) } else { .None }
+            let msg = if a.player.queue.current.is_none() { player.press_play(a.player, a.source, a.rows, chosen) } else { player.Msg.Toggle }
+            send(mut a, move msg, mut out, mut cmds)
+        }
+        .Browser | .Equalizer | .Queue => {
+            let s = a.player.settings.clone()
+            match (s.mode, act) {
+                (.Library, .Browser) => {
+                    s.browser = !s.browser || s.library_eq
+                    s.library_eq = false
+                }
+                (.Library, .Equalizer) => s.library_eq = !s.library_eq
+                (.Library, _) => s.library_queue = !s.library_queue
+                (.Compact, .Equalizer) => s.compact_eq = !s.compact_eq
+                (.Compact, .Queue) => s.compact_list = !s.compact_list
+                (.Stage, .Equalizer) => {
+                    s.stage_eq = !s.stage_eq
+                    if s.stage_eq && !roomy(a) { s.stage_queue = false }
+                }
+                (.Stage, .Queue) => {
+                    s.stage_queue = !s.stage_queue
+                    if s.stage_queue && !roomy(a) { s.stage_eq = false }
+                }
+                _ => ()
+            }
+            send(mut a, .Settings(s), mut out, mut cmds)
+        }
+        .Settings => a.sheet = if a.sheet is .Settings { .None } else { .Settings }
+        .NewList => a.sheet = .Name(Naming { purpose: .Create([]), text: "" })
+        .Full => cmds.fullscreen()
+        .Back => { if a.player.back is .Some(m) { send(mut a, .Mode(m), mut out, mut cmds) } }
+    }
+}
+
+fn show_playing(mut a: App, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    let .Some(item) = a.player.queue.current else { return }
+    if mode(a) != .Library { send(mut a, .Mode(.Library), mut out, mut cmds) }
+    if a.source != a.player.queue.source || narrowed(a) {
+        a.source = a.player.queue.source
+        a.filter = player.Filter {}
+        refresh(mut a)
+    }
+    let found = find_row(a, item)
+    if found.is_none() && a.source != .Music {
+        a.source = .Music
+        refresh(mut a)
+        found = find_row(a, item)
+    }
+    let .Some(i) = found else { return }
+    pick_only(mut a, i)
+    a.pane = .Table
+    a.scroll[lane(.Table)] = std.f32.max(0.0, i.to_f32() * ROW - 5.0 * ROW)
+    settle_scroll(mut a)
+}
+
+priv fn find_row(a: App, item: player.Item) -> Option<u64> {
+    for i in 0..a.rows.len() { if a.rows[i].track == item.track && (item.entry.is_none() || a.rows[i].entry == item.entry || a.source is .Music) { return .Some(i) } }
+    .None
+}
+
+fn hides(a: App) -> bool {
+    mode(a) == .Stage && (a.full || filming(a)) && !queue_open(a) && !equalizer_open(a) && a.menu.is_none() && a.sheet is .None
+}
+
+fn wake(mut a: App) {
+    a.stirred = a.now
+    a.hud.toward(a.now, 1.0, 24.0, a.reduced)
+}
+
+fn rest(mut a: App, mut cmds: ui.Cmds<Msg>) {
+    a.resting = false
+    if !hides(a) { return }
+    let left = IDLE - (a.now - a.stirred)
+    if left > 0.02 {
+        a.resting = true
+        cmds.after(std.time.millis((left * 1000.0).to_i64()), .Rest)
+        return
+    }
+    a.hud.toward(a.now, 0.0, 14.0, a.reduced)
+}

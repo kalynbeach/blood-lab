@@ -1,0 +1,83 @@
+namespace web
+
+@export("plasma_shader")
+pub fn module() -> u64 {
+    let source = light.wgsl()
+    if source.contains("@vertex") { return response(move source) }
+    try { response(shader.bounded_module(source, source.contains("struct Params"))?) } catch { shader.Error => 0 }
+}
+
+@export("plasma_state")
+pub fn flags(handle: u64) -> u32 {
+    std.hot.with_box<State, u32>(handle) { s =>
+        let a: view panel.App = s.model.app
+        let bits: u32 = 0
+        if a.player.transport == .Playing { bits += 1 }
+        if a.dark { bits += 2 }
+        if a.reduced { bits += 4 }
+        if panel.screening(a) { bits += 8 }
+        if panel.listening(a) { bits += 16 }
+        bits
+    }
+}
+
+@export("plasma_hear")
+pub fn hear(handle: u64, now: f64, dt: f32, limiting: bool, samples: [f32]) -> u32 {
+    let s = std.hot.box_take<State>(handle)
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.app.now = now
+    let playing = s.model.app.player.transport == .Playing
+    s.model.scope.observe(samples, panel.stirring(s.model.app), dt)
+    if panel.listening(s.model.app) {
+        panel.hear(mut s.model.app, s.model.scope, limiting && playing)
+        s.surface.win.invalidate()
+    }
+    let bits: u32 = 0
+    if !s.model.scope.still { bits += 1 }
+    if panel.moving(s.model.app) { bits += 2 }
+    bits
+}
+
+@export("plasma_light")
+pub fn pack(handle: u64, scale: f32, mut buffer: [u8]) -> u32 {
+    std.hot.with_box<State, u32>(handle) { s =>
+        let scene = panel.scene(s.model.app)
+        let frame = light.frame(scene, s.model.scope, scale)
+        let params = light.params(scene, s.model.scope)
+        if frame.len() > 255 || params.len() > 65536 || frame.len() + params.len() > buffer.len() { return 0 }
+        for i in 0..frame.len() { buffer[i] = frame[i] }
+        for i in 0..params.len() { buffer[frame.len() + i] = params[i] }
+        frame.len().to_u32() | (params.len().to_u32() << 8)
+    }
+}
+
+priv fn symbol(glyph: light.Glyph) -> str {
+    match glyph {
+        .Play => "▶", .Pause => "Ⅱ", .Previous => "│◀", .Next => "▶│", .Stop => "■"
+        .Shuffle => "⤨", .Repeat => "↻", .RepeatOne => "↻¹", .Volume => "◖))", .Muted => "◖×"
+        .Equalizer => "▂▅▃▆", .Queue => "☰", .Browser => "▥", .Fullscreen => "⛶", .Search => "⚲"
+        .Plus => "+", .Close => "×", .More => "•••", .Star => "★", .StarEmpty => "☆", .Chevron => "›", .Gear => "⚙"
+    }
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+priv enum Detail {
+    Panel { x: f32, y: f32, w: f32, h: f32, r: f32 }
+    Dial { x: f32, y: f32, r: f32, lit: f32 }
+    Icon { x: f32, y: f32, size: f32, label: str, alpha: f32 }
+    Seek { x: f32, y: f32, w: f32, done: f32 }
+}
+
+@export("plasma_still")
+pub fn still(handle: u64) -> u64 {
+    std.hot.with_box<State, u64>(handle) { s =>
+        let scene = panel.scene(s.model.app)
+        let details: Vec<Detail> = []
+        for p in scene.panels { details.push(.Panel { x: p.at.x, y: p.at.y, w: p.at.w, h: p.at.h, r: p.radius }) }
+        for d in scene.dials { details.push(.Dial { x: d.x, y: d.y, r: d.radius, lit: d.lit }) }
+        for i in scene.icons { details.push(.Icon { x: i.x, y: i.y, size: i.size, label: symbol(i.glyph), alpha: i.alpha }) }
+        if scene.seek is .Some(b) { details.push(.Seek { x: b.x, y: b.y, w: b.w, done: b.done }) }
+        response(std.json.encode(details))
+    }
+}

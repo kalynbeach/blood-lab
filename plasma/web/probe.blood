@@ -1,0 +1,76 @@
+namespace web
+
+@derive(std.Json, Copy)
+priv enum Format { Wav, Aiff, Flac, Mp3, Aac, Alac, Mp4, Mov }
+
+priv fn format(kind: player.Kind) -> Format {
+    match kind {
+        .Wav => .Wav, .Aiff => .Aiff, .Flac => .Flac, .Mp3 => .Mp3,
+        .Aac => .Aac, .Alac => .Alac, .Mp4 => .Mp4, .Mov => .Mov
+    }
+}
+
+@derive(std.Json)
+priv struct Facts {
+    kind: Format, video: bool, duration: u64
+    title: str, artist: str, album: str, album_artist: str, genre: str
+    year: u32, track: u32, disc: u32
+    cover: Option<Picture>
+}
+
+@derive(std.Json)
+priv struct Picture { at: u64, len: u64, mime: str, stuffed: bool }
+
+@derive(std.Json)
+priv struct File { path: str, bytes: u64, modified: u64, facts: Facts }
+
+priv fn found(root: player.RootId, move file: File) -> player.Found {
+    let f = move file.facts
+    let kind: player.Kind = match f.kind {
+        .Wav => .Wav, .Aiff => .Aiff, .Flac => .Flac, .Mp3 => .Mp3,
+        .Aac => .Aac, .Alac => .Alac, .Mp4 => .Mp4, .Mov => .Mov
+    }
+    player.Found {
+        place: player.Place { root, path: move file.path }, bytes: file.bytes, modified_ms: file.modified
+        kind, video: f.video, duration_ms: f.duration
+        tags: player.Tags {
+            title: move f.title, artist: move f.artist, album: move f.album
+            album_artist: move f.album_artist, genre: move f.genre, year: f.year, track: f.track, disc: f.disc
+        }
+    }
+}
+
+@export("plasma_probe")
+pub fn probe(data: [u8], size: u64) -> u64 {
+    let name = std.text.from_utf8_slice(data) ?? ""
+    if !media.supported(name) { return 0 }
+    std.hot.box_new<media.Probe>(media.Probe.new(name, size))
+}
+
+@export("plasma_drop_probe")
+pub fn drop_probe(handle: u64) { std.hot.box_drop<media.Probe>(handle) }
+
+@derive(std.Json, Copy)
+priv struct Read { at: u64, len: u64 }
+
+@export("plasma_step")
+pub fn step(handle: u64, data: [u8]) -> u64 {
+    let p = std.hot.box_take<media.Probe>(handle)
+    defer { std.hot.box_put<media.Probe>(handle, move p) }
+    let result = try { p.step(data)? } catch { media.Unreadable => return 0 }
+    match move result {
+        .Read(span) => response(std.json.encode(Read { at: span.at, len: span.len }))
+        .Done(info) => {
+            let cover: Option<Picture> = match move info.cover {
+                .None => .None
+                .Some(c) => .Some(Picture { at: c.span.at, len: c.span.len, mime: move c.mime, stuffed: c.stuffed })
+            }
+            let t = move info.tags
+            response(std.json.encode(Facts {
+                kind: format(info.kind), video: info.video, duration: info.duration_ms, cover: move cover
+                title: move t.title, artist: move t.artist, album: move t.album, album_artist: move t.album_artist
+                genre: move t.genre, year: t.year, track: t.track, disc: t.disc
+            }))
+        }
+    }
+}

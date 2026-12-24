@@ -1,0 +1,142 @@
+namespace web
+
+@derive(std.Json)
+@std.Json(tag: "type")
+priv enum Command {
+    Load { track: u64, root: u64, path: str, video: bool, at: u64, play: bool, duration: u64 }
+    Cue { track: u64, root: u64, path: str, fade: u32, duration: u64 }
+    Uncue
+    Play
+    Pause
+    Halt
+    Seek { ms: u64 }
+    Volume { value: f32 }
+    Equalize { on: bool, preamp: f32, bands: Vec<f32>, limiter: bool }
+    Save
+    ChooseFolder
+    ChooseFiles
+    Reconnect { root: u64 }
+    CancelScan
+    Mode { mode: str }
+    FullScreen
+    Metadata { track: u64, root: u64, path: str, title: str, artist: str, album: str, video: bool }
+    Clear
+}
+
+priv fn mode_name(mode: player.Mode) -> str {
+    match mode { .Library => "Library", .Compact => "Compact", .Stage => "Stage" }
+}
+
+priv fn commands(mut host: Host) -> Vec<Command> {
+    let out: Vec<Command> = []
+    let m: view player.Model = host.app.player
+    for cmd in host.commands {
+        match cmd {
+            .Load(x) => {
+                let duration = if player.position(m, x.item.track) is .Some(i) { m.library.tracks[i].file.duration_ms } else { 0u64 }
+                out.push(.Load { track: x.item.track.raw, root: x.place.root.raw, path: x.place.path.clone(), video: x.video, at: x.at_ms, play: x.play, duration })
+            }
+            .Cue(.Some(x)) => {
+                let fade = match x.join { .Gapless => 0u32, .Fade { ms } => ms }
+                if player.position(m, x.item.track) is .Some(i) {
+                    let file: view player.Found = m.library.tracks[i].file
+                    out.push(.Cue { track: x.item.track.raw, root: x.place.root.raw, path: x.place.path.clone(), fade, duration: file.duration_ms })
+                } else { out.push(.Uncue) }
+            }
+            .Cue(.None) => out.push(.Uncue)
+            .Play => out.push(.Play)
+            .Pause => out.push(.Pause)
+            .Halt => out.push(.Halt)
+            .Seek(ms) => out.push(.Seek { ms })
+            .Volume(value) => out.push(.Volume { value })
+            .Equalize(eq) => {
+                let bands: Vec<f32> = []
+                for db in eq.bands { bands.push(db) }
+                out.push(.Equalize { on: eq.on, preamp: eq.preamp, bands: move bands, limiter: eq.limiter })
+            }
+            .Save => out.push(.Save)
+            .ChooseFolder => out.push(.ChooseFolder)
+            .ChooseFiles => out.push(.ChooseFiles)
+            .Reconnect(id) => out.push(.Reconnect { root: id.raw })
+            .CancelScan => out.push(.CancelScan)
+            .Reveal(_) => ()
+            .Mode(mode) => out.push(.Mode { mode: mode_name(mode) })
+        }
+    }
+    host.commands.clear()
+    if m.queue.current is .Some(item) && player.position(m, item.track) is .Some(i) {
+        let t: view player.Track = m.library.tracks[i]
+        let place: view player.Place = t.file.place
+        if host.current != .Some(item.track) || host.refresh {
+            out.push(.Metadata { track: item.track.raw, root: place.root.raw, path: place.path.clone(),
+                title: player.title(t), artist: player.artist(t), album: player.album(t), video: t.file.video })
+            host.current = .Some(item.track)
+        }
+    } else if host.current is .Some {
+        host.current = .None
+        out.push(.Clear)
+    }
+    host.refresh = false
+    out
+}
+
+@export("plasma_commands")
+pub fn drain(handle: u64) -> u64 {
+    std.hot.with_box_mut<State, u64>(handle) { mut s =>
+        let out = commands(mut s.model)
+        if s.surface.shell.core.fullscreen {
+            s.surface.shell.core.fullscreen = false
+            out.push(.FullScreen)
+        }
+        if out.len() == 0 { 0u64 } else { response(std.json.encode(out)) }
+    }
+}
+
+@derive(std.Json)
+priv struct Folder { root: u64, name: str, key: str }
+
+@export("plasma_roots")
+pub fn roots(handle: u64) -> u64 {
+    std.hot.with_box<State, u64>(handle) { s =>
+        let out: Vec<Folder> = []
+        for r in s.model.app.player.library.roots {
+            out.push(Folder { root: r.id.raw, name: r.name.clone(), key: r.key.clone() })
+        }
+        response(std.json.encode(out))
+    }
+}
+
+@export("plasma_save")
+pub fn snapshot(handle: u64) -> u64 {
+    std.hot.with_box<State, u64>(handle) { s => response(player.save(s.model.app.player)) }
+}
+
+@export("plasma_restore")
+pub fn restore(handle: u64, data: [u8]) -> bool {
+    let model = try { player.load(std.text.from_utf8_slice(data)?)? } catch {
+        std.Malformed => return false
+        player.Corrupt => return false
+    }
+    let s = std.hot.box_take<State>(handle)
+    defer { std.hot.box_put<State>(handle, move s) }
+    panel.install(mut s.model.app, move model)
+    if s.model.app.player.scan.is_some() { deliver(mut s, .CancelScan) }
+    let m: view player.Model = s.model.app.player
+    s.model.commands.push(.Volume(if m.settings.muted { 0.0 } else { m.settings.volume }))
+    s.model.commands.push(.Equalize(m.settings.eq))
+    s.model.commands.push(.Mode(m.settings.mode))
+    s.surface.win.invalidate()
+    true
+}
+
+priv fn response(move text: str) -> u64 { std.hot.box_new<str>(move text) }
+
+@export("plasma_length")
+pub fn length(handle: u64) -> u32 { std.hot.with_box<str, u32>(handle) { s => s.len().to_u32() } }
+
+@export("plasma_read")
+pub fn read(handle: u64, mut out: [u8]) {
+    let text = std.hot.box_into_inner<str>(handle)
+    if text.len() != out.len() { return }
+    for i in 0..out.len() { out[i] = text.byte(i) }
+}

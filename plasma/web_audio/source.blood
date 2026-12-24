@@ -1,0 +1,222 @@
+namespace web_audio
+
+pub enum Step { Read(media.Span), Pcm(u64), Packets(Vec<media.Packet>), End }
+
+pub enum Body {
+    Start
+    Magic { at: u64 }
+    Chunks(Chunks)
+    Blocks { flac: Flac, at: u64 }
+    Tail(Flac)
+    Demux(media.Demux)
+    Probe(media.Probe)
+    Pcm(Pcm)
+    Flac(Flac)
+    Packets(media.Demux)
+    Whole(media.Info)
+}
+
+pub struct Source { name: str, size: u64, body: Body = .Start }
+
+@derive(Copy, Eq)
+pub struct Shape {
+    kind: u32
+    rate: u32
+    channels: u32
+    frames: u64
+    trim: u64 = 0
+}
+
+pub fn Source.new(name: str, size: u64) -> Source { Source { name: name.clone(), size } }
+
+pub fn Source.span(s: Source, at: u64, len: u64) -> media.Span fails { media.Unreadable } {
+    if at >= s.size { fail bad("no audio in this file") }
+    media.Span { at, len: std.num.min(len, s.size - at) }
+}
+
+priv fn tag_size(b: [u8]) -> u64 {
+    let n = 0u64
+    for i in 6u64..10 { n = (n << 7) | (b[i] & 127).to_u64() }
+    n + (if b[5] & 16 != 0 { 20 } else { 10 })
+}
+
+pub fn Source.packets(mut s: Source) -> Option<media.Span> fails { media.Unreadable } {
+    s.body = .Demux(media.Demux.new(s.name, s.size))
+    s.open([])?
+}
+
+pub fn Source.whole(mut s: Source) -> Option<media.Span> fails { media.Unreadable } {
+    s.body = .Probe(media.Probe.new(s.name, s.size))
+    s.open([])?
+}
+
+pub fn Source.open(mut s: Source, b: [u8]) -> Option<media.Span> fails { media.Unreadable } {
+    match move std.mem.replace(mut s.body, Body.Start) {
+        .Start => {
+            s.body = .Magic { at: 0 }
+            .Some(s.span(0, 64)?)
+        }
+        .Magic { at } => {
+            if at == 0 && b.len() >= 10 && tagged(b, 0, "ID3") {
+                let next = tag_size(b)
+                if next >= s.size { return s.packets()? }
+                s.body = .Magic { at: next }
+                return .Some(s.span(next, 64)?)
+            }
+            if tagged(b, 0, "fLaC") {
+                let .Ok(flac) = (try stream_info(b, 0, s.size)) else { return s.whole()? }
+                flac.first = at + 42
+                if b[4] & 128 != 0 { return s.ready_flac(move flac)? }
+                s.body = .Blocks { flac: move flac, at: at + 42 }
+                return .Some(s.span(at + 42, 4)?)
+            }
+            let wave = tagged(b, 8, "WAVE") && (tagged(b, 0, "RIFF") || tagged(b, 0, "RF64") || tagged(b, 0, "BW64"))
+            let aiff = tagged(b, 0, "FORM") && (tagged(b, 8, "AIFF") || tagged(b, 8, "AIFC"))
+            if at != 0 || !(wave || aiff) { return s.packets()? }
+            let chunks = Chunks { big: aiff, size: s.size }
+            let span = s.span(12, 64)?
+            s.body = .Chunks(move chunks)
+            .Some(span)
+        }
+        .Chunks(chunks) => {
+            if chunks.step(b)? is .Some(pcm) {
+                s.body = .Pcm(pcm)
+                return .None
+            }
+            let span = chunks.want()
+            s.body = .Chunks(move chunks)
+            .Some(span)
+        }
+        .Blocks { flac, at } => {
+            if b.len() < 4 { fail bad("damaged FLAC header") }
+            let next = at + 4 + std.bytes.load_u24_be(b, 1).to_u64()
+            flac.first = next
+            if b[0] & 128 != 0 { return s.ready_flac(move flac)? }
+            s.body = .Blocks { flac: move flac, at: next }
+            .Some(s.span(next, 4)?)
+        }
+        .Tail(flac) => {
+            flac.measure(b)
+            if flac.frames == 0 { fail bad("no sound in this FLAC file") }
+            flac.seek(0)
+            s.body = .Flac(move flac)
+            .None
+        }
+        .Demux(demux) => {
+            let step = try demux.open(b)
+            match step {
+                .Ok(.Some(span)) => {
+                    s.body = .Demux(move demux)
+                    .Some(span)
+                }
+                .Ok(.None) => {
+                    s.body = .Packets(move demux)
+                    .None
+                }
+                .Err(_) => s.whole()?
+            }
+        }
+        .Probe(probe) => match move probe.step(b)? {
+            .Read(span) => {
+                s.body = .Probe(move probe)
+                .Some(span)
+            }
+            .Done(info) => {
+                s.body = .Whole(move info)
+                .None
+            }
+        }
+        _ => fail bad("already open")
+    }
+}
+
+pub fn Source.ready_flac(mut s: Source, move flac: Flac) -> Option<media.Span> fails { media.Unreadable } {
+    if flac.first >= s.size { fail bad("no sound in this FLAC file") }
+    flac.frames = flac.total
+    if flac.total > 0 {
+        flac.seek(0)
+        s.body = .Flac(move flac)
+        return .None
+    }
+    let len = std.num.min(flac.window(), s.size - flac.first)
+    s.body = .Tail(move flac)
+    .Some(media.Span { at: s.size - len, len })
+}
+
+priv const NOTHING: Shape = Shape { kind: 0, rate: 0, channels: 0, frames: 0 }
+
+pub fn Source.shape(s: Source) -> Shape {
+    match s.body {
+        .Pcm(p) => Shape { kind: 1, rate: p.rate, channels: p.channels.to_u32(), frames: p.frames }
+        .Flac(f) => Shape { kind: 1, rate: f.rate, channels: f.channels.to_u32(), frames: f.frames }
+        .Packets(d) => {
+            let .Some(i) = d.info else { return NOTHING }
+            Shape { kind: 2, rate: i.rate, channels: i.channels, frames: i.frames, trim: i.trim }
+        }
+        .Whole(i) => Shape { kind: 3, rate: i.rate, channels: i.channels, frames: i.frames }
+        _ => NOTHING
+    }
+}
+
+pub fn Source.seek(mut s: Source, frame: u64) {
+    match move std.mem.replace(mut s.body, Body.Start) {
+        .Pcm(p) => {
+            p.cursor = std.num.min(frame, p.frames)
+            s.body = .Pcm(p)
+        }
+        .Flac(f) => {
+            f.seek(std.num.min(frame, f.frames))
+            s.body = .Flac(move f)
+        }
+        .Packets(d) => {
+            d.seek(frame)
+            s.body = .Packets(move d)
+        }
+        other => s.body = move other
+    }
+}
+
+priv fn step(span: Option<media.Span>) -> Step { if span is .Some(at) { .Read(at) } else { .End } }
+
+pub fn Flac.pull(mut f: Flac, b: [u8], mut left: [f32], mut right: [f32]) -> Step {
+    if f.hunt.is_some() {
+        if !b.is_empty() { f.narrow(b) }
+        return step(f.next())
+    }
+    f.buffer.push_bytes(b)
+    let n = if f.buffer.is_empty() { 0u64 } else { f.decode(mut left, mut right) }
+    if n > 0 { .Pcm(n) } else { step(f.next()) }
+}
+
+pub fn Pcm.pull(mut p: Pcm, b: [u8], mut left: [f32], mut right: [f32]) -> Step {
+    if b.is_empty() { step(p.next()) } else { .Pcm(p.decode(b, mut left, mut right)) }
+}
+
+priv fn packets(mut d: media.Demux, b: [u8]) -> Step fails { media.Unreadable } {
+    match move d.pull(b)? {
+        .Read(span) => .Read(span)
+        .Packets(list) => .Packets(move list)
+        .End => .End
+    }
+}
+
+pub fn Source.pull(mut s: Source, b: [u8], mut left: [f32], mut right: [f32]) -> Step fails { media.Unreadable } {
+    match move std.mem.replace(mut s.body, Body.Start) {
+        .Pcm(p) => {
+            let done = p.pull(b, mut left, mut right)
+            s.body = .Pcm(p)
+            done
+        }
+        .Flac(f) => {
+            let done = f.pull(b, mut left, mut right)
+            s.body = .Flac(move f)
+            done
+        }
+        .Packets(d) => {
+            let done = packets(mut d, b)?
+            s.body = .Packets(move d)
+            move done
+        }
+        _ => fail bad("not open")
+    }
+}

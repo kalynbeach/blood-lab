@@ -1,0 +1,11 @@
+namespace media
+
+priv const WINDOW: u64 = 65_536
+
+priv fn has(b: [u8], at: u64, s: str) -> bool {
+    at <= b.len() && std.bytes.starts_with(b[at..], s)
+}
+
+priv fn be(b: [u8], at: u64) -> u64 { std.bytes.load_u32_be(b, at).to_u64() }
+priv fn le(b: [u8], at: u64) -> u64 { std.bytes.load_u32_le(b, at).to_u64() }
+priv fn short(b: [u8], at: u64) -> u64 { std.bytes.load_u16_be(b, at).to_u64() }

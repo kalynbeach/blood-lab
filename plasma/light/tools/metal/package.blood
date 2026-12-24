@@ -1,0 +1,17 @@
+Package {
+    name: "light_metal"
+    entry: "light_metal.main"
+    deps: [
+        Dep { name: "shader", source: .Blood }
+        Dep { name: "sound", source: .Path { path: "../../../sound" }, caps: [.Fs] }
+        Dep { name: "light", source: .Path { path: "../.." }, caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: ["plasma_light_*"]
+        macos: Link {
+            c_sources: ["metal.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["Foundation", "Metal"]
+        }
+    }
+}

@@ -1,0 +1,137 @@
+namespace mac
+
+priv const RATE: u64 = 8000
+priv const TONE_S: u64 = 60
+priv const COVER: u64 = 320
+
+priv struct Album { title: str, artist: str, genre: str, year: u32, tint: (u8, u8, u8), songs: [str; 4] }
+
+priv const ALBUMS: [Album; 6] = [
+    Album { title: "Low Tide Signals", artist: "Marrow Coast", genre: "Ambient", year: 2021, tint: (38, 92, 160), songs: ["Harbor Static", "Slack Water", "The Long Buoy", "Salt Radio"] }
+    Album { title: "Glass Orchard", artist: "Ines Vallaro", genre: "Electronic", year: 2023, tint: (190, 84, 48), songs: ["Grafting", "Windfall", "Cider Light", "Row Nine"] }
+    Album { title: "Paper Engines", artist: "The Quiet Hangar", genre: "Rock", year: 2017, tint: (120, 44, 130), songs: ["Folded Wing", "Runway Seven", "Tin Weather", "Taxi Back"] }
+    Album { title: "Night Botany", artist: "Osei Lund", genre: "Jazz", year: 2019, tint: (30, 124, 92), songs: ["Moonflower", "Root Cellar", "Evening Primrose", "Fern Hill Blues"] }
+    Album { title: "Northern Kitchens", artist: "Pella Strand", genre: "Folk", year: 2015, tint: (176, 140, 60), songs: ["Rye and Smoke", "Window Frost", "The Good Knife", "Sunday Oven"] }
+    Album { title: "Field Theory", artist: "Marrow Coast", genre: "Ambient", year: 2024, tint: (64, 70, 180), songs: ["Coupling", "Gauge", "Vacuum State", "Symmetry, Broken"] }
+]
+
+priv fn put_frame(mut out: Vec<u8>, id: str, body: [u8]) {
+    out.append_copy(std.bytes.of_str(id))
+    let n = body.len()
+    for shift in [24u64, 16, 8, 0] { out.push((n >> shift & 255).to_u8()) }
+    out.push(0)
+    out.push(0)
+    out.append_copy(body.to_vec())
+}
+
+priv fn put_text(mut out: Vec<u8>, id: str, text: str) {
+    let body: Vec<u8> = [0]
+    body.append_copy(std.bytes.of_str(text))
+    put_frame(mut out, id, body)
+}
+
+fn id3(tags: player.Tags, cover: [u8]) -> Vec<u8> {
+    let frames: Vec<u8> = []
+    put_text(mut frames, "TIT2", tags.title)
+    put_text(mut frames, "TPE1", tags.artist)
+    put_text(mut frames, "TALB", tags.album)
+    put_text(mut frames, "TCON", tags.genre)
+    put_text(mut frames, "TYER", "${tags.year}")
+    put_text(mut frames, "TRCK", "${tags.track}")
+    if cover.len() > 0 {
+        let body: Vec<u8> = [0]
+        body.append_copy(std.bytes.of_str("image/png\0"))
+        body.push(3)
+        body.push(0)
+        body.append_copy(cover.to_vec())
+        put_frame(mut frames, "APIC", body)
+    }
+    let out: Vec<u8> = []
+    out.append_copy(std.bytes.of_str("ID3"))
+    out.append_copy(b"\x03\x00\x00".to_vec())
+    let n = frames.len()
+    for shift in [21u64, 14, 7, 0] { out.push((n >> shift & 127).to_u8()) }
+    out.append_copy(frames)
+    out
+}
+
+priv fn put_u32(mut out: Vec<u8>, n: u64) { for shift in [0u64, 8, 16, 24] { out.push((n >> shift & 255).to_u8()) } }
+
+priv fn put_sample(mut out: Vec<u8>, at: u64, level: f32) {
+    let n = (level * 30000.0).to_i32() & 65535
+    out[at] = (n & 255).to_u8()
+    out[at + 1] = (n >> 8).to_u8()
+}
+
+fn write_wav(path: str, tags: player.Tags, cover: [u8], ms: u64, tone_at_ms: u64, pitch: f32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let frames = RATE * ms / 1000
+    let tag = id3(tags, cover)
+    if tag.len() & 1 == 1 { tag.push(0) }
+    let head: Vec<u8> = []
+    head.append_copy(std.bytes.of_str("RIFF"))
+    put_u32(mut head, 4 + 24 + 8 + tag.len() + 8 + frames * 4)
+    head.append_copy(std.bytes.of_str("WAVEfmt "))
+    put_u32(mut head, 16)
+    head.append_copy(b"\x01\x00\x02\x00".to_vec())
+    put_u32(mut head, RATE)
+    put_u32(mut head, RATE * 4)
+    head.append_copy(b"\x04\x00\x10\x00".to_vec())
+    head.append_copy(std.bytes.of_str("id3 "))
+    put_u32(mut head, tag.len())
+    head.append_copy(tag)
+    head.append_copy(std.bytes.of_str("data"))
+    put_u32(mut head, frames * 4)
+    let from = std.num.min(RATE * tone_at_ms / 1000, frames)
+    let tone = Vec.zeroed_u8(std.num.min(frames - from, RATE * TONE_S) * 4)
+    for i in 0..tone.len() / 4 {
+        let t = i.to_f32() / RATE.to_f32()
+        let beat = 1.0 - (t * 2.0 - (t * 2.0).floor()) * 0.7
+        let l = ((t * pitch * 6.2831855).sin() * 0.45 + (t * pitch * 18.849556).sin() * 0.2) * beat
+        let r = ((t * pitch * 6.2831855 + 0.9).sin() * 0.4 + (t * pitch * 31.415926).sin() * 0.16) * beat
+        put_sample(mut tone, i * 4, l)
+        put_sample(mut tone, i * 4 + 2, r)
+    }
+    let fd = std.sys.Fs.open(path, .CreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, head)?
+    std.sys.Fs.truncate(fd, head.len() + frames * 4)?
+    let at = head.len() + from * 4
+    let done = 0u64
+    while done < tone.len() { done += std.sys.Fs.write_at(fd, at + done, tone.view_of()[done..])? }
+}
+
+fn cover_png(path: str, tint: (u8, u8, u8), seed: u64) -> Vec<u8> needs { std.sys.Fs, Disk } fails { std.sys.IoError } {
+    let pixels = Vec.zeroed_u8(COVER * COVER * 4)
+    let (r, g, b) = tint
+    for y in 0..COVER {
+        for x in 0..COVER {
+            let dx = x.to_f32() - 90.0 - (seed * 23 % 140).to_f32()
+            let dy = y.to_f32() - 160.0
+            let ring = ((dx * dx + dy * dy).sqrt() / (9.0 + seed.to_f32() * 3.0)).sin() * 0.35 + 0.65
+            let fall = 1.2 - y.to_f32() / COVER.to_f32() * 0.7
+            let at = (y * COVER + x) * 4
+            pixels[at] = std.num.min(b.to_f32() * ring * fall, 255.0).to_u8()
+            pixels[at + 1] = std.num.min(g.to_f32() * ring * fall, 255.0).to_u8()
+            pixels[at + 2] = std.num.min(r.to_f32() * ring * fall, 255.0).to_u8()
+            pixels[at + 3] = 255
+        }
+    }
+    if !Disk.png(pixels, COVER.to_u32(), COVER.to_u32(), std.bytes.of_str(path)) { return [] }
+    let bytes = std.sys.Fs.read(path)?
+    std.sys.Fs.remove(path)?
+    bytes
+}
+
+fn write_demo(home: str) needs { std.sys.Fs, Disk } fails { std.sys.IoError } {
+    for a in 0..ALBUMS.len() {
+        let album = ALBUMS[a].clone()
+        let folder = "$home/${album.artist}/${album.title}"
+        std.sys.Fs.make_dir_all(folder)?
+        let cover = cover_png("$folder/.cover.png", album.tint, a)?
+        for i in 0..4 {
+            let tags = player.Tags { title: album.songs[i].clone(), artist: album.artist.clone(), album: album.title.clone(), genre: album.genre.clone(), year: album.year, track: i.to_u32() + 1 }
+            let ms = 150000 + (a * 47 + i * 83) % 211 * 1000
+            write_wav("$folder/0${i + 1} ${album.songs[i]}.wav", tags, cover, ms, 60000, 90.0 + (a * 4 + i).to_f32() * 13.0)?
+        }
+    }
+}

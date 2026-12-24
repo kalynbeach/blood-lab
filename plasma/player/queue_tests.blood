@@ -1,0 +1,364 @@
+namespace player
+
+@derive(Copy, Eq)
+enum Outcome { Stops, Loops, TakesQueued, StepsOn, Wraps, Finishes }
+
+@derive(Copy)
+struct TransitionRow {
+    end: bool
+    next: bool
+    stop_after: Option<bool>
+    repeat: Option<Repeat>
+    queued: Option<bool>
+    last: Option<bool>
+    outcome: Outcome
+}
+
+@derive(Copy)
+struct Situation {
+    next: bool
+    joined: bool
+    shuffle: bool
+    stop_after: bool
+    repeat: Repeat
+    queued: bool
+    last: bool
+}
+
+fn transition_table() -> Vec<TransitionRow> {
+    [
+        TransitionRow { end: true, next: false, stop_after: .Some(true), repeat: .None, queued: .None, last: .None, outcome: .Stops }
+        TransitionRow { end: true, next: false, stop_after: .Some(false), repeat: .Some(.One), queued: .None, last: .None, outcome: .Loops }
+        TransitionRow { end: false, next: true, stop_after: .None, repeat: .Some(.One), queued: .Some(true), last: .None, outcome: .TakesQueued }
+        TransitionRow { end: false, next: true, stop_after: .None, repeat: .Some(.One), queued: .Some(false), last: .Some(false), outcome: .StepsOn }
+        TransitionRow { end: false, next: true, stop_after: .None, repeat: .Some(.One), queued: .Some(false), last: .Some(true), outcome: .Wraps }
+        TransitionRow { end: true, next: true, stop_after: .Some(false), repeat: .Some(.Off), queued: .Some(true), last: .None, outcome: .TakesQueued }
+        TransitionRow { end: true, next: true, stop_after: .Some(false), repeat: .Some(.Off), queued: .Some(false), last: .Some(false), outcome: .StepsOn }
+        TransitionRow { end: true, next: true, stop_after: .Some(false), repeat: .Some(.Off), queued: .Some(false), last: .Some(true), outcome: .Finishes }
+        TransitionRow { end: true, next: true, stop_after: .Some(false), repeat: .Some(.All), queued: .Some(true), last: .None, outcome: .TakesQueued }
+        TransitionRow { end: true, next: true, stop_after: .Some(false), repeat: .Some(.All), queued: .Some(false), last: .Some(false), outcome: .StepsOn }
+        TransitionRow { end: true, next: true, stop_after: .Some(false), repeat: .Some(.All), queued: .Some(false), last: .Some(true), outcome: .Wraps }
+    ]
+}
+
+fn row_applies(r: TransitionRow, s: Situation) -> bool {
+    let armed = s.stop_after && !s.next
+    let trigger = if s.next { r.next } else { r.end }
+    trigger && (r.stop_after ?? armed) == armed && (r.repeat ?? s.repeat) == s.repeat && (r.queued ?? s.queued) == s.queued && (r.last ?? s.last) == s.last
+}
+
+fn walk_transition(s: Situation) needs { std.test.Asserts } {
+    let found = transition_table().filter { r => row_applies(r, s) }
+    assert found.len() == 1
+    let want = found[0].outcome
+    let d = demo_deck(5, 0)
+    if s.shuffle { d.send(.Shuffle) }
+    d.send(.StartContext(if s.last { 4 } else { 1 }))
+    while d.m.queue.repeat != s.repeat { d.send(.Repeat) }
+    if s.queued { d.send(.Enqueue(ids([3, 4]))) }
+    if s.stop_after { d.send(.StopAfter) }
+    d.start_loaded()
+    let before = d.m.queue.clone()
+    let from = d.now()
+    if s.next {
+        d.send(.Next)
+    } else if s.joined {
+        d.reach_end()
+    } else {
+        d.cue = .None
+        d.send(.Host(.Ended { track: TrackId { raw: from } }))
+    }
+    let q = d.m.queue
+    let moved = want is .TakesQueued | .StepsOn | .Wraps
+    let gapless = s.joined && !s.next && (moved || want == .Loops)
+    assert q.repeat == s.repeat && !q.stop_after
+    assert d.m.position_ms == 0
+    assert (d.m.transport == .Stopped) == (want is .Stops | .Finishes)
+    assert d.loads() == (if gapless || want is .Stops | .Finishes { 0 } else { 1 })
+    assert q.history.len() == before.history.len() + (if moved { 1 } else { 0 })
+    if moved { assert q.history[q.history.len() - 1].track.raw == from }
+    match want {
+        .Stops | .Loops => {
+            assert d.now() == from && q.cursor == before.cursor && q.up_next == before.up_next
+        }
+        .TakesQueued => assert d.now() == 3 && raws(q.up_next) == [4] && q.cursor == before.cursor
+        .StepsOn => assert q.cursor == .Some(2) && q.current == .Some(before.order[2])
+        .Wraps => {
+            assert q.cursor == .Some(0) && q.current == .Some(q.order[0]) && d.now() != from
+            assert (q.order != before.order) == s.shuffle
+        }
+        .Finishes => assert q.current.is_none() && q.cursor.is_none()
+    }
+    assert d.broken == []
+}
+
+test "every row of the forward transition table" {
+    for next in [false, true] {
+        for joined in [false, true] {
+            for shuffle in [false, true] {
+                for stop_after in [false, true] {
+                    for repeat in [Repeat.Off, Repeat.All, Repeat.One] {
+                        for queued in [false, true] {
+                            for last in [false, true] {
+                                walk_transition(Situation { next, joined, shuffle, stop_after, repeat, queued, last })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "a single-track list restarts under repeat and stops without it" {
+    for repeat in [Repeat.Off, Repeat.All, Repeat.One] {
+        for next in [false, true] {
+            for shuffle in [false, true] {
+                let d = demo_deck(1, 0)
+                if shuffle { d.send(.Shuffle) }
+                while d.m.queue.repeat != repeat { d.send(.Repeat) }
+                d.hear(50000)
+                if next { d.send(.Next) } else { d.reach_end() }
+                let off = repeat == .Off
+                assert d.now() == (if off { 0 } else { 1 })
+                assert (d.m.transport == .Playing) == !off
+                assert d.m.position_ms == 0 && d.m.heard_ms == 0
+                assert d.broken == []
+            }
+        }
+    }
+}
+
+test "wrapping a shuffled list never repeats the last track" (seed: u64) {
+    let d = demo_deck(4, 0)
+    d.m.queue.seed = seed * 977 + 3
+    d.send(.Shuffle)
+    d.send(.Repeat)
+    for _ in 0..400 {
+        let from = d.now()
+        d.reach_end()
+        assert d.now() != from
+    }
+    assert d.broken == []
+}
+
+test "shuffle is reproducible from its seed and moves the seed on" {
+    let a = demo_deck(30, 4)
+    let b = demo_deck(30, 4)
+    a.send(.Shuffle)
+    b.send(.Shuffle)
+    assert a.m.queue.order == b.m.queue.order
+    let first = a.m.queue.order.clone()
+    a.send(.Shuffle)
+    a.send(.Shuffle)
+    assert a.m.queue.order != first
+}
+
+test "turning shuffle on pins the current track and off returns to its place" {
+    let d = demo_deck(20, 6)
+    d.send(.Shuffle)
+    assert d.now() == 7 && d.m.queue.order[0].track.raw == 7 && d.m.queue.cursor == .Some(0)
+    assert d.loads() == 0
+    d.send(.Shuffle)
+    assert d.now() == 7 && d.m.queue.cursor == .Some(6) && d.cued() == 8
+    assert d.broken == []
+}
+
+test "shuffle around a queued track from elsewhere starts the list from the top" {
+    let d = demo_deck(9, 2)
+    let rows: Vec<Item> = [Item { track: TrackId { raw: 1 } }, Item { track: TrackId { raw: 2 } }, Item { track: TrackId { raw: 3 } }]
+    d.send(.Start { source: .Music, rows, at: 0 })
+    d.send(.Enqueue(ids([8, 9])))
+    d.send(.Next)
+    d.send(.Shuffle)
+    assert d.now() == 8 && d.m.queue.cursor.is_none() && raws(d.m.queue.up_next) == [9]
+    d.send(.Shuffle)
+    assert d.m.queue.cursor.is_none()
+    d.send(.Next)
+    d.send(.Next)
+    assert d.now() == 1
+    assert d.broken == []
+}
+
+test "previous restarts after three seconds and steps back before that" {
+    let d = demo_deck(5, 1)
+    d.send(.Next)
+    d.hear(3000)
+    d.send(.Previous)
+    assert d.now() == 3 && d.m.position_ms == 0 && d.m.queue.history.len() == 1
+    d.hear(2999)
+    d.send(.Pause)
+    d.send(.Previous)
+    assert d.now() == 2 && d.m.transport == .Paused && d.m.queue.cursor == .Some(1) && d.m.queue.history.is_empty()
+    assert d.broken == []
+}
+
+test "previous from outside the list puts the track back in up next" {
+    let d = demo_deck(9, 0)
+    d.send(.PlayNext(ids([7])))
+    d.send(.Next)
+    d.send(.Previous)
+    assert d.now() == 1 && raws(d.m.queue.up_next) == [7] && d.m.queue.cursor == .Some(0)
+    d.send(.Next)
+    assert d.now() == 7
+    assert d.broken == []
+}
+
+test "previous with no history wraps only under repeat all" {
+    for repeat in [Repeat.Off, Repeat.All, Repeat.One] {
+        let d = demo_deck(5, 0)
+        while d.m.queue.repeat != repeat { d.send(.Repeat) }
+        d.send(.Previous)
+        assert d.now() == (if repeat == .All { 5 } else { 1 })
+        assert d.m.queue.repeat == repeat && d.broken == []
+    }
+}
+
+test "previous while stopped changes the track and stays stopped" {
+    let d = demo_deck(5, 1)
+    d.send(.Next)
+    d.send(.Stop)
+    d.send(.Previous)
+    assert d.now() == 2 && d.m.transport == .Stopped && d.loads() == 0 && d.broken == []
+}
+
+test "history keeps the last five hundred" {
+    let d = demo_deck(3, 0)
+    d.send(.Repeat)
+    for _ in 0..520 { d.send(.Next) }
+    assert d.m.queue.history.len() == 500
+    assert d.broken == []
+}
+
+test "up next is edited in place" {
+    let d = demo_deck(9, 0)
+    d.send(.Enqueue(ids([4, 5])))
+    d.send(.PlayNext(ids([2, 3, 99])))
+    assert raws(d.m.queue.up_next) == [2, 3, 4, 5]
+    assert d.cued() == 2
+    d.send(.MoveQueued { from: 0, to: 3 })
+    assert raws(d.m.queue.up_next) == [3, 4, 5, 2]
+    d.send(.MoveQueued { from: 0, to: 4 })
+    d.send(.MoveQueued { from: 9, to: 0 })
+    assert raws(d.m.queue.up_next) == [3, 4, 5, 2]
+    d.send(.Unqueue(1))
+    d.send(.Unqueue(7))
+    assert raws(d.m.queue.up_next) == [3, 5, 2]
+    d.send(.StartQueued(1))
+    assert d.now() == 5 && raws(d.m.queue.up_next) == [3, 2] && d.m.queue.cursor == .Some(0)
+    d.send(.ClearQueue)
+    assert d.m.queue.up_next.is_empty() && d.now() == 5 && d.cued() == 2
+    assert d.broken == []
+}
+
+test "starting a view keeps up next and clears stop after current" {
+    let d = demo_deck(9, 0)
+    d.send(.Enqueue(ids([4])))
+    d.send(.StopAfter)
+    assert d.cued() == 0
+    d.start(.Music, 6)
+    assert raws(d.m.queue.up_next) == [4] && !d.m.queue.stop_after && d.now() == 7 && d.cued() == 4
+    assert d.broken == []
+}
+
+fn listed_deck(at: u64) -> Deck {
+    let m = demo_model(8)
+    let entries = [Entry { id: EntryId { raw: 100 + i }, track: TrackId { raw: i } } for i in 1..=5]
+    m.library.lists.push(Playlist { id: ListId { raw: 1 }, name: "Harbour lights", body: .Manual(entries) })
+    let d = deck_of(m)
+    d.play_list(at)
+    d
+}
+
+pub fn Deck.play_list(mut d: Deck, at: u64) {
+    if d.m.library.lists.is_empty() { return }
+    let rows = match d.m.library.lists[0].body { .Manual(entries) => list_items(entries), .Smart(_) => [] }
+    d.send(.Start { source: .List(ListId { raw: 1 }), rows, at })
+}
+
+pub fn Deck.set_entries(mut d: Deck, list: Vec<(u64, u64)>) {
+    d.m.library.lists[0].body = .Manual([Entry { id: EntryId { raw: x.0 }, track: TrackId { raw: x.1 } } for x in list])
+    d.library_changed()
+}
+
+test "a playing playlist follows reorders and additions" {
+    let d = listed_deck(1)
+    d.set_entries([(105, 5), (102, 2), (101, 1), (103, 3), (104, 4), (110, 8)])
+    assert raws(d.m.queue.order) == [5, 2, 1, 3, 4, 8]
+    assert d.now() == 2 && d.m.queue.cursor == .Some(1) && d.cued() == 1 && d.loads() == 0
+    assert d.broken == []
+}
+
+test "additions to a shuffled playlist land after the current track" (seed: u64) {
+    let d = listed_deck(1)
+    d.m.queue.seed = seed + 11
+    d.send(.Shuffle)
+    d.send(.Next)
+    d.send(.Next)
+    let played = d.m.queue.order.slice(0, 3)
+    let ahead = d.m.queue.order.slice(3, 5)
+    d.set_entries([(101, 1), (102, 2), (103, 3), (104, 4), (105, 5), (106, 6), (107, 7)])
+    assert d.m.queue.order.slice(0, 3) == played && d.m.queue.order.len() == 7
+    assert d.m.queue.order.filter({ x => ahead.contains(x) }) == ahead
+    assert d.m.queue.cursor == .Some(2)
+    assert d.broken == []
+}
+
+test "removing the current entry lets it finish and moves to the one after" {
+    for shuffle in [false, true] {
+        let d = listed_deck(0)
+        if shuffle { d.send(.Shuffle) }
+        d.send(.Next)
+        let gone = d.now()
+        let after = d.m.queue.order[2].track.raw
+        d.set_entries([(100 + raw, raw) for raw in [1u64, 2, 3, 4, 5] if raw != gone])
+        assert d.now() == gone && d.m.transport == .Playing && d.cued() == after
+        d.reach_end()
+        assert d.now() == after && d.broken == []
+    }
+}
+
+test "repeat one lets go of a track removed from its playlist" {
+    let d = listed_deck(0)
+    d.send(.Repeat)
+    d.send(.Repeat)
+    assert d.cued() == 1
+    d.set_entries([(102, 2), (103, 3)])
+    assert d.now() == 1 && d.cued() == 2
+    d.reach_end()
+    assert d.now() == 2 && d.cued() == 2 && d.broken == []
+}
+
+test "a filtered playlist view only loses entries" {
+    let d = listed_deck(0)
+    let rows: Vec<Item> = [Item { track: TrackId { raw: 2 }, entry: .Some(EntryId { raw: 102 }) }, Item { track: TrackId { raw: 4 }, entry: .Some(EntryId { raw: 104 }) }]
+    d.send(.Start { source: .List(ListId { raw: 1 }), rows, at: 0 })
+    d.set_entries([(104, 4), (102, 2), (109, 8)])
+    assert raws(d.m.queue.order) == [2, 4]
+    d.set_entries([(102, 2)])
+    assert raws(d.m.queue.order) == [2] && d.broken == []
+}
+
+test "a track removed from the library leaves every part of the queue" {
+    let d = demo_deck(6, 0)
+    d.send(.Next)
+    d.send(.Enqueue(ids([1, 2, 3])))
+    d.drop_track(2)
+    assert d.now() == 2 && d.m.transport == .Playing && raws(d.m.queue.up_next) == [1, 3]
+    assert raws(d.m.queue.order) == [1, 3, 4, 5, 6]
+    d.drop_track(1)
+    assert d.m.queue.history.is_empty()
+    d.reach_end()
+    assert d.now() == 3 && d.m.queue.history.is_empty()
+    assert d.broken == []
+}
+
+test "a removed track cannot loop and is let go on stop" {
+    let d = demo_deck(3, 0)
+    d.send(.Repeat)
+    d.send(.Repeat)
+    d.drop_track(1)
+    assert d.cued() == 2
+    d.send(.Stop)
+    assert d.now() == 0 && d.broken == []
+}

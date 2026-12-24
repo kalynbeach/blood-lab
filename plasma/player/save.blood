@@ -1,0 +1,158 @@
+namespace player
+
+pub struct Corrupt { pub reason: str }
+
+impl bind.Pack for Library {
+    fn pack(lib: Self, mut out: buf<u8>) {
+        lib.next.pack(mut out)
+        lib.started.pack(mut out)
+        lib.roots.pack(mut out)
+        lib.tracks.pack(mut out)
+        lib.lists.pack(mut out)
+        lib.pending.pack(mut out)
+    }
+
+    fn unpack(bytes: [u8], mut r: bind.Reader) -> Self fails { std.Malformed } {
+        Library {
+            next: bind.Pack.unpack(bytes, mut r)?
+            started: bind.Pack.unpack(bytes, mut r)?
+            roots: bind.Pack.unpack(bytes, mut r)?
+            tracks: bind.Pack.unpack(bytes, mut r)?
+            lists: bind.Pack.unpack(bytes, mut r)?
+            pending: bind.Pack.unpack(bytes, mut r)?
+        }
+    }
+}
+
+priv fn read_bands(bytes: [u8], mut r: bind.Reader) -> [f32; 10] fails { std.Malformed } {
+    let bands: [f32; 10] = [0.0; 10]
+    for x in mut bands {
+        x = bind.Pack.unpack(bytes, mut r)?
+        if !x.is_finite() { fail std.Malformed { at: r.at } }
+    }
+    bands
+}
+
+impl bind.Pack for Equalizer {
+    fn pack(eq: Self, mut out: buf<u8>) {
+        eq.on.pack(mut out)
+        eq.preamp.pack(mut out)
+        for x in eq.bands { x.pack(mut out) }
+        eq.limiter.pack(mut out)
+    }
+
+    fn unpack(bytes: [u8], mut r: bind.Reader) -> Self fails { std.Malformed } {
+        Equalizer {
+            on: bind.Pack.unpack(bytes, mut r)?
+            preamp: bind.Pack.unpack(bytes, mut r)?
+            bands: read_bands(bytes, mut r)?
+            limiter: bind.Pack.unpack(bytes, mut r)?
+        }
+    }
+}
+
+impl bind.Pack for Preset {
+    fn pack(p: Self, mut out: buf<u8>) {
+        p.name.pack(mut out)
+        p.preamp.pack(mut out)
+        for x in p.bands { x.pack(mut out) }
+    }
+
+    fn unpack(bytes: [u8], mut r: bind.Reader) -> Self fails { std.Malformed } {
+        Preset {
+            name: bind.Pack.unpack(bytes, mut r)?
+            preamp: bind.Pack.unpack(bytes, mut r)?
+            bands: read_bands(bytes, mut r)?
+        }
+    }
+}
+
+priv const SAVE_PREFIX: str = "Plasma/1:"
+
+pub fn save(m: Model) -> str {
+    let data = Vec.with_capacity<u8>(m.library.tracks.len() * 128 + 512)
+    m.pack(mut data.items)
+    data.append_copy(m.library.extensions)
+    let crc = std.hash.crc32(data)
+    bind.put_le(mut data.items, crc.to_u64(), 4)
+    let text = SAVE_PREFIX.clone()
+    std.enc.push_base64(mut text, data, data.len(), .Standard)
+    text
+}
+
+priv fn unpack_model(data: [u8]) -> Model fails { Corrupt } {
+    let r = bind.reader_with_limit(data, data.len()) catch {
+        bind.TooLarge { .. } => fail Corrupt { reason: "Invalid library length" }
+    }
+    let model: Model = bind.Pack.unpack(data, mut r) catch {
+        std.Malformed { at } => fail Corrupt { reason: "Invalid library data at byte $at" }
+    }
+    model.library.extensions = data[r.at..].to_vec()
+    model
+}
+
+pub fn load(text: str) -> Model fails { Corrupt } {
+    if !text.starts_with(SAVE_PREFIX) { fail Corrupt { reason: "Unknown Plasma library version" } }
+    let bytes = std.enc.base64_decode_vec_with(text[SAVE_PREFIX.len()..], .Standard, .Strict) catch {
+        std.Malformed { .. } => fail Corrupt { reason: "Invalid library encoding" }
+    }
+    if bytes.len() < 4 { fail Corrupt { reason: "Truncated library" } }
+    let end = bytes.len() - 4
+    let payload = bytes.view_of()[..end]
+    if std.hash.crc32(payload) != std.bytes.load_u32_le(bytes, end) {
+        fail Corrupt { reason: "Library checksum mismatch" }
+    }
+    let m = unpack_model(payload)?
+    validate_model(m)?
+    reindex(mut m.library)
+    if m.library.index.len() != m.library.tracks.len() || m.library.places.len() != m.library.tracks.len() {
+        fail Corrupt { reason: "Duplicate track or file" }
+    }
+    if m.transport == .Playing { m.transport = .Paused }
+    if m.notice is .Some(.Full) { m.notice = .None }
+    forget_removed(mut m)
+    m
+}
+
+priv fn validate_model(m: Model) fails { Corrupt } {
+    let lib = m.library
+    if lib.next == 0 || lib.next == std.u64.MAX {
+        fail Corrupt { reason: "Invalid library identifier counter" }
+    }
+    if m.queue.cursor is .Some(i) && i >= m.queue.order.len() {
+        fail Corrupt { reason: "Queue cursor outside the play order" }
+    }
+    if !m.settings.volume.is_finite() || m.settings.volume < 0.0 || m.settings.volume > 1.0 || !m.settings.eq.preamp.is_finite() {
+        fail Corrupt { reason: "Invalid volume or equalizer" }
+    }
+    for preset in m.settings.presets {
+        if !preset.preamp.is_finite() { fail Corrupt { reason: "Invalid preset" } }
+    }
+    let roots: Set<RootId> = Set.new()
+    for root in lib.roots {
+        if !roots.insert(root.id) { fail Corrupt { reason: "Duplicate folder identifier" } }
+    }
+    for t in lib.tracks {
+        if t.rating > 5 || t.id.raw >= lib.next || (t.edited != 0 && t.edits.is_none()) {
+            fail Corrupt { reason: "Invalid track record" }
+        }
+    }
+    let lists: Set<ListId> = Set.new()
+    let entries: Set<EntryId> = Set.new()
+    for p in lib.lists {
+        if p.id.raw >= lib.next || !lists.insert(p.id) { fail Corrupt { reason: "Invalid playlist identifier" } }
+        match p.body {
+            .Manual(items) => {
+                for item in items {
+                    if item.id.raw >= lib.next || !entries.insert(item.id) {
+                        fail Corrupt { reason: "Invalid playlist entry" }
+                    }
+                }
+            }
+            .Smart(s) => {
+                if s.rules.is_empty() { fail Corrupt { reason: "Empty smart playlist" } }
+            }
+        }
+    }
+    if !acyclic(lib) { fail Corrupt { reason: "Cyclic smart playlist" } }
+}

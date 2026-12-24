@@ -1,0 +1,158 @@
+namespace panel
+
+priv struct Rig {
+    a: App
+    out: Vec<player.Cmd> = []
+}
+
+struct Bench {
+    rig: Rig
+    scene: ui.Scene<Msg>
+    shell: ui.Window
+}
+
+priv fn paint(r: Rig, mut v: ui.View<Msg>) { draw(r.a, mut v) }
+
+priv fn react(mut r: Rig, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    on(mut r.a, move msg, mut r.out, mut cmds)
+    cmds
+}
+
+fn bench(move a: App) -> Bench {
+    let scene = ui.Scene.open<Msg>(4096, a.w, a.h)
+    let b = Bench { rig: Rig { a }, scene, shell: ui.Window.headless(.Dark) }
+    b.wait(0.02)
+    b
+}
+
+fn Bench.post(mut b: Bench, kind: u32, mods: ui.Mods, x: i32, y: i32) {
+    let ev = ui.engine.HostEvent { kind, mods: ui.engine.mac_mod_bits(mods), a: x, b: y, t_ns: (b.rig.a.now * 1000000000.0).to_u64() }
+    if ui.engine.route_event_tick_with(ev, mut b.scene, mut b.rig, paint, react) && ev.input(b.scene.eph.pointer_x, b.scene.eph.pointer_y) is .Some(input) {
+        b.scene.input_with(mut b.rig, input, paint, react)
+    }
+    let _ = b.scene.step_with(b.rig, mut b.shell, ui.OutlineText {}, paint)
+}
+
+fn Bench.wait(mut b: Bench, seconds: f64) {
+    b.rig.a.now += seconds
+    b.post(ui.engine.EV_TICK, ui.Mods {}, 0, 0)
+}
+
+priv fn wire(p: f32) -> i32 { std.f32.round(p * 16.0).to_i32() }
+
+fn Bench.move_to(mut b: Bench, x: f32, y: f32) { b.post(ui.engine.EV_MOVE, ui.Mods {}, wire(x), wire(y)) }
+
+fn Bench.down(mut b: Bench, x: f32, y: f32) {
+    b.move_to(x, y)
+    b.post(ui.engine.EV_DOWN, ui.Mods {}, wire(x), wire(y))
+}
+
+fn Bench.up(mut b: Bench, x: f32, y: f32) { b.post(ui.engine.EV_UP, ui.Mods {}, wire(x), wire(y)) }
+
+fn Bench.click(mut b: Bench, x: f32, y: f32, mods: ui.Mods = ui.Mods {}) {
+    b.wait(1.0)
+    b.rig.a.mods = mods
+    b.down(x, y)
+    b.rig.a.mods = ui.Mods {}
+    b.up(x, y)
+}
+
+fn Bench.double(mut b: Bench, x: f32, y: f32) {
+    b.click(x, y)
+    b.down(x, y)
+    b.up(x, y)
+}
+
+fn Bench.drag(mut b: Bench, x: f32, y: f32, to_x: f32, to_y: f32) {
+    b.wait(1.0)
+    b.down(x, y)
+    b.move_to((x + to_x) / 2.0, (y + to_y) / 2.0)
+    b.move_to(to_x, to_y)
+    b.up(to_x, to_y)
+}
+
+fn Bench.wheel(mut b: Bench, x: f32, y: f32, dy: f32) {
+    b.move_to(x, y)
+    b.post(ui.engine.EV_SCROLL, ui.Mods {}, 0, wire(-dy))
+}
+
+fn Bench.key(mut b: Bench, code: i32, mods: ui.Mods = ui.Mods {}) {
+    b.wait(0.02)
+    b.post(ui.engine.EV_KEY, mods, code, 0)
+    b.wait(0.02)
+}
+
+fn Bench.keys(mut b: Bench, text: str, mods: ui.Mods = ui.Mods {}) { for c in std.bytes.of_str(text) { b.key(c.to_i32(), mods) } }
+
+const UP: i32 = 63232
+const DOWN: i32 = 63233
+const LEFT: i32 = 63234
+const RIGHT: i32 = 63235
+const ENTER: i32 = 13
+const ESCAPE: i32 = 27
+
+struct Named { id: ui.Id, name: str, role: ui.engine.Role, flags: u8 }
+
+fn Bench.named(b: Bench) -> Vec<Named> {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let gone: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = b.scene.a11y.pack_full(mut nodes, mut gone, mut bytes)
+    let out: Vec<Named> = []
+    for n in nodes {
+        let id = ui.Id { bits: n.id }
+        let .Some(sem) = b.scene.a11y.node(id) else { continue }
+        let from = n.label_at.to_u64()
+        let name = try { std.text.from_utf8_slice(bytes.view_of()[from..from + n.label_len.to_u64()])? } catch { std.Malformed => continue }
+        out.push(Named { id, name, role: sem.role, flags: n.flags })
+    }
+    out
+}
+
+fn Bench.find(b: Bench, name: str) -> Option<ui.Rect> {
+    for n in b.named() { if n.name == name { return b.scene.rect_of(n.id) } }
+    for n in b.named() { if n.name.starts_with(name) { return b.scene.rect_of(n.id) } }
+    .None
+}
+
+fn Bench.focused(b: Bench) -> str {
+    for n in b.named() { if n.id == b.scene.focused() { return n.name.clone() } }
+    ""
+}
+
+fn Bench.has(b: Bench, name: str) -> bool { b.find(name).is_some() }
+
+fn Bench.at(b: Bench, name: str) -> ui.Rect { b.find(name) ?? ui.Rect.new(-100.0, -100.0, 0.0, 0.0) }
+
+fn Bench.press(mut b: Bench, name: str) -> bool {
+    let .Some(r) = b.find(name) else { return false }
+    b.click(r.x + r.w / 2.0, r.y + r.h / 2.0)
+    true
+}
+
+fn chosen(a: App) -> Vec<str> {
+    let names: Vec<str> = []
+    for i in picks(a) { if track(a, a.rows[i].track) is .Some(t) { names.push(player.title(t)) } }
+    names
+}
+
+fn list_named(a: App, name: str) -> player.ListId {
+    for l in a.player.library.lists { if l.name == name { return l.id } }
+    player.ListId { raw: 0 }
+}
+
+fn entries(a: App, name: str) -> Vec<str> {
+    let names: Vec<str> = []
+    if list_of(a, list_named(a, name)) is .Some(l) && l.body is .Manual(all) {
+        for e in all { if track(a, e.track) is .Some(t) { names.push(player.title(t)) } }
+    }
+    names
+}
+
+fn waiting(a: App) -> Vec<str> {
+    let names: Vec<str> = []
+    for item in a.player.queue.up_next { if track(a, item.track) is .Some(t) { names.push(player.title(t)) } }
+    names
+}
+
+fn now_playing(a: App) -> str { if playing(a) is .Some(t) { player.title(t) } else { "" } }

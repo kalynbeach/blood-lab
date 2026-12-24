@@ -1,0 +1,103 @@
+namespace media
+
+priv fn text(b: [u8], encoding: u8) -> str {
+    if b.len() > WINDOW { return "" }
+    if encoding == 0 || encoding == 3 {
+        let s = b[..std.bytes.find_byte(b, 0, b.len(), 0)]
+        if encoding == 3 { return std.text.from_utf8_lossy(s).trim() }
+        let value = ""
+        for c in s { value.push_scalar(c.to_u32()) }
+        return value.trim()
+    }
+    if encoding > 3 { return "" }
+    let little = encoding == 1 && b.len() >= 2 && short(b, 0) == 0xfffe
+    let units: Vec<u16> = []
+    for i in 0..(b.len() / 2) {
+        let unit = if little { std.bytes.load_u16_le(b, i * 2) } else { std.bytes.load_u16_be(b, i * 2) }
+        if unit == 0 { break }
+        if i > 0 || unit != 0xfeff { units.push(unit) }
+    }
+    std.utf16.utf16_to_utf8_lossy(units).trim()
+}
+
+priv fn number(s: str) -> u32 {
+    let end = 0u64
+    while end < s.len() && s.byte(end) >= 48 && s.byte(end) <= 57 { end += 1 }
+    std.num.parse_u32(s[..end]) ?? 0
+}
+
+priv fn tag(mut t: player.Tags, key: str, value: str) {
+    if value.is_empty() { return }
+    match std.text.ascii_lower_str(key) {
+        "title" | "tit2" | "tt2" | "inam" | "name" | "nam" => t.title = value.clone(),
+        "artist" | "tpe1" | "tp1" | "iart" | "auth" | "art" => t.artist = value.clone(),
+        "album" | "talb" | "tal" | "iprd" | "alb" => t.album = value.clone(),
+        "albumartist" | "album artist" | "album_artist" | "tpe2" | "tp2" | "aart" => t.album_artist = value.clone(),
+        "genre" | "tcon" | "tco" | "ignr" | "gen" => t.genre = genre_text(value),
+        "date" | "year" | "tyer" | "tdrc" | "tye" | "icrd" | "day" => t.year = number(value),
+        "track" | "tracknumber" | "trck" | "trk" | "itrk" | "iprt" => t.track = number(value),
+        "disc" | "discnumber" | "tpos" | "tpa" => t.disc = number(value),
+        _ => (),
+    }
+}
+
+priv fn genre_text(s: str) -> str {
+    let start = if s.starts_with("(") { 1u64 } else { 0 }
+    let digits: view str = s[start..]
+    let end = digits.find(")") ?? digits.len()
+    let index: Option<u32> = try std.num.parse_u32(digits[..end])
+    if index is .Some(id) {
+        let name = genre(id.to_u64())
+        if !name.is_empty() { return name }
+    }
+    s.clone()
+}
+
+priv const GENRES: [str; 192] = [
+    "Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk",
+    "Grunge", "Hip-Hop", "Jazz", "Metal", "New Age", "Oldies",
+    "Other", "Pop", "R&B", "Rap", "Reggae", "Rock",
+    "Techno", "Industrial", "Alternative", "Ska", "Death Metal", "Pranks",
+    "Soundtrack", "Euro-Techno", "Ambient", "Trip-Hop", "Vocal", "Jazz+Funk",
+    "Fusion", "Trance", "Classical", "Instrumental", "Acid", "House",
+    "Game", "Sound Clip", "Gospel", "Noise", "AlternRock", "Bass",
+    "Soul", "Punk", "Space", "Meditative", "Instrumental Pop", "Instrumental Rock",
+    "Ethnic", "Gothic", "Darkwave", "Techno-Industrial", "Electronic", "Pop-Folk",
+    "Eurodance", "Dream", "Southern Rock", "Comedy", "Cult", "Gangsta",
+    "Top 40", "Christian Rap", "Pop/Funk", "Jungle", "Native American", "Cabaret",
+    "New Wave", "Psychedelic", "Rave", "Showtunes", "Trailer", "Lo-Fi",
+    "Tribal", "Acid Punk", "Acid Jazz", "Polka", "Retro", "Musical",
+    "Rock & Roll", "Hard Rock", "Folk", "Folk-Rock", "National Folk", "Swing",
+    "Fast Fusion", "Bebop", "Latin", "Revival", "Celtic", "Bluegrass",
+    "Avantgarde", "Gothic Rock", "Progressive Rock", "Psychedelic Rock", "Symphonic Rock", "Slow Rock",
+    "Big Band", "Chorus", "Easy Listening", "Acoustic", "Humour", "Speech",
+    "Chanson", "Opera", "Chamber Music", "Sonata", "Symphony", "Booty Bass",
+    "Primus", "Porn Groove", "Satire", "Slow Jam", "Club", "Tango",
+    "Samba", "Folklore", "Ballad", "Power Ballad", "Rhythmic Soul", "Freestyle",
+    "Duet", "Punk Rock", "Drum Solo", "A Cappella", "Euro-House", "Dance Hall",
+    "Goa", "Drum & Bass", "Club-House", "Hardcore Techno", "Terror", "Indie",
+    "BritPop", "Negerpunk", "Polsk Punk", "Beat", "Christian Gangsta Rap", "Heavy Metal",
+    "Black Metal", "Crossover", "Contemporary Christian", "Christian Rock", "Merengue", "Salsa",
+    "Thrash Metal", "Anime", "Jpop", "Synthpop", "Abstract", "Art Rock",
+    "Baroque", "Bhangra", "Big Beat", "Breakbeat", "Chillout", "Downtempo",
+    "Dub", "EBM", "Eclectic", "Electro", "Electroclash", "Emo",
+    "Experimental", "Garage", "Global", "IDM", "Illbient", "Industro-Goth",
+    "Jam Band", "Krautrock", "Leftfield", "Lounge", "Math Rock", "New Romantic",
+    "Nu-Breakz", "Post-Punk", "Post-Rock", "Psytrance", "Shoegaze", "Space Rock",
+    "Trop Rock", "World Music", "Neoclassical", "Audiobook", "Audio Theatre", "Neue Deutsche Welle",
+    "Podcast", "Indie Rock", "G-Funk", "Dubstep", "Garage Rock", "Psybient",
+]
+
+priv fn genre(id: u64) -> str {
+    if id < GENRES.len() { GENRES[id].clone() } else { "" }
+}
+
+priv fn picture(mut info: Info, b: [u8], span: Span, front: bool, stuffed: bool) {
+    if b.is_empty() || (!front && info.cover.is_some()) { return }
+    let mime = if b.len() >= 2 && short(b, 0) == 0xffd8 { "image/jpeg" }
+        else if has(b, 1, "PNG") { "image/png" }
+        else if has(b, 0, "GIF8") { "image/gif" }
+        else if has(b, 8, "WEBP") { "image/webp" }
+        else { return }
+    info.cover = .Some(Cover { span, mime, stuffed })
+}

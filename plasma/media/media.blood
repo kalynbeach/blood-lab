@@ -1,0 +1,123 @@
+namespace media
+
+pub struct Unreadable { pub reason: str }
+
+@derive(Copy, Eq)
+pub struct Span { pub at: u64, pub len: u64 }
+
+pub struct Cover { pub span: Span, pub mime: str, pub stuffed: bool }
+
+pub fn Cover.image(c: Cover, move read: Vec<u8>) -> Vec<u8> {
+    if c.stuffed { unsync(read).bytes } else { read }
+}
+
+pub struct Info {
+    pub kind: player.Kind
+    pub video: bool = false
+    pub rate: u32 = 0
+    pub channels: u32 = 0
+    pub frames: u64 = 0
+    pub duration_ms: u64 = 0
+    pub tags: player.Tags = player.Tags {}
+    pub cover: Option<Cover> = .None
+}
+
+pub enum Step { Read(Span), Done(Info) }
+
+pub struct Probe {
+    pub name: str
+    pub size: u64
+    priv parser: Parser
+}
+
+pub fn supported(name: str) -> bool {
+    let leaf = std.path.file_name(name) ?? ""
+    if leaf.starts_with(".") { return false }
+    match std.text.ascii_lower_str(std.path.extension(leaf) ?? "") {
+        "wav" | "wave" | "aif" | "aiff" | "aifc" | "flac" | "mp3" | "aac" | "adts" |
+        "m4a" | "m4b" | "alac" | "mp4" | "m4v" | "mov" => true,
+        _ => false,
+    }
+}
+
+pub fn Probe.new(name: str, size: u64) -> Probe {
+    Probe { name: name.clone(), size, parser: parser(name, size, false) }
+}
+
+pub fn Probe.step(mut p: Probe, bytes: [u8]) -> Step fails { Unreadable } {
+    if advance(mut p.parser, bytes)? is .Some(span) { return .Read(span) }
+    .Done(std.mem.replace(mut p.parser.info, Info { kind: .Mp3 }))
+}
+
+@derive(Copy, Eq)
+pub struct Packet { pub span: Span, pub at: u64, pub frames: u32 }
+
+pub struct Stream {
+    pub codec: str
+    pub config: Vec<u8> = []
+    pub rate: u32
+    pub channels: u32
+    pub trim: u64 = 0
+    pub frames: u64
+    pub preroll: u32 = 0
+}
+
+pub enum Pull { Read(Span), Packets(Vec<Packet>), End }
+
+pub struct Demux {
+    pub info: Option<Stream> = .None
+    pub size: u64
+    priv parser: Parser
+    priv cursor: u64 = 0
+}
+
+pub fn Demux.new(name: str, size: u64) -> Demux {
+    Demux { size, parser: parser(name, size, true) }
+}
+
+pub fn Demux.open(mut d: Demux, bytes: [u8]) -> Option<Span> fails { Unreadable } {
+    if advance(mut d.parser, bytes)? is .Some(span) { return .Some(span) }
+    if d.parser.packets.is_empty() { fail bad("No MP3 or AAC packets") }
+    let info = d.parser.info
+    d.info = .Some(Stream {
+        codec: std.mem.take(mut d.parser.codec)
+        config: std.mem.take(mut d.parser.config)
+        rate: info.rate
+        channels: info.channels
+        frames: info.frames
+        trim: d.parser.delay
+        preroll: if info.kind == .Mp3 { 10 } else { 2 }
+    })
+    .None
+}
+
+pub fn Demux.seek(mut d: Demux, frame: u64) {
+    let .Some(stream) = d.info else { return }
+    let trim = 0u64
+    if frame >= stream.frames {
+        d.cursor = d.parser.packets.len()
+    } else {
+        let target = frame + d.parser.delay
+        let lo = 0u64
+        let hi = d.parser.packets.len()
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if d.parser.packets[mid].at <= target { lo = mid + 1 } else { hi = mid }
+        }
+        d.cursor = lo - std.num.min(lo, stream.preroll.to_u64() + 1)
+        trim = target - d.parser.packets[d.cursor].at
+    }
+    d.info = .Some(Stream { trim, ..stream.clone() })
+}
+
+pub fn Demux.pull(mut d: Demux, bytes: [u8]) -> Pull fails { Unreadable } {
+    if d.info.is_none() || !bytes.is_empty() { fail bad("Unexpected packet request") }
+    if d.cursor >= d.parser.packets.len() { return .End }
+    let end = std.num.min(d.cursor + 64, d.parser.packets.len())
+    let packets = d.parser.packets.slice(d.cursor, end)
+    d.cursor = end
+    for packet in mut packets {
+        packet.at -= std.num.min(packet.at, d.parser.delay)
+    }
+    .Packets(packets)
+}

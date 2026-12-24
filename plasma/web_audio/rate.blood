@@ -1,0 +1,82 @@
+namespace web_audio
+
+priv const PIECE: u64 = 1024
+priv const SPARE: u64 = 1024
+
+@derive(Copy, Eq)
+pub struct Start { input: u64, skip: u64 }
+
+pub struct Rate {
+    from: u64
+    left: audio.MonoResampler
+    right: audio.MonoResampler
+    skip: u64 = 0
+    taken: u64 = 0
+    made: u64 = 0
+    l: Vec<f32>
+    r: Vec<f32>
+}
+
+@derive(Copy, Eq)
+pub struct Turn { taken: u64, made: u64 }
+
+pub fn Rate.new(from: u32) -> Rate {
+    Rate {
+        from: from.to_u64()
+        left: audio.MonoResampler.new(from, sound.RATE.to_u32())
+        right: audio.MonoResampler.new(from, sound.RATE.to_u32())
+        l: Vec.filled(PIECE, 0.0f32)
+        r: Vec.filled(PIECE, 0.0f32)
+    }
+}
+
+priv fn gcd(a: u64, b: u64) -> u64 { if b == 0 { a } else { gcd(b, a % b) } }
+
+priv fn length(frames: u64, from: u64) -> u64 {
+    let g = gcd(from, sound.RATE)
+    let num = from / g
+    (frames * (sound.RATE / g) + num - 1) / num
+}
+
+pub fn Rate.start(mut r: Rate, at: u64) -> u64 {
+    let g = gcd(r.from, sound.RATE)
+    let num = r.from / g
+    let den = sound.RATE / g
+    let lead = (r.left.latency_samples() + num - 1) / num
+    let cycle = (at / den).saturating_sub(lead)
+    r.left.reset()
+    r.right.reset()
+    r.skip = at - cycle * den
+    r.taken = 0
+    r.made = 0
+    cycle * num
+}
+
+pub fn Rate.trim(mut r: Rate, taken: u64, made: u64) -> Turn {
+    let cut = std.num.min(r.skip, made)
+    r.skip -= cut
+    r.taken += taken
+    r.made += made
+    if cut > 0 {
+        for i in cut..made {
+            r.l[i - cut] = r.l[i]
+            r.r[i - cut] = r.r[i]
+        }
+    }
+    Turn { taken, made: made - cut }
+}
+
+pub fn Rate.push(mut r: Rate, left: [f32], right: [f32]) -> Turn {
+    let a = r.left.process(left, mut r.l)
+    let b = r.right.process(right, mut r.r)
+    assert a == b
+    r.trim(a.consumed, a.written)
+}
+
+pub fn Rate.flush(mut r: Rate) -> Turn {
+    let n = r.left.flush(mut r.l)
+    let _ = r.right.flush(mut r.r)
+    r.trim(0, n)
+}
+
+pub fn Rate.owed(r: Rate) -> u64 { (length(r.taken, r.from) - r.made).saturating_sub(r.skip) }

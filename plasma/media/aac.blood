@@ -1,0 +1,105 @@
+namespace media
+
+priv fn descriptor(b: [u8], at: u64, kind: u8) -> [u8] from { b } {
+    if at >= b.len() || b[at] != kind { return b[..0] }
+    let len = 0u64
+    for i in at + 1..at + 5 {
+        if i >= b.len() { break }
+        len = len * 128 + (b[i] & 127).to_u64()
+        if b[i] < 128 {
+            if len <= b.len() - i - 1 { return b[i + 1..i + 1 + len] }
+            break
+        }
+    }
+    b[..0]
+}
+
+priv fn audio_config(mut p: Parser, b: [u8], entry: Atom) {
+    let size = match short(b, entry.start + 8) {
+        1 => 44u64,
+        2 => 64,
+        _ => 28,
+    }
+    let children = Atom { start: entry.start + size, ..entry }
+    let desc = child(b, children, "esds")
+    if desc.end == 0 { desc = child(b, child(b, children, "wave"), "esds") }
+    let es = descriptor(body(b, desc), 4, 3)
+    if es.len() < 3 { return }
+    let at = 3u64
+    if es[2] & 128 != 0 { at += 2 }
+    if es[2] & 64 != 0 && at < es.len() { at += es[at].to_u64() + 1 }
+    if es[2] & 32 != 0 { at += 2 }
+    let decoder = descriptor(es, at, 4)
+    let config = descriptor(decoder, 13, 5)
+    if config.len() < 2 || config.len() > 4096 { return }
+    let profile = config[0] >> 3
+    let freq = ((config[0] & 7) * 2 + (config[1] >> 7)).to_u64()
+    let channels = ((config[1] >> 3) & 15).to_u32()
+    if profile != 5 && profile != 29 {
+        if freq < 13 { p.info.rate = RATES[freq] }
+        if freq != 15 && channels > 0 && channels <= 7 {
+            p.info.channels = if channels == 7 { 8 } else { channels }
+        }
+    }
+    p.config = Vec.from_fn(config.len()) { i => config[i] }
+    p.codec = "mp4a.40.$profile"
+}
+
+priv fn entries(b: [u8], width: u64) -> u64 fails { Unreadable } {
+    if b.len() < 8 || be(b, 4) > (b.len() - 8) / width { fail bad("Truncated sample table") }
+    be(b, 4)
+}
+
+priv fn samples(mut p: Parser, b: [u8], table: Atom, media_rate: u64) fails { Unreadable } {
+    let sizes = body(b, child(b, table, "stsz"))
+    let runs = body(b, child(b, table, "stsc"))
+    let times = body(b, child(b, table, "stts"))
+    if p.config.is_empty() || sizes.len() < 12 || media_rate == 0 { fail bad("Missing AAC configuration") }
+    let count = be(sizes, 8)
+    let fixed = be(sizes, 4)
+    if count == 0 || count > MAX_PACKETS || (fixed == 0 && count > (sizes.len() - 12) / 4) {
+        fail bad("Invalid AAC packet count")
+    }
+    let offsets = child(b, table, "stco")
+    let width = 4u64
+    if offsets.end == 0 {
+        offsets = child(b, table, "co64")
+        width = 8
+    }
+    let chunks = body(b, offsets)
+    let n = entries(chunks, width)?
+    let groups = entries(runs, 12)?
+    let durations = entries(times, 8)?
+    if groups == 0 || durations == 0 || be(runs, 8) != 1 || n > count || groups > n {
+        fail bad("Invalid AAC chunk map")
+    }
+    let group = 0u64
+    let run = 0u64
+    let left = 0u64
+    let frames = 0u64
+    let at = 0u64
+    for chunk in 0..n {
+        if group + 1 < groups && be(runs, 20 + group * 12) == chunk + 1 { group += 1 }
+        let per = be(runs, 12 + group * 12)
+        if per == 0 || per > count - p.packets.len() || be(runs, 16 + group * 12) != 1 { fail bad("Invalid AAC run") }
+        let pos = 8 + chunk * width
+        let offset = if width == 8 { std.bytes.load_u64_be(chunks, pos) } else { be(chunks, pos) }
+        for _ in 0..per {
+            let index = p.packets.len()
+            if left == 0 {
+                if run >= durations { fail bad("Missing sample duration") }
+                left = be(times, 8 + run * 8)
+                frames = scale(be(times, 12 + run * 8), p.info.rate.to_u64(), media_rate)
+                if left == 0 || left > count - index || frames == 0 || frames > 8192 { fail bad("Invalid AAC duration") }
+                run += 1
+            }
+            let len = if fixed == 0 { be(sizes, 12 + index * 4) } else { fixed }
+            if len == 0 || len > WINDOW || offset > p.size || len > p.size - offset { fail bad("Invalid AAC packet range") }
+            p.packets.push(Packet { span: Span { at: offset, len }, at, frames: frames.to_u32() })
+            at += frames
+            offset += len
+            left -= 1
+        }
+    }
+    if p.packets.len() != count || group + 1 != groups || run != durations { fail bad("Inconsistent sample tables") }
+}

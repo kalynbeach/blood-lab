@@ -1,0 +1,226 @@
+namespace player
+
+pub struct Deck {
+    pub m: Model
+    pub out: Vec<Cmd> = []
+    pub loaded: Option<TrackId> = .None
+    pub playing: bool = false
+    pub film: bool = false
+    pub cue: Option<Cue> = .None
+    pub told: Vec<TrackId> = []
+    pub volume: f32
+    pub eq: Equalizer
+    pub mode: Mode
+    pub broken: Vec<str> = []
+}
+
+fn demo_model(n: u64) -> Model {
+    let m = Model {}
+    for i in 1..=n {
+        let id = TrackId { raw: i }
+        let name = if i < 10 { "0$i" } else { "$i" }
+        let file = Found {
+            place: Place { root: RootId { raw: 1 }, path: "lanterns/$name.flac" }
+            kind: .Flac
+            duration_ms: 200000
+            bytes: 1000
+            modified_ms: 1
+            tags: Tags { title: "Lantern $i", artist: "The Paper Kites Club" }
+        }
+        m.library.tracks.push(Track { id, file })
+    }
+    m.library.next = 1000
+    reindex(mut m.library)
+    m
+}
+
+fn demo_rows(m: Model) -> Vec<Item> { [Item { track: t.id } for t in m.library.tracks] }
+
+fn deck_of(move m: Model) -> Deck {
+    let volume = loudness(m.settings)
+    let eq = m.settings.eq
+    let mode = m.settings.mode
+    Deck { m, volume, eq, mode }
+}
+
+fn demo_deck(n: u64, at: u64) -> Deck {
+    let d = deck_of(demo_model(n))
+    d.start(.Music, at)
+    d
+}
+
+pub fn Deck.start(mut d: Deck, source: Source, at: u64) {
+    let rows = demo_rows(d.m)
+    d.send(.Start { source, rows, at })
+}
+
+pub fn Deck.blame(mut d: Deck, why: str) { d.broken.push(why.clone()) }
+
+pub fn Deck.known(d: Deck, item: Item, place: Place) -> bool {
+    match position(d.m, item.track) { .Some(i) => d.m.library.tracks[i].file.place == place, .None => false }
+}
+
+pub fn Deck.obey(mut d: Deck, cmd: Cmd) {
+    match cmd {
+        .Load(l) => {
+            if !d.known(l.item, l.place) { d.blame("load of a missing track") }
+            d.loaded = .Some(l.item.track)
+            d.playing = l.play
+            d.film = l.video
+            d.cue = .None
+            d.told.clear()
+        }
+        .Cue(c) => {
+            if d.loaded.is_none() { d.blame("cue with nothing loaded") }
+            if c == d.cue { d.blame("duplicate cue") }
+            if c is .Some(x) && !d.known(x.item, x.place) { d.blame("cue of a missing track") }
+            if c is .Some(x) {
+                if d.film { d.blame("cue behind a video") }
+                d.told.push(x.item.track)
+            }
+            d.cue = c.clone()
+        }
+        .Play => {
+            if d.playing || d.loaded.is_none() { d.blame("redundant play") }
+            d.playing = true
+        }
+        .Pause => {
+            if !d.playing { d.blame("redundant pause") }
+            d.playing = false
+        }
+        .Halt => {
+            if d.loaded.is_none() { d.blame("redundant halt") }
+            d.loaded = .None
+            d.playing = false
+            d.cue = .None
+            d.told.clear()
+        }
+        .Seek(_) => if d.loaded.is_none() { d.blame("seek with nothing loaded") }
+        .Volume(v) => {
+            if v == d.volume { d.blame("redundant volume") }
+            d.volume = v
+        }
+        .Equalize(eq) => {
+            if eq == d.eq { d.blame("redundant equalize") }
+            d.eq = eq
+        }
+        .Mode(mode) => {
+            if mode == d.mode { d.blame("redundant mode") }
+            d.mode = mode
+        }
+        _ => ()
+    }
+}
+
+pub fn Deck.send(mut d: Deck, move msg: Msg) {
+    let out: Vec<Cmd> = []
+    let had = d.m.queue.current.is_some()
+    on(mut d.m, move msg, mut out)
+    d.settle_down(had, move out)
+}
+
+pub fn Deck.library_changed(mut d: Deck) {
+    let out: Vec<Cmd> = []
+    let had = d.m.queue.current.is_some()
+    queue_changed(mut d.m, mut out)
+    d.settle_down(had, move out)
+}
+
+pub fn Deck.settle_down(mut d: Deck, had: bool, move out: Vec<Cmd>) {
+    for cmd in out { d.obey(cmd) }
+    d.out = out
+    let q = d.m.queue
+    let stopped = d.m.transport == .Stopped
+    if q.cursor is .Some(c) && c >= q.order.len() { d.blame("cursor out of range") }
+    if !is_permutation(q.order, q.base) { d.blame("order is not a permutation of base") }
+    if !q.shuffle && q.order != q.base { d.blame("order differs from base with shuffle off") }
+    if had && q.current.is_none() && !stopped { d.blame("current vanished without a stop") }
+    if (d.m.live.loaded != .Nothing) != d.loaded.is_some() || (stopped && d.loaded.is_some()) { d.blame("transport disagrees with the host") }
+    if (d.m.transport == .Playing) != d.playing { d.blame("playing disagrees with the host") }
+    if d.loaded.is_some() && d.loaded != current_track(d.m) { d.blame("current is not what the host plays") }
+    if d.cue != d.m.live.cued { d.blame("cue disagrees with the host") }
+    if next_cue(d.m) != d.cue { d.blame("stale cue") }
+    if loudness(d.m.settings) != d.volume || d.m.settings.eq != d.eq || d.m.settings.mode != d.mode {
+        d.blame("sound or mode disagrees with the host")
+    }
+    if q.current is .Some(item) {
+        if d.loaded.is_none() && !in_library(d.m, item) { d.blame("current cannot be played") }
+        if q.repeat == .One && d.cue is .Some(c) && c.item == item && !q.up_next.contains(item) && q.source is .List(_) && !listed(d.m, item) {
+            d.blame("a track removed from its playlist loops")
+        }
+    }
+    if q.history.len() > 500 { d.blame("history too long") }
+    for list in [q.up_next.clone(), q.history.clone(), q.base.clone()] {
+        for x in list {
+            if !in_library(d.m, x) { d.blame("queue holds a removed track") }
+        }
+    }
+}
+
+fn listed(m: Model, item: Item) -> bool {
+    let .Some(entry) = item.entry else { return true }
+    m.library.lists.any { p => p.body is .Manual(entries) && entries.any({ e => e.id == entry }) }
+}
+
+fn is_permutation(a: Vec<Item>, b: Vec<Item>) -> bool {
+    if a.len() != b.len() { return false }
+    let counts: Map<Item, i64> = Map.new()
+    for x in a { counts.insert(x, (counts.lookup(x) ?? 0) + 1) }
+    for x in b { counts.insert(x, (counts.lookup(x) ?? 0) - 1) }
+    for x in a {
+        if (counts.lookup(x) ?? 1) != 0 { return false }
+    }
+    true
+}
+
+pub fn Deck.reach_end(mut d: Deck) {
+    let .Some(track) = d.loaded else { return }
+    if d.cue.clone() is .Some(cue) { d.joined(cue.item.track) } else { d.send(.Host(.Ended { track })) }
+}
+
+pub fn Deck.joined(mut d: Deck, track: TrackId) {
+    d.loaded = .Some(track)
+    d.cue = .None
+    d.told.clear()
+    d.send(.Host(.Advanced { track }))
+}
+
+pub fn Deck.fail_cue(mut d: Deck) {
+    let .Some(cue) = std.mem.replace(mut d.cue, .None) else { return }
+    d.send(.Host(.Failed { track: cue.item.track, fault: .Missing }))
+}
+
+pub fn Deck.fail_current(mut d: Deck) {
+    let .Some(track) = d.loaded else { return }
+    d.send(.Host(.Failed { track, fault: .Unsupported }))
+}
+
+pub fn Deck.hear(mut d: Deck, ms: u64) {
+    let .Some(track) = d.loaded else { return }
+    d.send(.Host(.Position { track, ms, heard_ms: ms }))
+}
+
+pub fn Deck.start_loaded(mut d: Deck) {
+    let .Some(track) = d.loaded else { return }
+    d.send(.Host(.Loaded { track, duration_ms: d.m.duration_ms }))
+}
+
+pub fn Deck.now(d: Deck) -> u64 { match current_track(d.m) { .Some(t) => t.raw, .None => 0 } }
+
+pub fn Deck.cued(d: Deck) -> u64 { match d.cue { .Some(c) => c.item.track.raw, .None => 0 } }
+
+pub fn Deck.join(d: Deck) -> Option<Join> { match d.cue { .Some(c) => .Some(c.join), .None => .None } }
+
+pub fn Deck.track(d: Deck, raw: u64) -> Track { d.m.library.tracks[position(d.m, TrackId { raw }) ?? 0].clone() }
+
+pub fn Deck.loads(d: Deck) -> u64 { d.out.filter({ c => c is .Load(_) }).len() }
+
+pub fn Deck.drop_track(mut d: Deck, raw: u64) {
+    let .Some(at) = position(d.m, TrackId { raw }) else { return }
+    let id = d.m.library.tracks[at].id
+    d.send(.Remove([id]))
+}
+
+fn raws(items: Vec<Item>) -> Vec<u64> { [x.track.raw for x in items] }
+
+fn ids(list: Vec<u64>) -> Vec<TrackId> { [TrackId { raw } for raw in list] }

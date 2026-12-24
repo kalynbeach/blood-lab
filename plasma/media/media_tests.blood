@@ -1,0 +1,224 @@
+namespace media
+
+priv fn probe_bytes(b: [u8]) -> Info fails { Unreadable } {
+    let p = Probe.new("Example", b.len())
+    let span = Span { at: 0, len: 0 }
+    loop {
+        match p.step(b[span.at..span.at + span.len])? {
+            .Read(s) => {
+                assert s.len > 0 && s.len <= WINDOW && s.at + s.len <= b.len()
+                span = s
+            },
+            .Done(info) => return info.clone(),
+        }
+    }
+}
+
+test "Supported media excludes hidden sidecars and non-media extensions" {
+    assert supported("Disc 2/Theme.M4A")
+    assert supported("Tone.AIFC")
+    assert !supported("Disc 2/._Theme.mp3")
+    assert !supported(".demo.wav")
+    assert !supported("mix.wav.tmp")
+}
+
+test "RF64 clamps an oversize data chunk to complete stereo frames" {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("RF64")
+    bytes.push_u32_le(0xffff_ffff)
+    bytes.push_str("WAVEds64")
+    bytes.push_u32_le(28)
+    bytes.push_u64_le(1024)
+    bytes.push_u64_le(512)
+    bytes.push_u64_le(128)
+    bytes.push_u32_le(0)
+    bytes.push_str("fmt ")
+    bytes.push_u32_le(16)
+    bytes.push_u16_le(1)
+    bytes.push_u16_le(2)
+    bytes.push_u32_le(44100)
+    bytes.push_u32_le(176400)
+    bytes.push_u16_le(4)
+    bytes.push_u16_le(16)
+    bytes.push_str("data")
+    bytes.push_u32_le(0xffff_ffff)
+    bytes.push_str("123456789")
+    let info = probe_bytes(bytes.view_of())?
+    assert info.frames == 2 && info.rate == 44100 && info.channels == 2
+}
+
+test "FLAC keeps all 36 bits of the stream sample count" {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("fLaC")
+    bytes.push_u32_be(0x80000022)
+    bytes.resize(18, 0)
+    bytes.push_u64_be((96000u64 << 44) | (1u64 << 41) | 0x1_0000_0001)
+    bytes.resize(42, 0)
+    let info = probe_bytes(bytes.view_of())?
+    assert info.frames == 0x1_0000_0001 && info.channels == 2 && info.rate == 96000
+}
+
+test "ID3v2.3 extended header and tag-wide unsynchronisation preserve UTF-16 and the next frame" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("ID3")
+    b.push_u24_be(0x0300c0)
+    b.push_u32_be(39)
+    b.push_u32_be(6)
+    b.resize(20, 0)
+    b.push_str("TIT2")
+    b.push_u32_be(5)
+    b.push_u16_be(0)
+    b.push_bytes([1,255,0,254,90,0])
+    b.push_str("TCON")
+    b.push_u32_be(3)
+    b.push_u16_be(0)
+    b.push_bytes([0,49,55])
+    b.push_u32_be(0xfffb1400)
+    b.resize(145, 0)
+    let info = probe_bytes(b.view_of())?
+    assert info.tags.title == "Z" && info.tags.genre == "Rock"
+    assert info.frames == 1152
+}
+
+test "ID3v2.4 skips the footer and ignores user text" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("ID3")
+    b.push_u24_be(0x040010)
+    b.push_u32_be(29)
+    b.push_str("TXXX")
+    b.push_u32_be(5)
+    b.push_u16_be(0)
+    b.push_bytes([3,65,0,66,0])
+    b.push_str("TIT2")
+    b.push_u32_be(4)
+    b.push_u16_be(2)
+    b.push_bytes([0,255,0,225])
+    b.push_str("3DI")
+    b.push_u24_be(0x040010)
+    b.push_u32_be(29)
+    b.push_u32_be(0xfffb1400)
+    b.resize(145, 0)
+    let info = probe_bytes(b.view_of())?
+    assert info.tags.title == "ÿá" && info.frames == 1152
+}
+
+test "Short reads and hostile 64-bit movie boxes return Unreadable" {
+    let p = Probe.new("Clip.mov", 32)
+    assert p.step(b"")? is .Read(_)
+    assert (try p.step(b"x")).is_err()
+    let bytes = std.text.from_hex("000000016d6f6f76ffffffffffffffff")?
+    assert (try probe_bytes(bytes)).is_err()
+    assert (try open_bytes(bytes)).is_err()
+}
+
+test "A movie after a 5 GiB mdat only requires the headers" {
+    let p = Probe.new("Clip.mp4", 5_368_709_144)
+    let .Read(a) = p.step(b"")? else { fail bad("No header") }
+    assert a == Span { at: 0, len: 16 }
+    let header = std.text.from_hex("000000016d6461740000000140000000")?
+    let .Read(b) = p.step(header)? else { fail bad("No movie") }
+    assert b == Span { at: 5_368_709_120, len: 16 }
+}
+
+test "VBRI counts audio packets without the header or a trailing ID3v1.1 tag" {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(0xfffb1400)
+    b.resize(36, 0)
+    b.push_str("VBRI")
+    b.resize(50, 0)
+    b.push_u32_be(2)
+    b.resize(96, 0)
+    b.push_u32_be(0xfffb1400)
+    b.resize(192, 0)
+    b.push_u32_be(0xfffb1400)
+    b.resize(288, 0)
+    b.push_str("TAGPrelude")
+    b.resize(414, 0)
+    b.push_bytes([4,8])
+    let info = probe_bytes(b.view_of())?
+    assert info.frames == 2304 && info.tags.title == "Prelude"
+    assert info.tags.track == 4 && info.tags.genre == "Jazz"
+    let d = open_bytes(b.view_of())?
+    let .Packets(batch) = d.pull(b"")? else { fail bad("Missing packets") }
+    assert batch.len() == 2 && batch[0].span.at == 96
+}
+
+test "A FLAC picture reports its full on-disk span without reading the whole image" {
+    let p = Probe.new("Art.flac", 2_000_000)
+    let header = std.bytes.Bytes.new()
+    header.push_str("fLaC")
+    header.push_u32_be(34)
+    header.resize(16, 0)
+    assert p.step(b"")? is .Read(_)
+    assert p.step(header.view_of())? is .Read(_)
+    assert p.step(header.view_of()[4..8])? is .Read(_)
+    let stream = std.bytes.Bytes.new()
+    stream.resize(10, 0)
+    stream.push_u64_be((48000u64 << 44) | 48000)
+    stream.resize(34, 0)
+    assert p.step(stream.view_of())? is .Read(_)
+    let picture_header = std.bytes.Bytes.new()
+    picture_header.push_byte(134)
+    picture_header.push_u24_be(1_000_032)
+    let .Read(span) = p.step(picture_header.view_of())? else { fail bad("Missing picture") }
+    assert span.at == 46 && span.len <= WINDOW
+    let block = std.bytes.Bytes.new()
+    block.push_u32_be(3)
+    block.resize(28, 0)
+    block.push_u32_be(1_000_000)
+    block.push_u16_be(0xffd8)
+    block.resize(span.len, 0)
+    let .Done(info) = p.step(block.view_of())? else { fail bad("Extra image read") }
+    let .Some(cover) = info.cover else { fail bad("Missing cover") }
+    assert cover.span == Span { at: 78, len: 1_000_000 }
+}
+
+priv fn stuff(b: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..b.len() {
+        out.push(b[i])
+        if b[i] == 255 && (i + 1 == b.len() || b[i + 1] >= 224 || b[i + 1] == 0) { out.push(0) }
+    }
+    out
+}
+
+priv fn push_size(mut b: std.bytes.Bytes, n: u64) {
+    for i in 0u64..4 { b.push_byte(((n >> (7 * (3 - i))) & 127).to_u8()) }
+}
+
+priv fn push_picture(mut b: std.bytes.Bytes, version: u8, kind: u8, image: [u8]) {
+    let body = std.bytes.Bytes.new()
+    body.push_bytes([0, 0, kind, 0])
+    body.push_bytes(image)
+    b.push_str("APIC")
+    if version == 3 {
+        b.push_u32_be(body.len().to_u32())
+        b.push_u16_be(0)
+        b.push_bytes(body.view_of())
+    } else {
+        let data = stuff(body.view_of())
+        push_size(mut b, data.len())
+        b.push_u16_be(2)
+        b.push_bytes(data)
+    }
+}
+
+test "an unsynchronised cover is found on disk and decodes to the original image" {
+    let image: Vec<u8> = [255, 216, 255, 224, 0, 0, 7, 255, 0, 9, 255, 217]
+    for version in [3u8, 4] {
+        let frames = std.bytes.Bytes.new()
+        push_picture(mut frames, version, 4, [255, 216, 255, 0, 255, 0, 1])
+        push_picture(mut frames, version, 3, image)
+        let body = if version == 3 { stuff(frames.view_of()) } else { frames.view_of().to_vec() }
+        let b = std.bytes.Bytes.new()
+        b.push_str("ID3")
+        b.push_bytes([version, 0, 128])
+        push_size(mut b, body.len())
+        b.push_bytes(body)
+        b.push_u32_be(0xfffb1400)
+        b.resize(b.len() + 92, 0)
+        let .Some(cover) = probe_bytes(b.view_of())?.cover else { fail bad("Missing cover") }
+        assert cover.stuffed
+        assert cover.image(b.view_of()[cover.span.at..cover.span.at + cover.span.len].to_vec()) == image
+    }
+}

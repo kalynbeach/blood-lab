@@ -1,0 +1,17 @@
+Package {
+    name: "mac_audio"
+    caps: [.Fs, .Scheduler]
+    test_caps: [.Env, .Clock]
+    deps: [
+        Dep { name: "player", source: .Path { path: "../player" } }
+        Dep { name: "sound", source: .Path { path: "../sound" }, caps: [.Fs] }
+    ]
+    ffi: Ffi {
+        symbols: ["plasma_audio_*"]
+        macos: Link {
+            c_sources: ["output.c", "decode.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["AudioToolbox", "AudioUnit", "CoreAudio", "CoreFoundation", "AVFoundation", "CoreMedia", "Foundation"]
+        }
+    }
+}

@@ -1,0 +1,108 @@
+namespace player
+
+pub enum Msg {
+    Toggle
+    Play
+    Pause
+    Restart
+    Stop
+    StopAfter
+    Next
+    Previous
+    Seek(u64)
+    Nudge(i64)
+    Volume(f32)
+    Mute
+    Shuffle
+    Repeat
+    Start { source: Source, rows: Vec<Item>, at: u64 }
+    StartQueued(u64)
+    StartContext(u64)
+    PlayNext(Vec<TrackId>)
+    Enqueue(Vec<TrackId>)
+    Unqueue(u64)
+    MoveQueued { from: u64, to: u64 }
+    ClearQueue
+    Rate { tracks: Vec<TrackId>, stars: u8 }
+    Edit { tracks: Vec<TrackId>, tags: TagEdit }
+    Remove(Vec<TrackId>)
+    NewList { name: str, tracks: Vec<TrackId> }
+    NewSmart { name: str, smart: Smart }
+    EditSmart { list: ListId, smart: Smart }
+    Rename { list: ListId, name: str }
+    Delete(ListId)
+    AddTo { list: ListId, tracks: Vec<TrackId>, repeats: bool }
+    RemoveFrom { list: ListId, entries: Vec<EntryId> }
+    MoveIn { list: ListId, from: u64, to: u64 }
+    Unrepeat(ListId)
+    Band { index: u64, db: f32 }
+    Preamp(f32)
+    EqualizerOn(bool)
+    Limiter(bool)
+    Preset(str)
+    SavePreset(str)
+    DeletePreset(str)
+    Crossfade(u32)
+    Mode(Mode)
+    Theme(Theme)
+    Hue(Hue)
+    Visual(Visual)
+    Settings(Settings)
+    ChooseFolder
+    ChooseFiles
+    Reconnect(RootId)
+    CancelScan
+    Reveal(TrackId)
+    Dismiss
+    Host(Event)
+}
+
+pub struct TagEdit {
+    pub title: Option<str> = .None
+    pub artist: Option<str> = .None
+    pub album: Option<str> = .None
+    pub album_artist: Option<str> = .None
+    pub genre: Option<str> = .None
+    pub year: Option<u32> = .None
+    pub track: Option<u32> = .None
+    pub disc: Option<u32> = .None
+}
+
+pub enum Event {
+    Clock { now_ms: u64 }
+    Loaded { track: TrackId, duration_ms: u64 }
+    Position { track: TrackId, ms: u64, heard_ms: u64 }
+    Advanced { track: TrackId }
+    Ended { track: TrackId }
+    Failed { track: TrackId, fault: Fault }
+    RootOpened(Root)
+    RootAccess { root: RootId, access: Access }
+    Scanning { root: RootId, seen: u64, folder: str }
+    Scanned { root: RootId, files: Vec<Found> }
+    ScanDone { root: RootId, unread: u64 }
+    Saved
+    SaveFailed
+}
+
+pub struct Load { pub item: Item, pub place: Place, pub video: bool, pub at_ms: u64, pub play: bool }
+
+@derive(Eq)
+pub struct Cue { pub item: Item, pub place: Place, pub join: Join }
+
+pub enum Cmd {
+    Load(Load)
+    Cue(Option<Cue>)
+    Play
+    Pause
+    Halt
+    Seek(u64)
+    Volume(f32)
+    Equalize(Equalizer)
+    Save
+    ChooseFolder
+    ChooseFiles
+    Reconnect(RootId)
+    CancelScan
+    Reveal(Place)
+    Mode(Mode)
+}

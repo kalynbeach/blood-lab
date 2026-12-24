@@ -1,0 +1,107 @@
+namespace player
+
+fn library_msg(mut m: Model, move msg: Msg) {
+    let out: Vec<Cmd> = []
+    on(mut m, move msg, mut out)
+}
+
+fn sample_root() -> Root {
+    Root { id: RootId { raw: 9 }, key: "portal", name: "Chimes" }
+}
+
+fn found_file(move path: str, move tags: Tags) -> Found {
+    Found { place: Place { root: sample_root().id, path }, kind: .Flac,
+        duration_ms: 30000, bytes: 7000, modified_ms: 55, tags }
+}
+
+fn library_fixture() -> Model {
+    let m = Model { now_ms: 345600000 }
+    let root = sample_root().id
+    library_msg(mut m, .Host(.RootOpened(sample_root())))
+    let files: Vec<Found> = [
+        found_file("Arc/Void 10.flac", Tags { title: "The Void 10", artist: "The Hélices", genre: "Glow", album: "An Arc", year: 2017, track: 10 })
+        found_file("Arc/Void 2.flac", Tags { title: "A Void 2", artist: "The Hélices", genre: "Glow", album: "An Arc", album_artist: "Nimbus", year: 2017, track: 2 })
+        found_file("Else/0_ink 01.2.flac", Tags {})
+        found_file("Else/Veil.flac", Tags { title: "Veil", artist: "Atlas", genre: "Haze", album: "Mote", year: 2011 })
+    ]
+    library_msg(mut m, .Host(.Scanned { root, files }))
+    library_msg(mut m, .Host(.ScanDone { root, unread: 1 }))
+    m
+}
+
+test "rescan relinks the same place and refreshes only unedited fields" {
+    let m = library_fixture()
+    let root = sample_root().id
+    let id = m.library.tracks[0].id
+    assert m.notice is .Some(.Added { tracks: 4, unread: 1 })
+    library_msg(mut m, .Rate { tracks: [id], stars: 4 })
+    library_msg(mut m, .Edit { tracks: [id], tags: TagEdit { artist: .Some("Kítes"), title: .Some("") } })
+    m.library.tracks[0].plays = 7
+    m.now_ms += 123
+    library_msg(mut m, .Host(.RootAccess { root, access: .Ask }))
+    assert m.notice is .Some(.Reconnect { .. })
+    library_msg(mut m, .Host(.RootAccess { root, access: .Reopen }))
+    assert m.notice is .Some(.Reopen { .. })
+    library_msg(mut m, .Host(.RootOpened(Root { id: root, name: "Chimes", key: "new" })))
+    library_msg(mut m, .Host(.Scanning { root, seen: 2, folder: "Arc" }))
+    assert m.scan is .Some(s) && s.seen == 2 && s.folder == "Arc"
+    let f = found_file("Arc/Void 10.flac", Tags { artist: "Rust", album: "Smoke", title: "New" })
+    f.bytes = 9999
+    library_msg(mut m, .Host(.Scanned { root, files: [f] }))
+    library_msg(mut m, .Host(.ScanDone { root, unread: 0 }))
+    assert m.library.tracks.len() == 4 && m.library.roots.len() == 1
+    assert m.library.roots[0].key == "new" && m.notice.is_none()
+    let t = m.library.tracks[0]
+    assert t.file.bytes == 9999 && t.file.tags.artist == "Rust" && t.id == id
+    assert t.rating == 4 && t.plays == 7 && t.added_ms == 345600000
+    assert artist(t) == "Kítes" && title(t) == "Void 10" && album(t) == "Smoke"
+    assert m.library.tracks[1].fault == .Missing
+    assert rows(m, .Music, Filter { search: "Kites smoke" }, Sort {}).len() == 1
+    library_msg(mut m, .Host(.RootOpened(sample_root())))
+    library_msg(mut m, .Host(.Scanned { root, files: [found_file("Arc/Void 2.flac", Tags {})] }))
+    library_msg(mut m, .CancelScan)
+    library_msg(mut m, .Host(.ScanDone { root, unread: 3 }))
+    assert m.scan.is_none() && m.notice.is_none()
+    assert m.library.tracks[0].fault == .None && m.library.tracks[1].fault == .None
+}
+
+test "browser cascades left to right and search intersects terms across fields" {
+    let m = library_fixture()
+    let t = m.library.tracks[2]
+    assert title(t) == "0_ink 01.2" && genre(t) == "Unknown Genre"
+    assert artist(t) == "Unknown Artist" && album(t) == "Untitled Album"
+    let b = browse(m, .Music, Filter { genres: ["Glow", "Haze"], artists: ["Atlas"] })
+    assert b.genres == ["Glow", "Haze", "Unknown Genre"]
+    assert b.artists == ["Atlas", "The Hélices"] && b.albums == ["Mote"]
+    let f = Filter { search: "  hELIces\t2017   nIMBUS FLAC  ", genres: ["Glow"] }
+    assert rows(m, .Music, f, Sort {}) == [Item { track: m.library.tracks[1].id }]
+    assert rows(m, .Music, Filter { search: "0_ink", genres: ["Unknown Genre"] }, Sort {}).len() == 1
+    assert rows(m, .Music, Filter { search: "helices", genres: ["Haze"] }, Sort {}).is_empty()
+    assert fold_text("Bühne Ångström 東京 한글") == fold_text("BÜHNE angstrom 東京 한글")
+}
+
+test "sort respects articles numeric runs disc track and missing values in both directions" {
+    let m = library_fixture()
+    let r = rows(m, .Music, Filter {}, Sort {})
+    assert r[0].track == m.library.tracks[3].id && r[1].track == m.library.tracks[1].id
+    assert r[3].track == m.library.tracks[2].id
+    let down = rows(m, .Music, Filter {}, Sort { down: true })
+    assert down[0].track == r[1].track && down[3] == r[3]
+    let titles = rows(m, .Music, Filter { genres: ["Glow"] }, Sort { column: .Title })
+    assert titles[0] == r[1] && titles[1] == r[2]
+    assert sort_key("an island 90000000000000000000000", true) < sort_key("Island 100000000000000000000000", true)
+    library_msg(mut m, .Edit { tracks: [r[1].track], tags: TagEdit { disc: .Some(2) } })
+    library_msg(mut m, .Edit { tracks: [r[2].track], tags: TagEdit { disc: .Some(1) } })
+    assert rows(m, .Music, Filter {}, Sort {})[1] == r[2]
+}
+
+test "changing the parent resets only child selections with no remaining choice" {
+    let m = library_fixture()
+    let f = Filter { genres: ["Glow"], artists: ["Atlas", "The Hélices"], albums: ["Mote"] }
+    let _ = cascade(m, .Music, mut f)
+    assert f.artists.len() == 2 && f.albums.is_empty()
+    f.artists = ["Atlas"]
+    f.albums = ["An Arc"]
+    let b = cascade(m, .Music, mut f)
+    assert f.artists.is_empty() && f.albums == b.albums && b.albums == ["An Arc"]
+}

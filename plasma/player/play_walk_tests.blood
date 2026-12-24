@@ -1,0 +1,142 @@
+namespace player
+
+const WALK_LIST: u64 = 1000
+
+fn walk_deck() -> Deck {
+    let m = demo_model(9)
+    for i in [3u64, 6] { m.library.tracks[i].file.video = true }
+    for i in [1u64, 4] { m.library.tracks[i].file.duration_ms = 2500 * i }
+    let d = deck_of(m)
+    d.send(.NewList { name: "Night ferry", tracks: ids([2, 5, 5, 8, 1, 3]) })
+    d.send(.NewSmart { name: "Barely heard", smart: Smart { rules: [.Number { field: .Plays, op: .Below(3) }] } })
+    d.send(.Host(.RootOpened(Root { id: RootId { raw: 1 }, name: "Lanterns", key: "k" })))
+    d
+}
+
+fn some_track(d: Deck, mut rng: std.rand.Rng) -> TrackId {
+    let tracks: view Vec<Track> = d.m.library.tracks
+    if tracks.is_empty() || rng.below(8) == 0 { return TrackId { raw: rng.range_u64(1, 14) } }
+    tracks[rng.below(tracks.len())].id
+}
+
+fn some_ids(d: Deck, mut rng: std.rand.Rng) -> Vec<TrackId> { [some_track(d, mut rng) for _ in 0..rng.below(4)] }
+
+fn some_event(d: Deck, mut rng: std.rand.Rng) -> Msg {
+    let track = if rng.below(4) == 0 { some_track(d, mut rng) } else { d.loaded ?? TrackId { raw: 1 } }
+    match rng.below(3) {
+        0 => .Host(.Loaded { track, duration_ms: rng.below(3) * 100000 })
+        1 => .Host(.Clock { now_ms: rng.below(1000000) })
+        _ => .Host(.Position { track, ms: rng.below(220000), heard_ms: rng.below(220000) })
+    }
+}
+
+fn some_library_change(d: Deck, mut rng: std.rand.Rng) -> Msg {
+    let list = ListId { raw: WALK_LIST }
+    let entries = match d.m.library.lists[0].body { .Manual(e) => [x.id for x in e], .Smart(_) => [] }
+    match rng.below(7) {
+        0 => .AddTo { list, tracks: some_ids(d, mut rng), repeats: true }
+        1 => .RemoveFrom { list, entries: [x for x in entries if rng.below(5) == 0] }
+        2 | 3 => .MoveIn { list, from: rng.below(8), to: rng.below(8) }
+        4 => .Remove([if rng.below(2) == 0 { some_track(d, mut rng) } else { current_track(d.m) ?? TrackId { raw: 1 } }])
+        5 => .Rate { tracks: some_ids(d, mut rng), stars: 3 }
+        _ => {
+            let n = rng.range_u64(1, 10)
+            let file = Found { place: Place { root: RootId { raw: 1 }, path: "lanterns/0$n.flac" }, kind: .Flac, video: rng.below(3) == 0, duration_ms: 90000, bytes: 1, modified_ms: 1 }
+            .Host(.Scanned { root: RootId { raw: 1 }, files: [file] })
+        }
+    }
+}
+
+fn some_control(d: Deck, mut rng: std.rand.Rng) -> Msg {
+    match rng.below(31) {
+        0 | 1 => .Toggle
+        2 => .Play
+        3 => .Pause
+        4 => .Restart
+        5 => .Stop
+        6 => .StopAfter
+        7 | 8 | 9 => .Next
+        10 | 11 | 12 => .Previous
+        13 => .Seek(rng.below(220000))
+        14 => .Nudge(rng.range_i64(-20000, 20000))
+        15 => .Volume(rng.unit_f32())
+        16 => .Mute
+        17 | 18 => .Shuffle
+        19 | 20 => .Repeat
+        21 => .StartQueued(rng.below(5))
+        22 => .StartContext(rng.below(10))
+        23 => .PlayNext(some_ids(d, mut rng))
+        24 => .Enqueue(some_ids(d, mut rng))
+        25 => .Unqueue(rng.below(5))
+        26 => .MoveQueued { from: rng.below(5), to: rng.below(5) }
+        27 => if rng.below(4) == 0 { .ClearQueue } else { .Dismiss }
+        28 => .Crossfade(rng.below(14).to_u32())
+        29 => .Mode(match rng.below(3) { 0 => .Library, 1 => .Compact, _ => .Stage })
+        _ => .Band { index: rng.below(11), db: rng.range_f32(-15.0, 15.0) }
+    }
+}
+
+pub fn Deck.start_somewhere(mut d: Deck, mut rng: std.rand.Rng) {
+    let source: Source = match rng.below(3) {
+        0 => .Music
+        1 => .List(ListId { raw: WALK_LIST })
+        _ => .List(d.m.library.lists[1].id)
+    }
+    let rows = rows(d.m, source, Filter {}, Sort { column: .Order })
+    d.send(.Start { source, rows, at: rng.below(rows.len() + 1) })
+}
+
+pub fn Deck.join_late(mut d: Deck, mut rng: std.rand.Rng) {
+    for _ in 0..rng.below(4) { d.send(some_control(d, mut rng)) }
+    if !d.told.is_empty() { d.joined(d.told[rng.below(d.told.len())]) }
+}
+
+pub fn Deck.relaunch(mut d: Deck) {
+    let m = load(save(d.m)) catch {
+        Corrupt { reason } => {
+            d.blame("save did not load: $reason")
+            return
+        }
+    }
+    let had = m.queue.current.is_some()
+    d.m = m
+    d.loaded = .None
+    d.playing = false
+    d.film = false
+    d.cue = .None
+    d.told.clear()
+    d.settle_down(had, [])
+}
+
+pub fn Deck.wander(mut d: Deck, mut rng: std.rand.Rng) -> str {
+    match rng.below(24) {
+        0 | 1 => { d.start_somewhere(mut rng); "start" }
+        2 | 3 | 4 | 5 => { d.reach_end(); "reach end" }
+        6 => { d.fail_current(); "fail current" }
+        7 | 8 => { if d.cue is .Some(c) && d.loaded != .Some(c.item.track) { d.fail_cue() }; "fail cue" }
+        9 | 10 | 11 | 12 => { d.send(some_event(d, mut rng)); "event" }
+        13 | 14 => { d.send(some_library_change(d, mut rng)); "library" }
+        15 => { d.join_late(mut rng); "late join" }
+        16 => { d.relaunch(); "relaunch" }
+        _ => { d.send(some_control(d, mut rng)); "control" }
+    }
+}
+
+test "thousands of random messages keep the queue sound" (seed: u64) {
+    let rng = std.rand.seeded(seed * 7919 + 1)
+    let d = walk_deck()
+    let first = ""
+    for step in 0..3000 {
+        let what = d.wander(mut rng)
+        if !d.broken.is_empty() {
+            first = "step $step, $what: ${std.text.join(d.broken, ", ")}"
+            break
+        }
+        let saves = d.out.filter({ c => c is .Save }).len()
+        if saves > 1 || d.m.live.failed.len() > 10 {
+            first = "step $step, $what: $saves saves, ${d.m.live.failed.len()} failures"
+            break
+        }
+    }
+    assert first == ""
+}

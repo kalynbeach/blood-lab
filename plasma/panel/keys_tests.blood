@@ -1,0 +1,240 @@
+namespace panel
+
+test "single keys drive playback, and typing in the search field never does" {
+    let b = bench(demo.app())
+    b.keys("c")
+    assert b.rig.a.player.transport is .Paused
+    b.key(32)
+    assert b.rig.a.player.transport is .Playing
+    b.key(LEFT)
+    assert b.rig.a.player.position_ms == 253000
+    b.keys("b")
+    let now = now_playing(b.rig.a)
+    assert now == "Prelude for an Empty Hall"
+    b.keys("/")
+    assert b.scene.focused() == find_id() && b.rig.a.typing
+    b.keys("mar c")
+    assert b.rig.a.filter.search == "mar c" && b.rig.a.player.transport is .Playing && now_playing(b.rig.a) == now && !b.rig.a.player.settings.muted
+    b.key(127)
+    b.key(127)
+    assert b.rig.a.filter.search == "mar"
+    b.key(DOWN)
+    assert !b.rig.a.typing && b.rig.a.picked.cursor == 0 && b.rig.a.picked.count == 1
+    b.keys("m")
+    assert b.rig.a.player.settings.muted
+}
+
+test "Escape in the search field clears it, then leaves it" {
+    let b = bench(demo.app())
+    b.keys("/ra")
+    b.key(ESCAPE)
+    assert b.rig.a.filter.search == "" && b.scene.focused() == find_id()
+    b.key(ESCAPE)
+    assert b.scene.focused() == home(b.rig.a) && !b.rig.a.typing
+}
+
+test "the table answers arrows, Shift, Command-A, Enter, digits and Delete" {
+    let b = bench(demo.app())
+    assert b.press("Magnetic North")
+    b.key(DOWN)
+    b.key(DOWN, ui.Mods { shift: true })
+    assert chosen(b.rig.a) == ["Half Fathom", "Leadline"]
+    b.keys("4")
+    assert b.has("Leadline, Dead Reckoners, 2:58, 4 of 5 stars")
+    b.keys("a", ui.Mods { cmd: true })
+    assert b.rig.a.picked.count == 27
+    b.key(63275)
+    assert b.rig.a.picked.cursor == 26 && b.rig.a.picked.count == 1 && b.rig.a.scroll[0] > 0.0
+    b.key(63273)
+    b.key(ENTER)
+    assert now_playing(b.rig.a) == "Magnetic North"
+    b.key(127)
+    assert b.rig.a.sheet is .Ask(.Remove(_))
+    b.key(ESCAPE)
+    assert b.rig.a.sheet is .None && b.rig.a.player.library.tracks.len() == 27
+    b.key(63272)
+    assert b.rig.a.sheet is .Ask(.Remove(ids)) && ids.len() == 1
+    assert b.has("Remove")
+    assert b.press("Remove")
+    assert b.rig.a.sheet is .None
+    assert b.rig.a.player.library.tracks.len() == 26
+}
+
+test "Option with an arrow moves a playlist row" {
+    let b = bench(demo.app())
+    assert b.press("Sunday kitchen")
+    let was = entries(b.rig.a, "Sunday kitchen")
+    b.click(500.0, 340.0 + ROW)
+    assert b.rig.a.picked.count == 1
+    let from = b.rig.a.picked.cursor
+    b.key(DOWN, ui.Mods { opt: true })
+    assert entries(b.rig.a, "Sunday kitchen")[from + 1] == was[from] && b.rig.a.picked.cursor == from + 1
+}
+
+test "Mac menu shortcuts work, and stay out of the browser" {
+    let cmd = ui.Mods { cmd: true }
+    let b = bench(demo.app())
+    b.keys("3", cmd)
+    assert mode(b.rig.a) == .Stage
+    b.keys("f", cmd)
+    assert mode(b.rig.a) == .Library && b.scene.focused() == find_id()
+    b.keys("b", cmd)
+    assert layout(b.rig.a).browser.is_none()
+    b.keys("u", ui.Mods { cmd: true, opt: true })
+    b.keys("e", ui.Mods { cmd: true, opt: true })
+    assert layout(b.rig.a).queue.is_some() && layout(b.rig.a).eq.is_some()
+    b.keys("i", cmd)
+    assert b.rig.a.sheet is .Info(_)
+    b.key(ESCAPE)
+    b.keys("n", cmd)
+    assert b.rig.a.sheet is .Name(_)
+    b.key(ESCAPE)
+    b.keys("n", ui.Mods { cmd: true, opt: true })
+    assert b.rig.a.sheet is .Smart(_)
+    let a = demo.app()
+    a.platform = .Web
+    let w = bench(a)
+    w.keys("3", cmd)
+    w.keys("n", cmd)
+    assert mode(w.rig.a) == .Library && w.rig.a.sheet is .None
+}
+
+test "Shift with a digit switches mode and brackets walk the visualizers" {
+    let shift = ui.Mods { shift: true }
+    let b = bench(demo.app())
+    b.keys("#", shift)
+    assert mode(b.rig.a) == .Stage && b.rig.a.player.settings.visual is .Veil
+    b.keys("]]")
+    assert b.rig.a.player.settings.visual is .Phase
+    b.keys("[[[")
+    assert b.rig.a.player.settings.visual is .Artwork
+    b.keys("f")
+    assert !b.rig.a.full
+    demo.tell(mut b.rig.a, .Filled(true))
+    b.key(ESCAPE)
+    assert b.rig.a.full && mode(b.rig.a) == .Stage
+    b.keys("@", shift)
+    assert mode(b.rig.a) == .Compact
+    b.keys("v", shift)
+    assert b.rig.a.player.queue.stop_after && b.has("4:18, Stopping after track")
+}
+
+test "a playlist is named from the keyboard, and an empty name can't be saved" {
+    let b = bench(demo.app())
+    b.keys("n", ui.Mods { cmd: true })
+    b.wait(0.1)
+    assert b.rig.a.typing
+    b.key(ENTER)
+    assert b.rig.a.sheet is .Name(_)
+    b.keys("cove")
+    assert b.rig.a.player.transport is .Playing
+    b.key(ENTER)
+    assert b.rig.a.sheet is .None && b.has("cove, 0 tracks") && !b.rig.a.typing
+}
+
+test "a smart playlist counts its matches as it is written and refuses a loop" {
+    let b = bench(demo.app())
+    b.keys("n", ui.Mods { cmd: true, opt: true })
+    b.wait(0.1)
+    b.keys("Reckon")
+    let field = b.at("Rule 1, value")
+    b.click(field.x + 20.0, field.y + 10.0)
+    b.keys("dead reck")
+    assert b.rig.a.sheet is .Smart(d) && d.matches == .Some(4u64)
+    assert b.press("Save") && b.has("Reckon, 4 tracks")
+    let id = list_named(b.rig.a, "Reckon")
+    demo.tell(mut b.rig.a, .Draft(.Smart(.Some(id))))
+    demo.tell(mut b.rig.a, .Draft(.Field(0, .List)))
+    demo.tell(mut b.rig.a, .Draft(.ListValue(0, id)))
+    assert b.rig.a.sheet is .Smart(d) && d.looped && !ready(b.rig.a)
+}
+
+test "track info writes only the tags that changed" {
+    let b = bench(demo.app())
+    assert b.press("Magnetic North")
+    b.key(DOWN, ui.Mods { shift: true })
+    b.keys("i", ui.Mods { cmd: true })
+    assert b.has("Title, mixed") && b.has("Artist")
+    let field = b.at("Album,")
+    let genre = b.at("Genre")
+    b.click(genre.x + 100.0, genre.y + 10.0)
+    b.keys("a", ui.Mods { cmd: true })
+    b.keys("Slow")
+    assert b.press("Save") && field.w == 0.0
+    for t in b.rig.a.player.library.tracks {
+        let g = player.tags(t)
+        if g.title == "Magnetic North" || g.title == "Half Fathom" { assert g.genre == "Slow" && g.artist == "Dead Reckoners" }
+        if g.title == "Leadline" { assert g.genre == "Rock" }
+    }
+}
+
+test "a menu is walked with arrows, chosen with Enter and left with Escape" {
+    let b = bench(demo.app())
+    assert b.press("Leadline")
+    b.key(63245, ui.Mods { shift: true })
+    assert b.rig.a.menu.is_some()
+    b.key(DOWN)
+    b.key(DOWN)
+    b.key(ENTER)
+    assert b.rig.a.menu.is_none()
+    assert waiting(b.rig.a)[0] == "Leadline"
+    b.key(63245, ui.Mods { shift: true })
+    b.key(ESCAPE)
+    assert b.rig.a.menu.is_none() && b.scene.focused() == home(b.rig.a)
+}
+
+test "Tab reaches every control in Stage and shows where it is" {
+    let b = bench(demo.show("stage"))
+    let seen: Set<u64> = Set.new()
+    for _ in 0..40u64 {
+        b.key(9)
+        let _ = seen.insert(b.scene.focused().bits)
+    }
+    assert b.scene.focus_visible()
+    let buttons: u64 = 0
+    for n in b.named() { if n.role is .Button { buttons += 1; assert seen.contains(n.id.bits) && !n.name.is_empty() } }
+    assert buttons > 20
+}
+
+test "Space and Enter press the control in focus before they mean anything else" {
+    let b = bench(demo.app())
+    b.scene.input_with(mut b.rig, ui.Input.Focus { id: root().child("controls").index(slot(.Shuffle)).child("press") }, paint, react)
+    b.key(32)
+    assert !b.rig.a.player.queue.shuffle && b.rig.a.player.transport is .Playing
+    b.key(63272)
+    demo.tell(mut b.rig.a, .Ask(.Delete(list_named(b.rig.a, "Night drive"))))
+    b.scene.invalidate()
+    b.wait(0.1)
+    b.key(9)
+    b.scene.input_with(mut b.rig, ui.Input.Focus { id: ui.key("plasma").child("sheet").child("at").child("body").child("feet").child("Cancel") }, paint, react)
+    b.key(ENTER)
+    assert b.rig.a.sheet is .None && b.has("Night drive, 9 tracks")
+}
+
+test "a question opens with its answer in focus, so Enter confirms it" {
+    let b = bench(demo.app())
+    assert b.press("Magnetic North")
+    b.key(127)
+    b.wait(0.1)
+    let now = now_playing(b.rig.a)
+    b.key(ENTER)
+    assert b.rig.a.sheet is .None && b.rig.a.player.library.tracks.len() == 26 && now_playing(b.rig.a) == now
+}
+
+test "a click below the last row clears the selection and leaves every key safe" {
+    for key in [DOWN, UP, 63277, 63276, 63275, 63273, ENTER] {
+        for mods in [ui.Mods {}, ui.Mods { shift: true }] {
+            let a = demo.show("playlist")
+            a.pane = .Table
+            let b = bench(a)
+            let t = layout(b.rig.a).table ?? box(0.0, 0.0, 0.0, 0.0)
+            b.click(t.x + 60.0, t.y + HEAD + 12.0)
+            assert b.rig.a.picked.count == 1
+            b.click(t.x + 60.0, t.y + t.h - 12.0)
+            assert b.rig.a.picked.count == 0 && b.rig.a.picked.cursor < b.rig.a.rows.len()
+            b.keys("a", ui.Mods { cmd: true })
+            assert b.rig.a.picked.count == b.rig.a.rows.len()
+            b.key(key, mods)
+        }
+    }
+}

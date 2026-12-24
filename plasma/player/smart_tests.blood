@@ -1,0 +1,109 @@
+namespace player
+
+priv fn smart_count(m: Model, move rules: Vec<Rule>, all: bool) -> u64 {
+    smart_rows(m, Smart { rules, all }).len()
+}
+
+test "smart text operators use edited fields and distinguish blank tags" {
+    let m = library_fixture()
+    assert smart_count(m, [
+        .Text { field: .Artist, op: .Contains, value: "helic" }
+        .Text { field: .Artist, op: .Excludes, value: "atlas" }
+        .Text { field: .Album, op: .Is, value: "An ARC" }
+        .Text { field: .Genre, op: .IsNot, value: "Haze" }
+        .Text { field: .Kind, op: .StartsWith, value: "fl" }
+        .Text { field: .Title, op: .EndsWith, value: "10" }
+    ], true) == 1
+    assert smart_count(m, [
+        .Text { field: .Artist, op: .IsEmpty, value: "" }
+        .Text { field: .Artist, op: .Is, value: "Atlas" }
+    ], false) == 2
+    library_msg(mut m, .Edit { tracks: [m.library.tracks[3].id], tags: TagEdit { genre: .Some("Glow") } })
+    assert smart_count(m, [.Text { field: .Genre, op: .Is, value: "Glow" }], true) == 3
+}
+
+test "starter lists update with ratings counts and dates and stay deleted" {
+    let m = library_fixture()
+    let id = m.library.tracks[0].id
+    assert m.library.lists.len() == 4
+    assert ordered_list(m, m.library.lists[0].id).len() == 4
+    assert ordered_list(m, m.library.lists[1].id).is_empty()
+    library_msg(mut m, .Rate { tracks: [id], stars: 4 })
+    assert ordered_list(m, m.library.lists[1].id) == [Item { track: id }]
+    m.library.tracks[0].plays = 3
+    m.library.tracks[0].played_ms = m.now_ms - 86400000
+    m.library.tracks[0].skips = 1
+    m.library.tracks[0].skipped_ms = 100
+    assert ordered_list(m, m.library.lists[2].id) == [Item { track: id }]
+    assert ordered_list(m, m.library.lists[3].id).len() == 3
+    assert smart_count(m, [
+        .Number { field: .Rating, op: .Within { low: 4, high: 5 } }
+        .Number { field: .Plays, op: .Above(2) }
+        .Number { field: .Skips, op: .IsNot(0) }
+        .Number { field: .Seconds, op: .Is(30) }
+        .Number { field: .Year, op: .Below(2018) }
+        .Date { field: .Added, op: .After(1) }
+        .Date { field: .Played, op: .InLastDays(1) }
+        .Date { field: .Skipped, op: .NotInLastDays(1) }
+        .Date { field: .Skipped, op: .Before(101) }
+    ], true) == 1
+    assert smart_count(m, [.Date { field: .Played, op: .Never }], true) == 3
+    m.now_ms += 31 * 86400000
+    assert ordered_list(m, m.library.lists[0].id).is_empty()
+    let list = m.library.lists[0].id
+    library_msg(mut m, .Delete(list))
+    let root = sample_root().id
+    library_msg(mut m, .Host(.RootOpened(sample_root())))
+    library_msg(mut m, .Host(.Scanned { root, files: [found_file("new", Tags {})] }))
+    assert m.library.lists.len() == 3
+}
+
+priv fn member_rule(id: ListId, inside: bool) -> Smart {
+    Smart { rules: [.Playlist { list: id, inside }] }
+}
+
+test "membership dependencies reject self and indirect cycles and respect snapshots" {
+    let m = library_fixture()
+    let id = m.library.tracks[0].id
+    let top = m.library.lists[1].id
+    library_msg(mut m, .NewSmart { name: "Inside", smart: member_rule(top, true) })
+    let inside = m.library.lists[4].id
+    library_msg(mut m, .NewSmart { name: "Outside", smart: member_rule(inside, false) })
+    let outside = m.library.lists[5].id
+    library_msg(mut m, .EditSmart { list: inside, smart: member_rule(inside, true) })
+    library_msg(mut m, .EditSmart { list: top, smart: member_rule(outside, true) })
+    library_msg(mut m, .Rate { tracks: [id], stars: 5 })
+    assert ordered_list(m, inside) == [Item { track: id }] && ordered_list(m, outside).len() == 3
+    let snapshot = member_rule(top, true)
+    snapshot.live = false
+    library_msg(mut m, .EditSmart { list: inside, smart: snapshot })
+    library_msg(mut m, .Rate { tracks: [id], stars: 0 })
+    assert ordered_list(m, top).is_empty() && ordered_list(m, inside).len() == 1
+    library_msg(mut m, .Remove([id]))
+    assert ordered_list(m, inside).is_empty()
+}
+
+test "smart limit selection respects count and whole track time budgets" {
+    let m = library_fixture()
+    let s = Smart { rules: [.Number { field: .Seconds, op: .Above(0) }] }
+    m.library.tracks[0].rating = 4
+    m.library.tracks[0].plays = 3
+    m.library.tracks[0].played_ms = 5
+    m.library.tracks[0].added_ms += 1
+    for by in [LimitBy.HighestRated, .MostPlayed, .RecentlyPlayed, .RecentlyAdded] {
+        s.limit = .Some(Limit { count: 1, unit: .Items, by })
+        let result = smart_rows(m, s)
+        assert result.len() == 1 && result[0].at == 0
+    }
+    s.limit = .Some(Limit { count: 1, unit: .Minutes, by: .LeastPlayed })
+    let least = smart_rows(m, s)
+    assert least.len() == 2 && least[0].at != 0 && least[1].at != 0
+    m.library.tracks[3].file.duration_ms = 3600000
+    s.limit = .Some(Limit { count: 1, unit: .Hours, by: .Artist })
+    assert smart_rows(m, s).len() == 1
+    s.limit = .Some(Limit { count: 1, unit: .Items, by: .Album })
+    assert smart_rows(m, s)[0].at == 1
+    s.limit = .Some(Limit { count: 2, unit: .Items, by: .Random })
+    let random = smart_rows(m, s)
+    assert random.len() == 2 && random[0].at != random[1].at
+}

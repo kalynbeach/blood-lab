@@ -1,0 +1,533 @@
+namespace player
+
+test "play resumes and stop rewinds" {
+    let d = demo_deck(3, 0)
+    d.hear(50000)
+    d.send(.Toggle)
+    assert d.m.transport == .Paused && d.m.position_ms == 50000
+    d.send(.Pause)
+    assert d.out.is_empty()
+    d.send(.Play)
+    assert d.loads() == 0 && d.playing
+    d.send(.Stop)
+    assert d.m.transport == .Stopped && d.m.position_ms == 0 && d.now() == 1
+    d.send(.Stop)
+    assert d.out.is_empty()
+    d.send(.Toggle)
+    assert d.loads() == 1 && d.now() == 1 && d.cued() == 2
+    assert d.broken == []
+}
+
+test "play with nothing loaded starts the view, then up next, then nothing" {
+    let d = deck_of(demo_model(4))
+    d.send(.Toggle)
+    d.send(.Next)
+    d.send(.Previous)
+    assert d.out.is_empty() && d.now() == 0
+    let rows = demo_rows(d.m)
+    d.send(press_play(d.m, .Music, rows, .Some(2)))
+    assert d.now() == 3 && d.m.transport == .Playing
+    d.send(press_play(d.m, .Music, rows, .Some(0)))
+    assert d.now() == 3 && d.m.transport == .Paused
+    let e = deck_of(demo_model(4))
+    e.send(press_play(e.m, .Music, rows, .None))
+    assert e.now() == 1
+    let f = deck_of(demo_model(4))
+    f.send(.Enqueue(ids([4])))
+    assert f.now() == 0
+    f.send(press_play(f.m, .Music, [], .None))
+    assert f.now() == 4 && f.m.queue.up_next.is_empty()
+    assert d.broken == [] && e.broken == [] && f.broken == []
+}
+
+test "a restored session loads at its saved position on the first play" {
+    let d = demo_deck(4, 1)
+    d.hear(170000)
+    let restored = load(save(d.m))?
+    let e = deck_of(move restored)
+    assert e.m.transport == .Paused
+    e.send(.Toggle)
+    assert e.out.any { c => c is .Load(l) && l.item.track.raw == 2 && l.at_ms == 170000 && l.play }
+    assert e.cued() == 3 && e.m.transport == .Playing
+    e.reach_end()
+    assert e.track(2).plays == 1
+    assert e.broken == []
+}
+
+test "listening before a restart or a failed pick still earns the play" {
+    let d = demo_deck(4, 0)
+    d.start_loaded()
+    d.hear(100000)
+    d.start(.Music, 2)
+    d.fail_current()
+    d.send(.Play)
+    d.start_loaded()
+    d.hear(40000)
+    let e = deck_of(load(save(d.m))?)
+    e.send(.Play)
+    e.start_loaded()
+    e.hear(19999)
+    assert e.track(1).plays == 0
+    e.hear(20000)
+    assert e.track(1).plays == 1 && e.broken == []
+}
+
+test "leaving a resumed track counts one skip" {
+    let d = demo_deck(4, 0)
+    d.hear(5000)
+    let e = deck_of(load(save(d.m))?)
+    e.send(.Play)
+    e.send(.Next)
+    e.start_loaded()
+    assert e.track(1).skips == 1 && e.broken == []
+}
+
+test "a removed track is let go when the session is restored" {
+    let d = demo_deck(3, 0)
+    d.hear(5000)
+    d.drop_track(1)
+    let e = deck_of(load(save(d.m))?)
+    assert e.now() == 0 && e.m.transport == .Stopped && e.m.position_ms == 0
+    let rows = demo_rows(e.m)
+    e.send(press_play(e.m, .Music, rows, .None))
+    assert e.now() == 2 && e.playing && e.broken == []
+}
+
+test "a restored session can be moved before it plays" {
+    let d = demo_deck(4, 1)
+    let e = deck_of(load(save(d.m))?)
+    e.send(.Seek(30000))
+    e.send(.Shuffle)
+    assert e.loads() == 0 && e.m.position_ms == 30000
+    e.send(.Next)
+    assert e.loads() == 1 && e.playing && e.broken == []
+}
+
+test "seek and nudge stay inside the track" {
+    let d = demo_deck(2, 0)
+    d.send(.Seek(999999))
+    assert d.m.position_ms == 200000
+    d.send(.Nudge(-5000))
+    assert d.m.position_ms == 195000
+    d.send(.Nudge(std.i64.MIN))
+    assert d.m.position_ms == 0
+    d.send(.Nudge(std.i64.MAX))
+    assert d.m.position_ms == 200000 && d.broken == []
+}
+
+test "restart plays from the top" {
+    let d = demo_deck(2, 0)
+    d.hear(90000)
+    d.send(.Pause)
+    d.send(.Restart)
+    assert d.m.transport == .Playing && d.m.position_ms == 0 && d.loads() == 0
+    d.send(.Stop)
+    d.send(.Restart)
+    assert d.loads() == 1 && d.broken == []
+}
+
+test "events for another track are ignored" {
+    let d = demo_deck(4, 0)
+    d.hear(1000)
+    let other = TrackId { raw: 3 }
+    d.send(.Host(.Position { track: other, ms: 9, heard_ms: 9 }))
+    d.send(.Host(.Loaded { track: other, duration_ms: 9 }))
+    d.send(.Host(.Advanced { track: other }))
+    d.send(.Host(.Ended { track: other }))
+    d.send(.Host(.Failed { track: other, fault: .Missing }))
+    assert d.now() == 1 && d.m.position_ms == 1000 && d.m.duration_ms == 200000
+    assert d.track(3).fault == .None && d.broken == []
+}
+
+test "a join that beat a late change of plan still ends the track" {
+    for film in [false, true] {
+        let d = demo_deck(5, 0)
+        d.retune(5, 200000, Tags { title: "Pier Film" }, film)
+        assert d.cued() == 2
+        d.send(.PlayNext(ids([4])))
+        d.send(.PlayNext(ids([5])))
+        assert d.cued() == (if film { 0 } else { 5 })
+        d.joined(TrackId { raw: 2 })
+        assert d.now() == 5 && d.loads() == 1 && d.cued() == (if film { 0 } else { 4 })
+        assert d.broken == []
+    }
+}
+
+fn fade_deck(seconds: u32) -> Deck {
+    let d = demo_deck(3, 0)
+    d.send(.Crossfade(seconds))
+    d
+}
+
+pub fn Deck.retune(mut d: Deck, raw: u64, ms: u64, tags: Tags, video: bool) {
+    let at = position(d.m, TrackId { raw }) ?? 0
+    d.m.library.tracks[at].file.duration_ms = ms
+    d.m.library.tracks[at].file.tags = tags.clone()
+    d.m.library.tracks[at].file.video = video
+    d.library_changed()
+}
+
+test "crossfade joins tracks unless the pair should be gapless" {
+    let d = demo_deck(3, 0)
+    assert d.join() == .Some(.Gapless)
+    d.send(.Crossfade(40))
+    assert d.m.settings.crossfade_s == 12 && d.join() == .Some(.Fade { ms: 12000 })
+    let one = Tags { title: "Tin Harbour", artist: "Mara Voss", album: "Salt Roads", track: 1 }
+    let two = Tags { title: "Low Tide", artist: "Mara Voss", album: "Salt Roads", track: 2 }
+    d.retune(1, 200000, one, false)
+    d.retune(2, 200000, two, false)
+    assert d.join() == .Some(.Gapless)
+    d.send(.PlayNext(ids([2])))
+    assert d.join() == .Some(.Fade { ms: 12000 })
+    d.send(.ClearQueue)
+    d.retune(2, 200000, Tags { artist: "Someone Else", ..two.clone() }, false)
+    assert d.join() == .Some(.Fade { ms: 12000 })
+    d.retune(2, 200000, Tags { track: 1, ..two.clone() }, false)
+    assert d.join() == .Some(.Fade { ms: 12000 })
+    d.retune(2, 200000, Tags { disc: 2, track: 1, ..two.clone() }, false)
+    assert d.join() == .Some(.Gapless)
+    d.send(.Shuffle)
+    d.m.queue.order = [Item { track: TrackId { raw: 1 } }, Item { track: TrackId { raw: 2 } }, Item { track: TrackId { raw: 3 } }]
+    d.library_changed()
+    assert d.join() == .Some(.Fade { ms: 12000 })
+    assert d.broken == []
+}
+
+test "crossfade shortens for short tracks and skips loops" {
+    let plain = Tags { title: "Gull Song" }
+    let d = fade_deck(6)
+    d.retune(2, 18000, plain, false)
+    assert d.join() == .Some(.Fade { ms: 6000 })
+    d.retune(2, 9000, plain, false)
+    assert d.join() == .Some(.Fade { ms: 3000 })
+    d.retune(2, 4000, plain, false)
+    assert d.join() == .Some(.Fade { ms: 1333 })
+    d.retune(2, 3999, plain, false)
+    assert d.join() == .Some(.Gapless)
+    d.retune(2, 200000, plain, true)
+    assert d.join().is_none()
+    d.retune(2, 200000, plain, false)
+    d.send(.Repeat)
+    d.send(.Repeat)
+    assert d.cued() == 1 && d.join() == .Some(.Gapless)
+    assert d.broken == []
+}
+
+test "a video is loaded on its own, never joined to what comes before or after it" {
+    let d = demo_deck(3, 0)
+    d.retune(2, 200000, Tags { title: "Pier Film" }, true)
+    assert d.cued() == 0
+    d.reach_end()
+    assert d.now() == 2 && d.loads() == 1 && d.cued() == 0
+    d.drop_track(2)
+    assert d.now() == 2 && d.cued() == 0
+    d.reach_end()
+    assert d.now() == 3 && d.loads() == 1 && d.playing
+    assert d.broken == []
+}
+
+test "a play counts once at eighty percent" {
+    let d = demo_deck(3, 0)
+    d.send(.Host(.Clock { now_ms: 77 }))
+    d.hear(159999)
+    assert d.track(1).plays == 0 && d.out.is_empty()
+    d.hear(160000)
+    assert d.track(1).plays == 1 && d.track(1).played_ms == 77
+    d.hear(199000)
+    d.reach_end()
+    assert d.track(1).plays == 1 && d.track(1).skips == 0
+}
+
+test "seeking does not earn a play but reaching the end does" {
+    let d = demo_deck(3, 0)
+    let track = TrackId { raw: 1 }
+    d.send(.Host(.Position { track, ms: 199000, heard_ms: 900 }))
+    assert d.track(1).plays == 0
+    d.reach_end()
+    assert d.track(1).plays == 0 && d.now() == 2
+    d.send(.Host(.Position { track: TrackId { raw: 2 }, ms: 199000, heard_ms: 1000 }))
+    d.reach_end()
+    assert d.track(2).plays == 1
+}
+
+test "a clip under a second still counts" {
+    let d = demo_deck(2, 0)
+    d.retune(1, 500, Tags { title: "Click" }, false)
+    d.send(.Restart)
+    d.send(.Stop)
+    d.send(.Play)
+    d.hear(400)
+    assert d.track(1).plays == 1
+}
+
+test "each repeat-one loop counts again" {
+    let d = demo_deck(2, 0)
+    d.send(.Repeat)
+    d.send(.Repeat)
+    for _ in 0..3 {
+        d.hear(170000)
+        d.reach_end()
+    }
+    assert d.now() == 1 && d.track(1).plays == 3 && d.m.queue.history.is_empty()
+    assert d.broken == []
+}
+
+test "a skip counts between two and twenty seconds" {
+    for (heard, skips) in [(1999u64, 0u32), (2000, 1), (19999, 1), (20000, 0)] {
+        for how in 0..3 {
+            let d = demo_deck(5, 1)
+            d.start_loaded()
+            d.send(.Host(.Position { track: TrackId { raw: 2 }, ms: 500, heard_ms: heard }))
+            match how {
+                0 => d.send(.Next)
+                1 => {
+                    d.m.queue.history = [Item { track: TrackId { raw: 1 } }]
+                    d.send(.Previous)
+                }
+                _ => {
+                    d.start(.Music, 4)
+                    d.start_loaded()
+                }
+            }
+            assert d.now() != 2 && d.track(2).skips == skips && d.track(2).plays == 0
+        }
+    }
+}
+
+test "pause, stop, seek and restarting the same track never skip" {
+    let d = demo_deck(3, 0)
+    d.hear(5000)
+    d.send(.Pause)
+    d.send(.Seek(9000))
+    d.start(.Music, 0)
+    d.start_loaded()
+    d.hear(5000)
+    d.send(.Stop)
+    assert d.track(1).skips == 0
+}
+
+test "a pick that cannot play leaves the last track paused where it was" {
+    let d = demo_deck(6, 1)
+    d.start_loaded()
+    d.send(.Enqueue(ids([6])))
+    d.hear(9000)
+    let before = d.m.queue.order.clone()
+    d.send(.Start { source: .Music, rows: [Item { track: TrackId { raw: 5 } }], at: 0 })
+    assert d.now() == 5
+    d.send(.Enqueue(ids([3])))
+    d.fail_current()
+    assert d.now() == 2 && d.m.transport == .Paused && d.m.position_ms == 9000
+    assert d.out.any { c => c is .Load(l) && l.at_ms == 9000 && !l.play }
+    assert d.m.queue.order == before && raws(d.m.queue.up_next) == [6, 3] && d.m.queue.history.is_empty()
+    assert d.track(5).fault == .Unsupported && d.track(2).skips == 0
+    assert d.m.notice is .Some(.Damaged { title }) && title == "Lantern 5"
+    d.start_loaded()
+    assert d.m.notice.is_some()
+    d.send(.Dismiss)
+    assert d.m.notice.is_none() && d.broken == []
+}
+
+test "a first pick that cannot play stops" {
+    let d = demo_deck(3, 1)
+    d.send(.Host(.Failed { track: TrackId { raw: 2 }, fault: .Missing }))
+    d.loaded = .None
+    assert d.m.transport == .Stopped && d.now() == 0
+    assert d.m.notice is .Some(.Missing { title }) && title == "Lantern 2"
+    assert d.track(3).fault == .None
+}
+
+test "next and previous step over a broken track" {
+    let d = demo_deck(5, 0)
+    d.start_loaded()
+    d.send(.Next)
+    d.fail_current()
+    assert d.now() == 3 && d.m.transport == .Playing && raws(d.m.queue.history) == [1] && d.m.notice.is_none()
+    d.start_loaded()
+    assert d.m.live.failed.is_empty()
+    d.send(.Next)
+    d.start_loaded()
+    d.send(.Previous)
+    d.fail_current()
+    assert d.now() == 1 && d.m.transport == .Playing
+    assert d.broken == []
+}
+
+test "previous with nothing left to go back to returns forward" {
+    let d = demo_deck(4, 0)
+    d.start_loaded()
+    d.send(.Next)
+    d.start_loaded()
+    d.send(.Previous)
+    d.fail_current()
+    assert d.now() == 2 && d.m.transport == .Playing && d.broken == []
+}
+
+test "a cued track that fails is replaced while the current one plays on" {
+    let d = demo_deck(5, 0)
+    d.start_loaded()
+    d.hear(4000)
+    d.fail_cue()
+    assert d.now() == 1 && d.m.position_ms == 4000 && d.m.transport == .Playing && d.loads() == 0
+    assert d.track(2).fault == .Missing && d.cued() == 3 && d.m.notice.is_none()
+    d.reach_end()
+    assert d.now() == 3 && d.m.live.failed.is_empty() && raws(d.m.queue.history) == [1]
+    assert d.broken == []
+}
+
+test "ten failed cues let the current track finish and then stop" {
+    let d = demo_deck(20, 0)
+    d.start_loaded()
+    for _ in 0..10 { d.fail_cue() }
+    assert d.now() == 1 && d.m.transport == .Playing && d.cued() == 0 && d.m.notice.is_none()
+    d.reach_end()
+    assert d.m.transport == .Stopped && d.m.notice is .Some(.Halted) && d.now() == 1
+    assert d.m.live.failed.is_empty() && d.broken == []
+}
+
+test "ten broken tracks in a row stop playback" {
+    let d = demo_deck(20, 0)
+    d.start_loaded()
+    d.send(.Next)
+    for _ in 0..9 { d.fail_current() }
+    assert d.m.transport == .Playing && d.now() == 11
+    d.fail_current()
+    assert d.m.transport == .Stopped && d.m.notice is .Some(.Halted)
+    assert d.broken == []
+}
+
+test "a short list of broken tracks stops before ten" {
+    for shuffle in [false, true] {
+        let d = demo_deck(3, 0)
+        d.send(.Repeat)
+        if shuffle { d.send(.Shuffle) }
+        d.start_loaded()
+        d.send(.Next)
+        d.fail_current()
+        d.fail_current()
+        assert d.m.transport == .Playing && d.now() == 1
+        d.fail_current()
+        assert d.m.transport == .Stopped && d.m.notice is .Some(.Damaged { .. })
+        assert d.broken == []
+    }
+}
+
+test "a looped track that breaks moves on after its pass counts" {
+    let d = demo_deck(3, 0)
+    d.start_loaded()
+    d.send(.Repeat)
+    d.send(.Repeat)
+    d.send(.Host(.Position { track: TrackId { raw: 1 }, ms: 199000, heard_ms: 5000 }))
+    d.fail_current()
+    assert d.now() == 2 && d.track(1).plays == 1 && d.m.queue.repeat == .One
+    assert d.broken == []
+}
+
+test "a track that decodes loses its badge" {
+    let d = demo_deck(3, 0)
+    d.m.library.tracks[0].fault = .Missing
+    d.m.library.tracks[1].fault = .Missing
+    d.start_loaded()
+    d.reach_end()
+    assert d.track(1).fault == .None && d.track(2).fault == .None
+}
+
+test "video opens the stage and remembers the way back" {
+    for joined in [false, true] {
+        let d = demo_deck(4, 0)
+        d.send(.Mode(.Compact))
+        d.retune(2, 200000, Tags { title: "Pier Film" }, true)
+        if joined { d.reach_end() } else { d.send(.Next) }
+        assert d.m.settings.mode == .Stage && d.m.back == .Some(.Compact)
+        d.send(.Mode(.Library))
+        assert d.m.back.is_none() && d.now() == 2 && d.playing
+        d.send(.Pause)
+        d.send(.Play)
+        d.send(.Repeat)
+        d.send(.Repeat)
+        d.reach_end()
+        assert d.now() == 2 && d.m.settings.mode == .Library
+        assert d.broken == []
+    }
+}
+
+test "a video reached while paused opens the stage once it plays" {
+    let m = demo_model(3)
+    m.library.tracks[0].file.video = true
+    let d = deck_of(m)
+    d.start(.Music, 0)
+    d.send(.Next)
+    d.send(.Mode(.Library))
+    d.send(.Pause)
+    d.send(.Previous)
+    assert d.now() == 1 && d.m.settings.mode == .Library
+    d.send(.Play)
+    assert d.m.settings.mode == .Stage && d.m.back == .Some(.Library)
+    d.send(.Mode(.Library))
+    d.start(.Music, 1)
+    d.fail_current()
+    d.send(.Play)
+    assert d.now() == 1 && d.playing && d.m.settings.mode == .Library && d.broken == []
+}
+
+test "volume and mute send only what the listener hears" {
+    let d = demo_deck(2, 0)
+    d.send(.Volume(0.5))
+    d.send(.Volume(0.5))
+    assert d.out.is_empty()
+    d.send(.Mute)
+    assert d.volume == 0.0 && d.m.settings.volume == 0.5
+    d.send(.Mute)
+    assert d.volume == 0.5
+    d.send(.Mute)
+    d.send(.Volume(7.0))
+    assert d.volume == 1.0 && !d.m.settings.muted
+    d.send(.Volume(0.0 / 0.0))
+    assert d.volume == 0.0 && d.broken == []
+}
+
+test "position ticks do not save" {
+    let d = demo_deck(2, 0)
+    d.m.dirty = false
+    d.hear(100)
+    d.send(.Host(.Clock { now_ms: 5 }))
+    assert !d.m.dirty && d.out.is_empty()
+    d.send(.Pause)
+    assert d.m.dirty && d.out.any { c => c is .Save }
+    d.send(.Host(.SaveFailed))
+    assert d.m.dirty && d.m.notice is .Some(.Full)
+    d.send(.Host(.Saved))
+    assert !d.m.dirty && d.m.notice.is_none()
+}
+
+test "a smart playlist that loses the current track keeps playing it" {
+    let m = demo_model(4)
+    let smart = Smart { rules: [.Number { field: .Plays, op: .Is(0) }] }
+    let d = deck_of(m)
+    d.send(.NewSmart { name: "Unheard", smart })
+    let list = d.m.library.lists[0].id
+    let rows = rows(d.m, .List(list), Filter {}, Sort { column: .Order })
+    d.send(.Start { source: .List(list), rows, at: 1 })
+    let current = d.now()
+    let after = d.cued()
+    d.hear(170000)
+    assert d.now() == current && d.playing && d.m.queue.order.len() == 3 && d.cued() == after
+    d.reach_end()
+    assert d.now() == after && d.broken == []
+}
+
+test "a random smart playlist holds still while shuffle and unrelated edits happen" {
+    let d = deck_of(demo_model(40))
+    let smart = Smart { rules: [.Number { field: .Rating, op: .Is(0) }], limit: .Some(Limit { count: 6, unit: .Items, by: .Random }) }
+    d.send(.NewSmart { name: "Six at random", smart })
+    let list = d.m.library.lists[0].id
+    let before = rows(d.m, .List(list), Filter {}, Sort { column: .Order })
+    d.send(.Start { source: .List(list), rows: before.clone(), at: 0 })
+    d.send(.Shuffle)
+    d.hear(170000)
+    assert d.m.queue.order.len() == 6 && d.broken == []
+    assert rows(d.m, .List(list), Filter {}, Sort { column: .Order }) == before
+    d.send(.Rate { tracks: [before[2].track], stars: 5 })
+    let after = rows(d.m, .List(list), Filter {}, Sort { column: .Order })
+    assert after.len() == 6 && after[0] == before[0] && after[1] == before[1]
+    assert after[2] == before[3] && after[4] == before[5]
+}

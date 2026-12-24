@@ -1,0 +1,21 @@
+namespace panel
+
+@derive(Copy, Eq)
+struct Ease { from: f32 = 0.0, to: f32 = 0.0, at: f64 = -1000.0, rate: f32 = 16.0 }
+
+fn Ease.value(e: Ease, now: f64) -> f32 {
+    let gone = (now - e.at).to_f32()
+    if gone <= 0.0 { return e.from }
+    let left = std.f32.exp(-gone * e.rate)
+    if left < 0.004 { e.to } else { e.to + (e.from - e.to) * left }
+}
+
+fn Ease.moving(e: Ease, now: f64) -> bool { e.from != e.to && e.value(now) != e.to }
+
+fn Ease.toward(mut e: Ease, now: f64, to: f32, rate: f32, instant: bool) {
+    if e.to == to { return }
+    e.from = if instant { to } else { e.value(now) }
+    e.to = to
+    e.at = now
+    e.rate = rate
+}

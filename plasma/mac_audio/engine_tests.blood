@@ -1,0 +1,356 @@
+namespace mac_audio
+
+priv fn header(frames: u32, channels: u32) -> std.bytes.Bytes {
+    let stride = 2 * channels
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("RIFF")
+    bytes.push_u32_le(36 + stride * frames)
+    bytes.push_str("WAVEfmt ")
+    bytes.push_u32_le(16)
+    bytes.push_u16_le(1)
+    bytes.push_u16_le(channels.to_u16())
+    bytes.push_u32_le(48000)
+    bytes.push_u32_le(48000 * stride)
+    bytes.push_u16_le(stride.to_u16())
+    bytes.push_u16_le(16)
+    bytes.push_str("data")
+    bytes.push_u32_le(frames * stride)
+    bytes
+}
+
+priv fn fixture(frames: u32, seed: u32, silence: u32 = 0) -> Vec<u8> {
+    let bytes = header(frames, 2)
+    for i in 0..frames {
+        if i < silence {
+            bytes.push_u32_le(0)
+            continue
+        }
+        let x = (seed + i * 17) % 20000
+        bytes.push_u16_le(x.to_u16())
+        bytes.push_u16_le((30000 - x).to_u16())
+    }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+test "unlabelled multichannel PCM preserves a signal confined to the last channel" {
+    provide { Native, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("Field.wav")?
+        let bytes = header(128, 16)
+        for i in 0u64..128 {
+            for j in 0u64..15 { bytes.push_u16_le(0) }
+            bytes.push_u16_le(16384)
+        }
+        std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move bytes))?
+        let file = Native.open(path, 0, false)
+        assert file > 1
+        defer Native.close(file)
+        let lr = Vec.filled(256, 0.0f32)
+        assert Native.read(file, mut lr) == 128
+        for x in lr { assert x == 0.03125 }
+    }
+}
+
+priv fn place() -> player.Place {
+    player.Place { root: player.RootId { raw: 1 }, path: "Glass.wav" }
+}
+
+priv fn load(id: u64, play: bool) -> player.Cmd {
+    .Load(player.Load { item: player.Item { track: player.TrackId { raw: id } }, place: place(), video: false, at_ms: 0, play })
+}
+
+test "the open descriptor reads to EOF after deletion and a new open reports missing" {
+    provide { Native, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("Wave.wav")?
+        std.sys.Fs.write(path, fixture(128037, 19))?
+        let file = Native.open(path, 480, false)
+        assert file > 1
+        defer Native.close(file)
+        assert Native.length(file) == 128037
+        let lr = Vec.filled(2048, 0.0f32)
+        assert Native.read(file, mut lr) == 1024
+        assert lr[0] == 8179.0 / 32768.0
+        std.sys.Fs.remove(path)?
+        let total = 1024u64
+        loop {
+            let n = Native.read(file, mut lr)
+            assert n >= 0
+            if n == 0 { break }
+            total += n.to_u64()
+        }
+        assert total == 128037 - 480
+        assert Native.open(path, 0, false) == 0
+    }
+}
+
+priv fn heard_by(e: Engine, end: u64) -> Option<player.Event> needs { std.sys.Clock } {
+    while std.sys.Clock.now() < end {
+        if e.poll() is .Some(event) { return .Some(event) }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    .None
+}
+
+test "the window posts a command storm and receives distinct missing and corrupt failures" {
+    provide { Native, std.tasks.PoolTasks, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("Ripple.wav")?
+        std.sys.Fs.write(path, fixture(24000, 2))?
+        let bad = dir.join("Broken.flac")?
+        std.sys.Fs.write(bad, [1, 2, 3, 4])?
+        let e = Engine.new()
+        defer Engine.close(move e)
+        scope {
+            let worker = fork { Engine.run(e) }
+            defer std.tasks.Task.join_ok(move worker)
+            defer e.shutdown()
+            for i in 0u64..334 {
+                e.send(load(i + 1, false), path)
+                e.send(.Seek(i), "")
+                e.send(.Halt, "")
+            }
+            e.send(load(500, true), dir.join("Absent.wav")?)
+            e.send(load(501, true), bad)
+            let missing = false
+            let corrupt = false
+            let end = std.sys.Clock.now() + 8000000000
+            while !corrupt && heard_by(e, end) is .Some(event) {
+                if event is .Failed { track, fault } {
+                    if track.raw == 500 { missing = fault == .Missing }
+                    if track.raw == 501 { corrupt = fault == .Unsupported }
+                }
+            }
+            assert missing && corrupt
+            assert !e.unplugged()
+        }
+    }
+}
+
+priv extern service Pull {
+    fn render(h: u64, mut lr: [f32]) = "plasma_audio_pull"
+}
+
+priv fn cue(id: u64) -> player.Cmd {
+    .Cue(.Some(player.Cue { item: player.Item { track: player.TrackId { raw: id } }, place: place(), join: .Gapless }))
+}
+
+test "gapless concatenation is sample identical through a late cue replacement in the unread ring" {
+    provide { Native, Pull, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let a = dir.join("Glow.wav")?
+        let b = dir.join("Rays.wav")?
+        let c = dir.join("Cast.wav")?
+        std.sys.Fs.write(a, fixture(31877, 2, 1440))?
+        std.sys.Fs.write(b, fixture(64123, 77))?
+        std.sys.Fs.write(c, fixture(50000, 3000))?
+        let e = Engine.new(.Fast)
+        defer Engine.close(move e)
+        let p = Producer { mixer: sound.Mixer.new() }
+        defer p.release()
+        p.apply(e, Request { command: load(1, true), path: a.clone() })
+        p.apply(e, Request { command: cue(3), path: c.clone() })
+        let expected = Vec.filled(192000, 0.0f32)
+        let output = Vec.filled(192000, 0.0f32)
+        let file = Native.open(a, 0, false)
+        assert Native.read(file, mut expected.slice_mut(0, 63754)) == 31877
+        Native.close(file)
+        let file_b = Native.open(b, 0, false)
+        assert Native.read(file_b, mut expected.slice_mut(63754, 192000)) == 64123
+        Native.close(file_b)
+        let at = 0u64
+        let advanced = false
+        let ended = false
+        while at < 96000 {
+            while p.fill(e) {}
+            if at == 30000 {
+                assert p.join == .Some(31877)
+                assert !advanced
+                p.apply(e, Request { command: cue(2), path: b.clone() })
+                while p.fill(e) {}
+            }
+            Pull.render(e.output, mut output.slice_mut(at * 2, (at + 240) * 2))
+            at += 240
+            p.observe(e)
+            while e.poll() is .Some(event) {
+                match event {
+                    .Advanced { track } => {
+                        assert track.raw == 2 && at == 31920
+                        advanced = true
+                    },
+                    .Ended { track } => {
+                        assert track.raw == 2 && at == 96000
+                        ended = true
+                    },
+                    .Failed { .. } => assert false,
+                    _ => ()
+                }
+            }
+        }
+        assert advanced && ended
+        for i in 0..expected.len() { assert output[i] == expected[i] }
+    }
+}
+
+test "seek storm preserves heard time and the last request wins" {
+    provide { Native, Pull, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let a = dir.join("Sky.wav")?
+        std.sys.Fs.write(a, fixture(96000, 40))?
+        let e = Engine.new(.Fast)
+        defer Engine.close(move e)
+        let p = Producer { mixer: sound.Mixer.new() }
+        defer p.release()
+        p.apply(e, Request { command: load(20, true), path: a.clone() })
+        while p.fill(e) {}
+        let out = Vec.filled(9600, 0.0f32)
+        Pull.render(e.output, mut out)
+        p.observe(e)
+        for i in 0u64..100 {
+            p.apply(e, Request { command: .Seek(i * 3), path: "" })
+            let _ = p.fill(e)
+            assert Native.room(e.output) < 8192
+        }
+        while p.fill(e) {}
+        Pull.render(e.output, mut out)
+        p.observe(e)
+        let position = 0u64
+        let heard = 0u64
+        while e.poll() is .Some(event) {
+            if event is .Position { track, ms, heard_ms } {
+                assert track.raw == 20
+                position = ms
+                heard = heard_ms
+            }
+        }
+        assert position == 397 && heard == 200
+    }
+}
+
+test "a failed cue leaves the current deck playing and a failed repeat waits until its last frame" {
+    provide { Native, Pull, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("Dust.wav")?
+        let absent = dir.join("Echo.wav")?
+        std.sys.Fs.write(path, fixture(4800, 10))?
+        let e = Engine.new(.Fast)
+        defer Engine.close(move e)
+        let p = Producer { mixer: sound.Mixer.new() }
+        defer p.release()
+        p.apply(e, Request { command: load(1, true), path })
+        while p.fill(e) {}
+        while e.poll().is_some() {}
+        p.apply(e, Request { command: cue(2), path: absent.clone() })
+        assert e.poll() is .Some(.Failed { track, fault }) && track.raw == 2 && fault == .Missing
+        p.apply(e, Request { command: cue(1), path: absent })
+        assert e.poll().is_none()
+        let out = Vec.filled(9600, 0.0f32)
+        Pull.render(e.output, mut out)
+        p.observe(e)
+        assert e.poll() is .Some(.Position { track, heard_ms, .. }) && track.raw == 1 && heard_ms == 100
+        assert e.poll() is .Some(.Failed { track, fault }) && track.raw == 1 && fault == .Missing
+        assert e.poll().is_none()
+    }
+}
+
+test "paused loads and seek to the endpoint stay silent until play" {
+    provide { Native, std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("Cloud.wav")?
+        std.sys.Fs.write(path, fixture(48000, 1))?
+        let e = Engine.new(.Fast)
+        defer Engine.close(move e)
+        scope {
+            let worker = fork { Engine.run(e) }
+            defer std.tasks.Task.join_ok(move worker)
+            defer e.shutdown()
+            e.send(load(5, false), path)
+            for i in 0u64..1000 { e.send(.Seek(i), "") }
+            e.send(.Seek(1000), "")
+            let reached = false
+            while !reached {
+                let .Ok(event) = e.events.recv_timeout(2000000000) else { assert false; break }
+                match event {
+                    .Loaded { duration_ms, .. } => assert duration_ms == 1000,
+                    .Position { ms, heard_ms, .. } => {
+                        assert heard_ms == 0
+                        reached = ms == 1000
+                    },
+                    _ => assert false
+                }
+            }
+            assert e.poll().is_none()
+            e.send(.Play, "")
+            assert e.events.recv_timeout(2000000000) is .Ok(.Position { heard_ms, .. }) && heard_ms == 0
+            assert e.events.recv_timeout(2000000000) is .Ok(.Ended { track }) && track.raw == 5
+        }
+    }
+}
+
+test "crossfade advances on the first heard overlap frame and preserves the incoming clock" {
+    provide { Native, Pull, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let a = dir.join("Crimson.wav")?
+        let b = dir.join("Violet.wav")?
+        std.sys.Fs.write(a, fixture(240000, 750))?
+        std.sys.Fs.write(b, fixture(240000, 19))?
+        let e = Engine.new(.Fast)
+        defer Engine.close(move e)
+        let p = Producer { mixer: sound.Mixer.new() }
+        defer p.release()
+        p.apply(e, Request { command: load(1, true), path: a })
+        let item = player.Item { track: player.TrackId { raw: 2 } }
+        let cmd = player.Cmd.Cue(.Some(player.Cue { item, place: place(), join: .Fade { ms: 1000 } }))
+        p.apply(e, Request { command: cmd, path: b })
+        let out = Vec.filled(9600, 0.0f32)
+        for i in 0u64..40 {
+            while p.fill(e) {}
+            Pull.render(e.output, mut out)
+            p.observe(e)
+            while e.poll() is .Some(event) { assert !(event is .Advanced { .. }) }
+        }
+        while p.fill(e) {}
+        Pull.render(e.output, mut out)
+        p.observe(e)
+        assert e.poll() is .Some(.Position { track, heard_ms, .. }) && track.raw == 1 && heard_ms == 4000
+        assert e.poll() is .Some(.Advanced { track }) && track.raw == 2
+        assert e.poll() is .Some(.Loaded { track, .. }) && track.raw == 2
+        assert e.poll() is .Some(.Position { track, ms, heard_ms }) && track.raw == 2 && ms == 100 && heard_ms == 100
+    }
+}
+
+test "a muted player stays silent from its first frame and after a pause" {
+    provide { Native, Pull, std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("Hush.wav")?
+        std.sys.Fs.write(path, fixture(48000, 1))?
+        let e = Engine.new(.Fast)
+        defer Engine.close(move e)
+        let p = Producer { mixer: sound.Mixer.new() }
+        defer p.release()
+        let out = Vec.filled(1920, 0.0f32)
+        e.send(.Volume(0.0), "")
+        p.apply(e, Request { command: load(1, true), path })
+        while p.fill(e) {}
+        Pull.render(e.output, mut out)
+        for x in out { assert x == 0.0 }
+        e.send(.Volume(1.0), "")
+        Pull.render(e.output, mut out)
+        assert out[1919] != 0.0
+        p.apply(e, Request { command: .Pause, path: "" })
+        Pull.render(e.output, mut out)
+        e.send(.Volume(0.0), "")
+        p.apply(e, Request { command: .Play, path: "" })
+        Pull.render(e.output, mut out)
+        for x in out { assert x == 0.0 }
+    }
+}

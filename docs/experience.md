@@ -2,11 +2,11 @@
 
 Behavioral contract for Plasma across native macOS and the web. Visual styling, materials, and layout measurements are specified separately and intentionally omitted here.
 
-Each rule group is marked **Decided** (settled by `docs/plasma.md`) or **Proposed** (behavioral choice needing review).
+Each rule group is marked **Decided** (settled by `docs/plasma.md`) or **Proposed** (chosen while building the first version, and open to change).
 
 ---
 
-## Proposals Needing Kalyn's Judgement
+## Five Approved Choices
 
 1. **One shared Play Queue across all three modes (including Compact's playlist panel).** Compact's playlist panel edits the active Play Queue (`Up Next` + active playback `Context`) rather than maintaining a separate Winamp scratch list. Switching between Library, Compact, and Stage never desyncs what is playing or what plays next.
 2. **Manual Next under Repeat One advances instead of looping.** Natural end of track repeats the current track; manual Next advances to the next track (respecting `Up Next` and `Shuffle`) and keeps Repeat One armed on the new track.
@@ -409,8 +409,8 @@ All web shortcuts below have been audited against Chrome, Safari, and Firefox on
 | Behaviour | Native macOS | Web | Reason |
 |---|---|---|---|
 | **Folder persistence** | Persistent read-only security-scoped bookmarks across launches. | Chromium: persists `FileSystemDirectoryHandle` in IndexedDB, requires one-click `requestPermission()` after reload. Safari/Firefox: session-only via folder input; must re-open folder on next visit. | Browser security model; `showDirectoryPicker` is not supported in Safari or Firefox. |
-| **Compressed audio decoding** | AudioToolbox `ExtAudioFile` (MP3, AAC, ALAC, AIFF, etc.) + Blood `pkg/flac` & `pkg/audio` (WAV). | WebCodecs with chunked demuxing, `decodeAudioData` for short files only + Blood `pkg/flac` & `pkg/audio` (WAV). ALAC/AIFF support varies by browser. | Blood has WAV/FLAC only; compressed decoders come from host. |
-| **Local video rendering** | Native decoder (`AVAssetReader`) uploading frames to Metal / `CVPixelBuffer`. | Browser `<video>` / WebCodecs painting frames to `View.surface` canvas. | Platform video decode and GPU surface APIs. |
+| **Compressed audio decoding** | AudioToolbox `ExtAudioFile` for every sound file. `AVAssetReader` for the sound of a video. | WebCodecs with chunked demuxing, `decodeAudioData` for short files only + Blood `pkg/flac` & `pkg/audio` (WAV). ALAC/AIFF support varies by browser. | Blood decodes WAV and FLAC only, so other formats come from the host. |
+| **Local video rendering** | A muted `AVPlayer` supplies each frame as a `CVPixelBuffer`, shown as a Metal texture. | A `<video>` element under the interface, placed by `View.surface`. | Platform video decode and GPU surface APIs. |
 | **Hardware media keys** | `MPRemoteCommandCenter` + Now Playing Center work even when backgrounded/hidden. | `navigator.mediaSession` works while tab holds active audio focus; varies by browser. | Browser sandboxing limits global OS key capture. |
 | **Initial audio start** | Plays immediately on any action. | `AudioContext` stays suspended until a user click/key gesture. | Browser autoplay blocking policy. |
 | **Keyboard shortcuts** | Full unified map **plus** Mac `Cmd` aliases (`Cmd+1/2/3`, `Cmd+F`, `Cmd+B`, `Cmd+L`, `Cmd+N`, `Cmd+O`, `Cmd+.`). | Unified map only (`Shift+1/2/3`, `/`, `G`, `J`); yields browser-reserved `Cmd/Ctrl` chords. | Browsers reserve tab, window, find, bookmark, and address-bar shortcuts. |

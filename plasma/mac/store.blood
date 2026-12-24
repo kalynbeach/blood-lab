@@ -1,0 +1,112 @@
+namespace mac
+
+priv const LIBRARY: str = "library"
+priv const BACKUP: str = "library-backup"
+priv const DRAFT: str = "library-draft"
+priv const FRAMES: str = "frames"
+
+@derive(Copy)
+struct Taken {}
+
+fn claim(dir: str) -> std.os.Fd needs { std.sys.Fs } fails { Taken, std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let fd = std.sys.Fs.open(dir, .Read)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    try { std.sys.Fs.lock(fd, .ExclusiveNonBlocking)? } catch {
+        std.sys.IoError { kind, path } => if kind is .WouldBlock { fail Taken {} } else { fail std.sys.io(kind, path) }
+    }
+    fd
+}
+
+enum Restored {
+    Fresh
+    Whole(player.Model)
+    Older { model: player.Model, aside: Option<str> }
+    Lost { aside: str }
+}
+
+priv enum Copy { Missing, Good(player.Model), Bad }
+
+priv fn read_copy(path: str) -> Copy needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { .Good(player.load(std.sys.Fs.read_text(path)?)?) } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { .Missing } else { fail std.sys.io(kind, path) }
+        player.Corrupt { .. } => .Bad
+        std.Malformed { .. } => .Bad
+    }
+}
+
+priv fn put_aside(dir: str, name: str, stamp: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let aside = "$dir/$name-damaged-$stamp"
+    std.sys.Fs.rename("$dir/$name", aside)?
+    aside
+}
+
+fn restore(dir: str) -> Restored needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let stamp = wall_ms()
+    let damaged = match move read_copy("$dir/$LIBRARY")? {
+        .Good(m) => return .Whole(m)
+        .Bad => true
+        .Missing => false
+    }
+    let backup = read_copy("$dir/$BACKUP")?
+    let aside = if damaged { Option<str>.Some(put_aside(dir, LIBRARY, stamp)?) } else { Option<str>.None }
+    match move backup {
+        .Good(m) => .Older { model: m, aside }
+        .Bad => .Lost { aside: put_aside(dir, BACKUP, stamp)? }
+        .Missing => if aside is .Some(kept) { .Lost { aside: kept.clone() } } else { .Fresh }
+    }
+}
+
+fn keep(dir: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let draft = "$dir/$DRAFT"
+    std.sys.Fs.write_durable(draft, std.bytes.of_str(text), .Stable)?
+    if std.sys.Fs.exists("$dir/$LIBRARY")? { std.sys.Fs.rename("$dir/$LIBRARY", "$dir/$BACKUP")? }
+    std.sys.Fs.rename(draft, "$dir/$LIBRARY")?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+}
+
+fn wall_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1000000).to_u64() }
+
+@derive(Copy, Eq)
+struct Frame { x: f32, y: f32, w: f32, h: f32 }
+
+@derive(Copy, Eq)
+struct Frames { wide: Option<Frame> = .None, compact: Option<Frame> = .None }
+
+priv fn Frame.write(f: Frame, name: str) -> str { "$name ${f.x.to_i64()} ${f.y.to_i64()} ${f.w.to_i64()} ${f.h.to_i64()}\n" }
+
+priv fn Frame.read(words: Vec<str>) -> Option<Frame> {
+    if words.len() != 5 { return .None }
+    let n: [f32; 4] = [0.0; 4]
+    for i in 0..4 { n[i] = (try { std.text.parse_i64(words[i + 1])? } catch { std.Malformed { .. } | std.Overflow { .. } => return .None }).to_f32() }
+    if n[2] < 100.0 || n[3] < 100.0 || n[2] > 16384.0 || n[3] > 16384.0 { return .None }
+    .Some(Frame { x: n[0], y: n[1], w: n[2], h: n[3] })
+}
+
+fn Frames.read(text: str) -> Frames {
+    let all = Frames {}
+    for line in text.split("\n") {
+        let words = line.split(" ")
+        if words.is_empty() { continue }
+        if words[0] == "wide" { all.wide = Frame.read(words) }
+        if words[0] == "compact" { all.compact = Frame.read(words) }
+    }
+    all
+}
+
+fn Frames.write(f: Frames) -> str {
+    let text = ""
+    if f.wide is .Some(x) { text.push(x.write("wide")) }
+    if f.compact is .Some(x) { text.push(x.write("compact")) }
+    text
+}
+
+fn restore_frames(dir: str) -> Frames needs { std.sys.Fs } {
+    Frames.read(std.sys.Fs.read_text("$dir/$FRAMES") ?? "")
+}
+
+fn keep_frames(dir: str, f: Frames) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.write_atomic("$dir/$FRAMES", std.bytes.of_str(f.write()))?
+}

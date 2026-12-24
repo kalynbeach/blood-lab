@@ -1,0 +1,277 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const params = new URLSearchParams(location.search);
+const size = Number(params.get('s') || '1024');
+const mode = params.get('mode') || 'mac';
+const optical = Number(params.get('opt') || '0');
+const canvas = document.getElementById('c');
+canvas.width = size;
+canvas.height = size;
+const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: false, antialias: false, preserveDrawingBuffer: true });
+if (!gl) throw new Error('WebGL2 unavailable');
+
+const vs = `#version 300 es
+void main() {
+  vec2 p = vec2((gl_VertexID & 1) * 2 - 1, (gl_VertexID >> 1) * 2 - 1);
+  gl_Position = vec4(p, 0.0, 1.0);
+}`;
+
+const fs = `#version 300 es
+precision highp float;
+uniform float U_SIZE;
+uniform float U_MODE;
+uniform float U_OPT;
+out vec4 O;
+
+const vec3 INK = vec3(0.36, 0.56, 1.0);
+const vec3 INK2 = vec3(1.0, 0.60, 0.22);
+
+uint pcg(uint v) {
+  uint s = v * 747796405u + 2891336453u;
+  uint k = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (k >> 22u) ^ k;
+}
+
+float hash2(vec2 q) {
+  return float(pcg(uint(int(q.x) + 8192) + pcg(uint(int(q.y) + 8192)))) / 4294967295.0;
+}
+
+float sdMacSquircle(vec2 p, float halfSize) {
+  float rc = halfSize * 0.56;
+  float k = 2.60;
+  vec2 d = abs(p) - vec2(halfSize - rc);
+  if (d.x > 0.0 && d.y > 0.0) {
+    vec2 u = max(d, vec2(1e-6));
+    float g = pow(u.x, k) + pow(u.y, k);
+    float f = pow(g, 1.0 / k) - rc;
+    vec2 grad = pow(g, 1.0 / k - 1.0) * vec2(pow(u.x, k - 1.0), pow(u.y, k - 1.0));
+    return f / max(length(grad), 1e-6);
+  }
+  return max(d.x, d.y) - rc;
+}
+
+vec2 nrmMacSquircle(vec2 p, float halfSize) {
+  float rc = halfSize * 0.56;
+  float k = 2.60;
+  vec2 s = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+  vec2 d = abs(p) - vec2(halfSize - rc);
+  if (d.x > 0.0 && d.y > 0.0) {
+    vec2 u = max(d, vec2(1e-6));
+    return normalize(s * vec2(pow(u.x, k - 1.0), pow(u.y, k - 1.0)));
+  }
+  return d.x > d.y ? vec2(s.x, 0.0) : vec2(0.0, s.y);
+}
+
+float sdRoundedTriangle(vec2 p, vec2 a, vec2 b, vec2 c, float r) {
+  vec2 e0 = b - a, e1 = c - b, e2 = a - c;
+  vec2 v0 = p - a, v1 = p - b, v2 = p - c;
+  vec2 pq0 = v0 - e0 * clamp(dot(v0, e0) / dot(e0, e0), 0.0, 1.0);
+  vec2 pq1 = v1 - e1 * clamp(dot(v1, e1) / dot(e1, e1), 0.0, 1.0);
+  vec2 pq2 = v2 - e2 * clamp(dot(v2, e2) / dot(e2, e2), 0.0, 1.0);
+  float s = sign(e0.x * e2.y - e0.y * e2.x);
+  vec2 d = min(min(
+    vec2(dot(pq0, pq0), s * (v0.x * e0.y - v0.y * e0.x)),
+    vec2(dot(pq1, pq1), s * (v1.x * e1.y - v1.y * e1.x))),
+    vec2(dot(pq2, pq2), s * (v2.x * e2.y - v2.y * e2.x)));
+  return -sqrt(d.x) * sign(d.y) - r;
+}
+
+float sdSegment(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a, ba = b - a;
+  float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+  return length(pa - ba * h);
+}
+
+vec3 spectrum(float x) {
+  float b1 = exp(-pow((x - 0.14) / 0.27, 2.0)) + 0.42 * exp(-pow((x - 1.0) / 0.16, 2.0));
+  float b2 = 0.88 * exp(-pow((x - 0.44) / 0.25, 2.0));
+  float b3 = exp(-pow((x - 0.80) / 0.28, 2.0));
+  return vec3(0.10, 0.10, 0.16) + vec3(b1, b2, b3) * 0.95;
+}
+
+vec3 renderPrism(vec2 q, float px, float opt, float maskScale) {
+  vec2 p = q / maskScale;
+  vec3 bg = mix(vec3(0.028, 0.042, 0.084), vec3(0.008, 0.012, 0.026), clamp(p.y * 0.62 + 0.50, 0.0, 1.0));
+  bg += INK * mix(0.062, 0.095, opt) * exp(-dot(p - vec2(-0.04, 0.0), p - vec2(-0.04, 0.0)) * 2.0);
+
+  float triScale = mix(1.0, 1.09, opt);
+  vec2 A = vec2(-0.35, -0.50) * triScale;
+  vec2 B = vec2(-0.35,  0.50) * triScale;
+  vec2 C = vec2( 0.54,  0.00) * triScale;
+  float rad = mix(0.056, 0.064, opt);
+  float dTri = sdRoundedTriangle(p, A, B, C, rad);
+  float aa = max(px * 1.45, 0.0014);
+  float inTri = 1.0 - smoothstep(-aa, aa, dTri);
+
+  float dLeft = sdSegment(p, A, B);
+  float dTop  = sdSegment(p, A, C);
+  float dBot  = sdSegment(p, B, C);
+
+  float leftX = A.x - rad;
+  float beamY = abs(p.y);
+  float beamW = mix(0.013, 0.042, opt);
+  float beamInMask = smoothstep(-1.12, -0.82, p.x) * (1.0 - smoothstep(leftX - 0.025, leftX + 0.025, p.x));
+  float beamRamp = mix(0.48, 0.72, opt) + mix(0.52, 0.28, opt) * smoothstep(-0.98, leftX, p.x);
+  float beamCore = exp(-pow(beamY / beamW, 2.0)) * beamInMask * beamRamp;
+  float beamHalo = exp(-beamY * mix(14.5, 8.5, opt)) * beamInMask * beamRamp;
+  float beamWide = exp(-beamY * 4.5) * beamInMask * 0.36 * beamRamp;
+
+  float strikeDist = length(p - vec2(leftX, 0.0));
+  float strikeGlow = exp(-strikeDist * mix(6.4, 4.8, opt));
+  float strikeCore = exp(-strikeDist * mix(22.0, 11.0, opt));
+
+  vec3 glassDeep = mix(vec3(0.068, 0.145, 0.325), vec3(0.14, 0.29, 0.62), opt);
+  vec3 glassTail = mix(vec3(0.022, 0.052, 0.142), vec3(0.075, 0.17, 0.42), opt);
+  vec3 glassFill = mix(glassDeep, glassTail, clamp((p.x - leftX) / (C.x + rad - leftX), 0.0, 1.0));
+  float topFacet = smoothstep(0.32, -0.48, p.y) * smoothstep(0.52, -0.38, p.x);
+  glassFill += vec3(0.11, 0.22, 0.44) * topFacet * mix(0.52, 0.68, opt);
+
+  float tx = max(p.x - leftX, 0.0);
+  float foldLine = abs(p.y - 0.115 * sin(tx * 4.0) * exp(-tx * 0.68));
+  float intBeam = exp(-foldLine * mix(16.0, 10.0, opt)) * exp(-tx * 1.42);
+  float intLine2 = exp(-abs(p.y + 0.15 * tx) * 22.0) * exp(-tx * 1.38);
+  float intLineTop = exp(-abs(p.y + 0.45 * tx) * 18.0) * exp(-tx * 1.75);
+
+  float h = hash2(floor(gl_FragCoord.xy));
+  float grain = mix(mix(0.76, 1.30, smoothstep(0.18, 0.86, h)), 1.0, opt * 0.85);
+
+  glassFill += INK * (intBeam * 0.82 + intLine2 * 0.44) * grain;
+  glassFill += vec3(0.92, 0.97, 1.0) * pow(max(intBeam, 0.0), 2.0) * mix(0.54, 0.62, opt);
+  glassFill += INK2 * intLineTop * 0.56 * smoothstep(leftX + 0.02, 0.24, p.x);
+
+  float innerChamfer = exp(-pow(abs(dTri + mix(0.028, 0.045, opt)) / mix(0.008, 0.018, opt), 2.0)) * inTri;
+  glassFill += vec3(0.65, 0.82, 1.0) * innerChamfer * mix(0.28, 0.12, opt);
+
+  float innerRim = exp(-max(-dTri, 0.0) * mix(22.0, 11.0, opt));
+  float rimBlue = smoothstep(-0.50, 0.50, p.y * 0.70 + p.x * 0.55);
+  glassFill += mix(INK, vec3(0.88, 0.96, 1.0), 0.52) * innerRim * (mix(0.52, 0.78, opt) + 0.50 * rimBlue);
+
+  float dShadow = sdRoundedTriangle(p - vec2(0.0, 0.045), A, B, C, rad);
+  float triShadow = exp(-max(dShadow, 0.0) * 13.0) * (1.0 - inTri);
+  vec3 col = bg * (1.0 - triShadow * 0.62);
+
+  col += INK * (beamHalo * 0.84 + beamWide * 0.44);
+  col += vec3(0.96, 0.99, 1.0) * beamCore * 1.24;
+
+  col = mix(col, glassFill, inTri);
+
+  float edgeThick = max(px * mix(3.6, 5.2, opt), mix(0.006, 0.036, opt));
+  float edgeCrisp = 1.0 - smoothstep(0.0, edgeThick, abs(dTri));
+  float edgeGlow = exp(-abs(dTri) * mix(20.0, 12.0, opt));
+  float topEdgeMask = exp(-abs(dTop - rad) * 15.0) * smoothstep(leftX, C.x, p.x) * (1.0 - smoothstep(-0.04, 0.14, p.y));
+  float botEdgeMask = exp(-abs(dBot - rad) * 15.0) * smoothstep(-0.14, 0.04, p.y);
+  float leftEdgeMask = exp(-abs(dLeft - rad) * 17.0) * (1.0 - smoothstep(leftX + 0.06, leftX + 0.24, p.x));
+
+  vec3 edgeCol = mix(INK, vec3(0.94, 0.98, 1.0), 0.58);
+  float amberFacet = smoothstep(-0.16, 0.40, p.x) * (1.0 - smoothstep(-0.34, 0.05, p.y));
+  vec3 rimColor = mix(edgeCol, mix(INK2, vec3(1.0, 0.93, 0.82), 0.42), amberFacet * 0.86);
+
+  col += rimColor * edgeGlow * (0.38 + 0.30 * topEdgeMask + 0.30 * botEdgeMask + 0.26 * leftEdgeMask);
+  col = mix(col, mix(rimColor, vec3(1.0), mix(0.55, 0.68, opt)), edgeCrisp * 0.97);
+
+  float apexX = C.x + rad;
+  float apexDist = length(p - vec2(apexX, 0.0));
+  float apexGleam = exp(-apexDist * mix(8.0, 5.5, opt));
+  float apexSpike = exp(-abs(p.y) * mix(42.0, 16.0, opt)) * exp(-max(p.x - apexX, 0.0) * 5.0) * smoothstep(apexX - 0.18, apexX, p.x);
+  col += mix(INK, vec3(0.97, 0.99, 1.0), 0.68) * (apexGleam * 0.66 + apexSpike * 0.86);
+
+  float amberShoulder = exp(-length(p - vec2(0.16, -0.26) * triScale) * 4.6) * (1.0 - inTri * 0.45);
+  col += INK2 * amberShoulder * mix(0.36, 0.44, opt);
+
+  col += INK * strikeGlow * 0.56 + vec3(0.97, 0.99, 1.0) * strikeCore * 0.98;
+
+  col = col / (1.0 + col * 0.16);
+  return col;
+}
+
+vec3 glassRim(vec2 p, float halfSize, float d, float px, vec3 col, vec2 lightDir, float opt) {
+  vec2 nm = nrmMacSquircle(p, halfSize);
+  float inDist = -d;
+  float rimPx = mix(px * 2.2, px * 1.45, opt);
+  float edgeBand = 1.0 - smoothstep(0.0, rimPx, abs(inDist - px * mix(1.15, 0.75, opt)));
+  float innerGlow = exp(-max(inDist, 0.0) / (halfSize * 0.045));
+  float topCatch = smoothstep(-0.45, 0.95, -nm.y * 0.88 - nm.x * 0.22);
+  float dirCatch = smoothstep(-0.2, 0.95, dot(nm, lightDir));
+  float rimSpec = mix(mix(0.28, 0.42, opt), 0.78, topCatch) + 0.34 * pow(max(dirCatch, 0.0), 2.4);
+  vec3 baseRim = mix(vec3(0.26, 0.35, 0.56), vec3(0.84, 0.92, 1.0), topCatch);
+  float ang = atan(nm.y, nm.x);
+  float splitMask = smoothstep(0.15, 0.82, dirCatch) * (1.0 - smoothstep(0.82, 1.0, dirCatch));
+  vec3 prismTint = mix(baseRim, mix(spectrum(0.5 + ang * 0.35), vec3(1.0), 0.25), 0.44 * splitMask);
+  col += vec3(0.42, 0.62, 1.0) * innerGlow * (0.048 + 0.062 * topCatch);
+  col = mix(col, prismTint, edgeBand * clamp(rimSpec, 0.0, 0.92));
+  float outerDark = 1.0 - smoothstep(0.0, px * 1.25, abs(inDist - px * 0.25));
+  col = mix(col, vec3(0.015, 0.022, 0.045), outerDark * 0.36);
+  return col;
+}
+
+void main() {
+  vec2 uv = (vec2(gl_FragCoord.x, U_SIZE - gl_FragCoord.y) / U_SIZE) - 0.5;
+  float px = 1.0 / U_SIZE;
+  float halfSize = mix(0.40234375, 0.453125, U_OPT * step(U_MODE, 0.5));
+  float maskScale = U_MODE > 1.5 ? 0.82 : (U_MODE > 0.5 ? 0.92 : 1.0);
+  vec2 q = uv / (U_MODE > 0.5 ? 0.5 : halfSize);
+  vec3 col = renderPrism(q, px, U_OPT, maskScale);
+
+  if (U_MODE > 0.5) {
+    float dither = (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+    O = vec4(clamp(col + dither, 0.0, 1.0), 1.0);
+    return;
+  }
+
+  float d = sdMacSquircle(uv, halfSize);
+  float cov = 1.0 - smoothstep(-px * 0.6, px * 0.6, d);
+  vec3 lit = glassRim(uv, halfSize, d, px, col, normalize(vec2(-0.75, -0.42)), U_OPT);
+
+  float shScale = 1.0 - U_OPT * 0.65;
+  float dDrop = sdMacSquircle(uv - vec2(0.0, 0.015 * shScale), halfSize);
+  float shSoft = exp(-max(dDrop, 0.0) * 32.0) * 0.30 * shScale * (1.0 - smoothstep(0.0, 0.08, max(dDrop, 0.0)));
+  float dTight = sdMacSquircle(uv - vec2(0.0, 0.004 * shScale), halfSize);
+  float shTight = exp(-max(dTight, 0.0) * 95.0) * 0.24 * shScale;
+  float shA = clamp((shSoft + shTight) * (1.0 - cov), 0.0, 0.48);
+
+  float dither = (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+  vec3 finalRgb = lit + dither;
+  float outA = cov + shA * (1.0 - cov);
+  vec3 outRgb = outA > 1e-5 ? (finalRgb * cov + vec3(0.01, 0.014, 0.028) * shA * (1.0 - cov)) / outA : vec3(0.0);
+  O = vec4(clamp(outRgb, 0.0, 1.0), clamp(outA, 0.0, 1.0));
+}
+`;
+
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER, vs));
+gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fs));
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+
+const modeVal = mode === 'maskable' ? 2.0 : (mode === 'apple' ? 1.0 : 0.0);
+gl.viewport(0, 0, size, size);
+gl.clearColor(0, 0, 0, 0);
+gl.clear(gl.COLOR_BUFFER_BIT);
+gl.useProgram(prog);
+gl.uniform1f(gl.getUniformLocation(prog, 'U_SIZE'), size);
+gl.uniform1f(gl.getUniformLocation(prog, 'U_MODE'), modeVal);
+gl.uniform1f(gl.getUniformLocation(prog, 'U_OPT'), optical);
+gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+gl.finish();
+window.__DONE__ = true;
+</script>
+</body>
+</html>

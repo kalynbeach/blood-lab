@@ -1,0 +1,85 @@
+namespace sound
+
+priv fn tone(hz: f64, phase: f64) -> Vec<f32> {
+    let pcm = Vec.filled(2 * WINDOW, 0.0f32)
+    for i in 0..WINDOW {
+        let sample = 0.25 * std.f64.sin(2.0 * std.f64.PI * hz * i.to_f64() / RATE.to_f64() + phase)
+        pcm[2 * i] = sample.to_f32()
+        pcm[2 * i + 1] = -sample.to_f32()
+    }
+    pcm
+}
+
+@budget(max_heap_allocs: 0)
+priv fn observe(mut s: Scope, lr: [f32], playing: bool, dt: f32) {
+    s.observe(lr, playing, dt)
+}
+
+test "opposite-phase stereo lights the 1875 Hz band with a phase-stable trace" {
+    let s = Scope.new()
+    observe(mut s, tone(1875.0, 0.1), true, 0.1)
+    assert s.bands.len() == 512 && s.wave.len() == 128
+    assert s.level > 0.27 && s.level < 0.29
+    assert s.bands[10] > 0.8 && s.bands[10] < 0.9
+    assert s.mid > s.high && s.mid > s.bass
+    for i in 0..BANDS {
+        if i != 10 { assert s.bands[i] < 0.03 }
+    }
+    let wave = s.wave.clone()
+    observe(mut s, tone(1875.0, 2.5), true, 0.1)
+    assert std.f32.abs(s.wave[0]) < 0.00001 && s.wave[1] > 0.17
+    for i in 0..WAVE { assert std.f32.abs(wave[i] - s.wave[i]) < 0.002 }
+}
+
+test "history follows grid crossings even when one picture spans several rows" {
+    let a = Scope.new()
+    let b = Scope.new()
+    let pcm = tone(93.75, 0.0)
+    for _ in 0u64..33 { observe(mut a, pcm, true, 0.03125) }
+    observe(mut b, pcm, true, 1.03125)
+    assert a.step == 0.46875 && b.step == a.step
+    assert a.bass > a.high && a.bass > a.mid
+    for i in 0..ROWS * BANDS { assert std.f32.abs(a.bands[i] - b.bands[i]) < 0.00001 }
+    assert a.bands[15 * BANDS + 3] > 0.5 && a.bands[16 * BANDS + 3] == 0.0
+    let first = a.bands[BANDS + 3]
+    observe(mut a, [], true, 0.25)
+    assert a.bands[5 * BANDS + 3] == first
+    assert a.bands[3] > 0.1 && a.bands[3] < first
+}
+
+test "pause holds time, fades history and waveform, then stops drawing" {
+    let s = Scope.new()
+    observe(mut s, tone(750.0, 0.0), true, 4.0)
+    let level = s.level
+    observe(mut s, [], false, 0.1)
+    assert !s.still && s.clock == 4.0 && s.level > 0.0 && s.level < level
+    observe(mut s, [], false, 1.0)
+    assert s.still && s.clock == 4.0 && s.level == 0.0
+    for x in s.wave { assert x == 0.0 }
+    for x in s.bands { assert x == 0.0 }
+}
+
+test "after a day of play the 30 Hz shader phase still advances at 120 fps" {
+    let s = Scope.new()
+    observe(mut s, [], true, 86400.0)
+    assert s.step == 0.0
+    for _ in 0u64..120 {
+        let previous = s.clock * 30.0
+        observe(mut s, [], true, 1.0 / 120.0)
+        let delta = s.clock * 30.0 - previous
+        assert delta >= 0.21875 && delta <= 0.28125
+    }
+    assert s.step < 0.00001
+    assert std.f32.abs(s.clock - 4719.4) < 0.0005
+}
+
+test "the shader clock wraps on a whole history tick without resetting the scroll" {
+    let s = Scope.new()
+    observe(mut s, tone(93.75, 0.0), true, 6283.1875)
+    let before = s.clock * 30.0
+    assert s.step == 0.8125
+    let old = s.bands[BANDS + 3]
+    observe(mut s, [], true, 0.03125)
+    assert s.step == 0.28125 && s.bands[2 * BANDS + 3] == old
+    assert std.f32.abs(s.clock * 30.0 + 188496.0 - before - 0.9375) < 0.02
+}

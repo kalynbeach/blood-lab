@@ -1,0 +1,50 @@
+namespace player
+
+@derive(Copy)
+priv enum Operation { Search, Sort, Browse, Save }
+
+priv fn benchmark_library(mut b: std.perf.Bencher, n: u64, op: Operation) -> u64 {
+    let root = RootId { raw: 1 }
+    let m = Model { now_ms: 1780000000000 }
+    let rng = std.rand.seeded(52377)
+    let files = Vec.with_capacity<Found>(n)
+    for i in 0..n {
+        let record = rng.below(n / 10)
+        let who = record % (n / 50)
+        let tags = Tags {
+            title: "Echo Study $i", artist: "The Prism $who", album: "Lúmen $record"
+            genre: "Atmosphere ${who % 21}", track: rng.below(12).to_u32() + 1, year: 2025
+        }
+        files.push(Found { place: Place { root, path: "Prism $who/Lúmen $record/Echo Study $i.flac" },
+            kind: .Flac, duration_ms: 210000, bytes: 12345678, modified_ms: 1780000000000, tags })
+    }
+    let out: Vec<Cmd> = []
+    on(mut m, .Host(.RootOpened(Root { id: root, key: "fixture", name: "Tracks" })), mut out)
+    on(mut m, .Host(.Scanned { root, files }), mut out)
+    on(mut m, .Host(.ScanDone { root, unread: 0 }), mut out)
+    let total: u64 = 0
+    while b.step() {
+        total += match op {
+            .Search => rows(m, .Music, Filter { search: "echo lumen" }, Sort {}).len()
+            .Sort => rows(m, .Music, Filter {}, Sort { down: true }).len()
+            .Browse => browse(m, .Music, Filter {}).albums.len()
+            .Save => save(m).len()
+        }
+    }
+    total
+}
+
+pub fn bench_library_search_1000(mut b: std.perf.Bencher) -> u64 { benchmark_library(mut b, 1000, .Search) }
+pub fn bench_library_sort_1000(mut b: std.perf.Bencher) -> u64 { benchmark_library(mut b, 1000, .Sort) }
+pub fn bench_library_browse_1000(mut b: std.perf.Bencher) -> u64 { benchmark_library(mut b, 1000, .Browse) }
+pub fn bench_library_save_1000(mut b: std.perf.Bencher) -> u64 { benchmark_library(mut b, 1000, .Save) }
+
+pub fn bench_library_search_10000(mut b: std.perf.Bencher) -> u64 { benchmark_library(mut b, 10000, .Search) }
+pub fn bench_library_sort_10000(mut b: std.perf.Bencher) -> u64 { benchmark_library(mut b, 10000, .Sort) }
+pub fn bench_library_browse_10000(mut b: std.perf.Bencher) -> u64 { benchmark_library(mut b, 10000, .Browse) }
+pub fn bench_library_save_10000(mut b: std.perf.Bencher) -> u64 { benchmark_library(mut b, 10000, .Save) }
+
+pub fn bench_library_search_50000(mut b: std.perf.Bencher) -> u64 { benchmark_library(mut b, 50000, .Search) }
+pub fn bench_library_sort_50000(mut b: std.perf.Bencher) -> u64 { benchmark_library(mut b, 50000, .Sort) }
+pub fn bench_library_browse_50000(mut b: std.perf.Bencher) -> u64 { benchmark_library(mut b, 50000, .Browse) }
+pub fn bench_library_save_50000(mut b: std.perf.Bencher) -> u64 { benchmark_library(mut b, 50000, .Save) }

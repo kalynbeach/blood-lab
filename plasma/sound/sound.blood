@@ -1,0 +1,21 @@
+namespace sound
+
+pub const RATE: u64 = 48000
+pub const BANDS: u64 = 16
+pub const ROWS: u64 = 32
+pub const WINDOW: u64 = 2048
+pub const WAVE: u64 = 128
+
+@derive(Copy, Eq)
+pub enum Slot { Now, Next }
+
+@derive(Copy, Eq)
+pub struct Rendered {
+    pub frames: u64 = 0
+    pub advanced: Option<u64> = .None
+    pub ended: bool = false
+    pub limited: bool = false
+}
+
+@derive(Copy)
+priv struct Stereo { l: f64, r: f64 }

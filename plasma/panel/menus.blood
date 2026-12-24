@@ -1,0 +1,243 @@
+namespace panel
+
+const ITEM: f32 = 24.0
+
+@derive(Copy, Eq)
+pub enum MenuKind {
+    Tracks, AddTo, Rating, List(player.ListId), Queue
+    Presets, Visuals, Field(u64), Op(u64), ListRule(u64), Unit, By
+}
+
+@derive(Copy, Eq)
+pub struct Menu { pub kind: MenuKind, pub x: f32, pub y: f32, pick: Option<u64> = .None, roll: f32 = 0.0, from: ui.Id = ui.Id.none() }
+
+fn menu_at(kind: MenuKind, x: f32, y: f32) -> Menu { Menu { kind, x, y } }
+
+struct Choice { text: str, msg: Msg, on: bool = false, more: bool = false, rule: bool = false, off: bool = false }
+
+priv fn plain(move text: str, move msg: Msg) -> Choice { Choice { text, msg } }
+
+priv fn ruled(move text: str, move msg: Msg) -> Choice { Choice { text, msg, rule: true } }
+
+priv fn mark(move text: str, on: bool, move msg: Msg) -> Choice { Choice { text, msg, on } }
+
+fn choices(a: App, m: Menu) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    match m.kind {
+        .Tracks => {
+            out.push(plain("Play", .Track(.Play)))
+            out.push(plain("Play Next", .Track(.PlayNext)))
+            out.push(plain("Add to Queue", .Track(.Enqueue)))
+            out.push(Choice { text: "Add to Playlist", msg: .Open(menu_at(.AddTo, m.x, m.y)), more: true, rule: true })
+            out.push(Choice { text: "Rating", msg: .Open(menu_at(.Rating, m.x, m.y)), more: true })
+            out.push(ruled("Track Info…", .Track(.Info)))
+            if a.platform is .Mac { out.push(plain("Reveal in Finder", .Track(.Reveal))) }
+            if a.pane is .Queue {
+                if a.queued is .Some(i) && queue_line(a, i) is .Next(_) { out.push(ruled("Remove from Queue", .Track(.Unlist))) }
+            } else {
+                if manual(a) { out.push(ruled("Remove from Playlist", .Track(.Unlist))) }
+                out.push(Choice { text: "Remove from Library", msg: .Track(.Remove), rule: !manual(a) })
+            }
+        }
+        .AddTo => {
+            out.push(plain("New Playlist…", .Track(.NewList)))
+            let first = true
+            for l in a.player.library.lists {
+                if l.body is .Manual(_) {
+                    out.push(Choice { text: l.name.clone(), msg: .Track(.AddTo(l.id)), rule: first })
+                    first = false
+                }
+            }
+        }
+        .Rating => {
+            let ids = picked_tracks(a)
+            let now: Option<u8> = if ids.len() == 1 && track(a, ids[0]) is .Some(t) { .Some(t.rating) } else { .None }
+            let names: [str; 6] = ["No rating", "★", "★★", "★★★", "★★★★", "★★★★★"]
+            for i in 0..6u64 { out.push(mark(names[i].clone(), now is .Some(n) && n.to_u64() == i, .Track(.Rate(i.to_u8())))) }
+        }
+        .List(id) => {
+            let .Some(l) = list_of(a, id) else { return out }
+            out.push(plain("Play", .PlayList(id)))
+            out.push(ruled("Rename…", .Draft(.Rename(id))))
+            match l.body {
+                .Smart(_) => out.push(plain("Edit Rules…", .Draft(.Smart(.Some(id)))))
+                .Manual(_) => {
+                    out.push(plain("Remove Duplicates", .Player(.Unrepeat(id))))
+                    out.push(plain("Remove Unavailable Tracks", .Prune(id)))
+                }
+            }
+            out.push(ruled("Delete Playlist", .Ask(.Delete(id))))
+        }
+        .Queue => out.push(Choice { text: "Clear Queue", msg: .ClearQueue, off: a.player.queue.up_next.is_empty() })
+        .Presets => {
+            let now = a.player.settings.preset
+            if now == "Custom" { out.push(mark("Custom", true, .CloseMenu)) }
+            for p in player.presets() { out.push(mark(p.name.clone(), p.name == now, .Player(.Preset(p.name.clone())))) }
+            let first = true
+            for p in a.player.settings.presets {
+                out.push(Choice { text: p.name.clone(), msg: .Player(.Preset(p.name.clone())), on: p.name == now, rule: first })
+                first = false
+            }
+            out.push(ruled("Save Preset…", .Draft(.Preset)))
+            for p in a.player.settings.presets {
+                if p.name == now {
+                    out.push(plain("Rename Preset…", .Draft(.RenamePreset(now.clone()))))
+                    out.push(plain("Delete Preset", .Player(.DeletePreset(now.clone()))))
+                }
+            }
+        }
+        .Visuals => { for (visual, text, _) in visuals() { out.push(mark(text.clone(), visual == a.player.settings.visual, .Player(.Visual(visual)))) } }
+        .Field(i) => { for f in fields() { out.push(mark(field_name(f), rule_at(a, i) is .Some(r) && r.field == f, .Draft(.Field(i, f)))) } }
+        .Op(i) => {
+            if rule_at(a, i) is .Some(r) {
+                let names = ops(r.field)
+                for n in 0..names.len() { out.push(mark(names[n].clone(), r.op == n, .Draft(.Op(i, n)))) }
+            }
+        }
+        .ListRule(i) => {
+            for l in a.player.library.lists {
+                if a.sheet is .Smart(d) && d.list is .Some(id) && id == l.id { continue }
+                out.push(mark(l.name.clone(), rule_at(a, i) is .Some(r) && r.list is .Some(id) && id == l.id, .Draft(.ListValue(i, l.id))))
+            }
+        }
+        .Unit => {
+            let names: [str; 3] = ["items", "minutes", "hours"]
+            let units: [player.LimitUnit; 3] = [.Items, .Minutes, .Hours]
+            for i in 0..3u64 { out.push(mark(names[i].clone(), a.sheet is .Smart(d) && d.unit == units[i], .Draft(.Unit(units[i])))) }
+        }
+        .By => { for b in limits() { out.push(mark(limit_name(b), a.sheet is .Smart(d) && d.by == b, .Draft(.By(b)))) } }
+    }
+    out
+}
+
+priv fn menu_height(rows: Vec<Choice>) -> f32 {
+    let h: f32 = 10.0
+    for i in 0..rows.len() { h += ITEM + (if rows[i].rule && i > 0 { 9.0 } else { 0.0 }) }
+    h
+}
+
+priv fn menu_room(a: App, rows: Vec<Choice>) -> f32 { std.f32.min(menu_height(rows), a.h - 16.0) }
+
+fn rolled(a: App, rows: Vec<Choice>, to: f32) -> f32 { std.f32.clamp(to, 0.0, menu_height(rows) - menu_room(a, rows)) }
+
+fn open_menu(mut a: App, x: f32, y: f32) {
+    a.drag = .None
+    let l = layout(a)
+    if l.queue is .Some(q) && inside(q, x, y) {
+        a.pane = .Queue
+        if list_spot(a, l, .Queue, x, y) is .Row(i) && queue_item(a, queue_line(a, i)).is_some() {
+            a.queued = .Some(i)
+            a.menu = .Some(menu_at(.Tracks, x, y))
+        } else {
+            a.menu = .Some(menu_at(.Queue, x, y))
+        }
+        return
+    }
+    if pane_rect(l, .Side) is .Some(s) && inside(s, x, y) {
+        if list_spot(a, l, .Side, x, y) is .Row(i) && side_source(a, i) is .List(id) { a.menu = .Some(menu_at(.List(id), x, y)) }
+        return
+    }
+    if l.table is .Some(t) && inside(t, x, y) {
+        let row = match table_spot(a, l, x, y) { .Row(i) => i, .Star { row, .. } => row, _ => return }
+        a.pane = .Table
+        if !(a.picked.marks.get_cloned(row) ?? false) { pick_only(mut a, row) }
+        a.menu = .Some(menu_at(.Tracks, x, y))
+    }
+}
+
+fn open_menu_here(mut a: App) {
+    let l = layout(a)
+    let .Some(r) = pane_rect(l, a.pane) else { return }
+    let row = if a.pane is .Queue { a.queued ?? 0 } else { a.picked.cursor }
+    let y = std.f32.clamp(row.to_f32() * ROW - offset(a, l, a.pane) + ROW, 0.0, r.h)
+    open_menu(mut a, r.x + 60.0, r.y + std.f32.max(1.0, y - ROW / 2.0))
+}
+
+fn menu_key(mut a: App, key: ui.KeyIn) -> Option<u64> {
+    let .Some(m) = a.menu else { return .None }
+    let rows = choices(a, m)
+    if rows.is_empty() { return .None }
+    let last = rows.len() - 1
+    match key {
+        .Down => { m.pick = .Some(if m.pick is .Some(i) && i < last { i + 1 } else { 0 }) }
+        .Up => { m.pick = .Some(if m.pick is .Some(i) && i > 0 { i - 1 } else { last }) }
+        .Home => { m.pick = .Some(0) }
+        .End => { m.pick = .Some(last) }
+        .Right => { if m.pick is .Some(i) && rows[i].more { return .Some(i) } }
+        .Left => { if m.kind is .AddTo | .Rating { m.kind = .Tracks; m.pick = .Some(0) } }
+        .Enter | .Space => return m.pick
+        _ => ()
+    }
+    if m.pick is .Some(i) {
+        let below: f32 = 0.0
+        for n in 0..i + 1 { below += ITEM + (if rows[n].rule && n > 0 { 9.0 } else { 0.0 }) }
+        m.roll = rolled(a, rows, std.f32.clamp(m.roll, below - (menu_room(a, rows) - 10.0), below - ITEM))
+    }
+    a.menu = .Some(m)
+    .None
+}
+
+fn menu(mut v: ui.View<Msg>, a: App, k: Look) {
+    let .Some(m) = a.menu else { return }
+    let rows = choices(a, m)
+    let w: f32 = 232.0
+    let h = menu_room(a, rows)
+    let long = menu_height(rows)
+    let roll = rolled(a, rows, m.roll)
+    let x = std.f32.clamp(m.x, 8.0, std.f32.max(8.0, a.w - w - 8.0))
+    let y = std.f32.clamp(m.y, 8.0, std.f32.max(8.0, a.h - h - 8.0))
+    v.stack("menu", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        for key in [ui.KeyIn.Up, .Down, .Home, .End, .Left, .Right, .Enter, .Space] { v.key(key, ui.Mods {}, .MenuKey(key)) }
+        v.key(.Escape, ui.Mods {}, .CloseMenu)
+        let clear = v.style(ui.Style { color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()) })
+        v.button_box("away", "Close menu", .Fill, .Fill, clear, .CloseMenu)
+        v.decorative()
+        v.on_input(|move e| {
+            match move e.kind {
+                .Down { button: .Right, .. } => .Send(.Menu { x: e.x, y: e.y })
+                .Wheel { dy, .. } => .Send(.Roll(dy))
+                _ => .Pass
+            }
+        })
+        v.col("at", pad(box(x, y, 0.0, 0.0))) { mut v =>
+            let sheet = v.style(sheet_style(k, 9.0))
+            v.stack("sheet", ui.Box { w: .Fixed(w), h: .Fixed(h), style: sheet, pad: ui.Insets.xy(5.0, 5.0) }) { mut v => v.list("list", ui.Box.fixed(w - 10.0, h - 10.0), rolling(roll)) { mut v => v.col("all", ui.Box.fixed(w - 10.0, long - 10.0)) { mut v =>
+                for i in 0..rows.len() {
+                    let c = rows[i]
+                    if c.rule && i > 0 {
+                        v.row_ix(1000 + i, ui.Box { h: .Fixed(9.0) }) { mut v => fill(mut v, ui.Rect.new(8.0, 4.0, w - 26.0, 1.0), k.over(sheet_color(k), k.ink, 0.12)) }
+                    }
+                    let hot = m.pick is .Some(p) && p == i
+                    v.stack_ix(i, ui.Box { h: .Fixed(ITEM) }) { mut v =>
+                        if hot && !c.off { fill(mut v, ui.Rect.new(0.0, 0.0, w - 10.0, ITEM), k.sel, 5.0) }
+                        let ink = if c.off { k.ink2 } else if hot { k.selink } else { k.ink }
+                        if c.on { write(mut v, "✓", ui.Rect.new(7.0, 0.0, 14.0, ITEM), face(11.0), ink) }
+                        write_in(mut v, a, c.text, ui.Rect.new(23.0, 0.0, w - 52.0, ITEM), face(13.0), ink)
+                        if c.more { write(mut v, "›", ui.Rect.new(w - 30.0, -1.0, 12.0, ITEM), face(14.0), ink) }
+                        let st = v.style(ghost(5.0))
+                        v.button_box("choose", c.text, .Fill, .Fixed(ITEM), st, .Choose(i))
+                        v.describe(if c.on { ui.CHECKED } else if c.off { ui.DISABLED } else { 0u8 }, "")
+                        v.on_input(|move e| {
+                            match move e.kind {
+                                .Move => if hot { .Pass } else { .Send(.Highlight(i)) }
+                                .Wheel { dy, .. } => .Send(.Roll(dy))
+                                _ => .Pass
+                            }
+                        })
+                    }
+                }
+            } }
+            thumb(mut v, k, w - 14.0, h - 10.0, long - 10.0, roll) }
+        }
+    }
+}
+
+fn sheet_color(k: Look) -> ui.Color { if k.dark { ui.Color.from_rgb(0x161a24, 1.0) } else { ui.Color.from_rgb(0xffffff, 1.0) } }
+
+fn sheet_style(k: Look, radius: f32) -> ui.Style {
+    ui.Style {
+        bg: .Some(sheet_color(k)), radius, border_w: 1.0
+        border: .Some(ui.Color.over_srgb(sheet_color(k), if k.dark { ui.Color.from_rgb(0xbecdff, 1.0) } else { ui.Color.from_rgb(0x101828, 1.0) }, if k.dark { 0.2 } else { 0.16 }))
+        shadow_blur: 28.0, shadow_dy: 12.0, shadow_alpha: if k.dark { 0.6 } else { 0.24 }
+    }
+}

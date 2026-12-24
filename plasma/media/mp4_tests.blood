@@ -1,0 +1,106 @@
+namespace media
+
+priv fn begin_box(mut b: std.bytes.Bytes, key: str) -> u64 {
+    let at = b.len()
+    b.push_u32_be(0)
+    b.push_str(key)
+    at
+}
+
+priv fn end_box(mut b: std.bytes.Bytes, at: u64) {
+    let size = b.len() - at
+    b.put_u32_be(at, size.to_u32())
+}
+
+priv fn words(mut b: std.bytes.Bytes, key: str, values: [u32]) {
+    let at = begin_box(mut b, key)
+    for n in values { b.push_u32_be(n) }
+    end_box(mut b, at)
+}
+
+priv fn tiny_movie(smpb: bool) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    words(mut b, "mdat", [0x12345678,0xaabbccdd])
+    let moov = begin_box(mut b, "moov")
+    words(mut b, "mvhd", [0,0,0,44100,1856])
+    let track = begin_box(mut b, "trak")
+    let edits = begin_box(mut b, "edts")
+    words(mut b, "elst", [0,1,1856,128,65536])
+    end_box(mut b, edits)
+    let mdia = begin_box(mut b, "mdia")
+    words(mut b, "mdhd", [0,0,0,44100,2048])
+    let handler = begin_box(mut b, "hdlr")
+    b.push_u64_be(0)
+    b.push_str("soun")
+    end_box(mut b, handler)
+    let minf = begin_box(mut b, "minf")
+    let stbl = begin_box(mut b, "stbl")
+    let stsd = begin_box(mut b, "stsd")
+    b.push_u64_be(1)
+    let entry = begin_box(mut b, "mp4a")
+    b.resize(entry + 24, 0)
+    b.push_u16_be(2)
+    b.push_u16_be(16)
+    b.push_u32_be(0)
+    b.push_u32_be(44100 << 16)
+    let esds = begin_box(mut b, "esds")
+    b.push_u32_be(0)
+    b.push_bytes([3,22,0,1,0,4,17,64,21])
+    b.resize(b.len() + 11, 0)
+    b.push_bytes([5,2,18,16])
+    end_box(mut b, esds)
+    end_box(mut b, entry)
+    end_box(mut b, stsd)
+    words(mut b, "stts", [0,1,2,1024])
+    words(mut b, "stsc", [0,1,1,1,1])
+    words(mut b, "stsz", [0,0,2,2,3])
+    words(mut b, "co64", [0,2,0,8,0,13])
+    end_box(mut b, stbl)
+    end_box(mut b, minf)
+    end_box(mut b, mdia)
+    end_box(mut b, track)
+    let meta = begin_box(mut b, "meta")
+    b.push_u32_be(0)
+    let list = begin_box(mut b, "ilst")
+    let covr = begin_box(mut b, "covr")
+    words(mut b, "data", [13,0,0xffd8ffd9])
+    end_box(mut b, covr)
+    if smpb {
+        let item = begin_box(mut b, "----")
+        let name = begin_box(mut b, "name")
+        b.push_u32_be(0)
+        b.push_str("iTunSMPB")
+        end_box(mut b, name)
+        let data = begin_box(mut b, "data")
+        b.push_u64_be(0)
+        b.push_str(" 00000000 00000100 00000040 00000000000006c0")
+        end_box(mut b, data)
+        end_box(mut b, item)
+    }
+    end_box(mut b, list)
+    end_box(mut b, meta)
+    end_box(mut b, moov)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+test "AAC follows co64 offsets, distinguishes cover art from video and uses the edit duration" {
+    let b = tiny_movie(false)
+    let info = probe_bytes(b)?
+    assert !info.video && info.kind == .Aac && info.frames == 1856
+    let .Some(cover) = info.cover else { fail bad("Missing artwork") }
+    assert cover.mime == "image/jpeg" && cover.span == Span { at: b.len() - 4, len: 4 }
+    let d = open_bytes(b)?
+    let .Some(stream) = d.info else { fail bad("Missing AAC") }
+    assert stream.trim == 128 && stream.frames == 1856 && stream.config == [18u8,16]
+    let .Packets(ps) = d.pull(b"")? else { fail bad("Missing samples") }
+    assert ps.len() == 2 && ps[0].span == Span { at: 8, len: 2 }
+    assert ps[1].span == Span { at: 13, len: 3 } && ps[1].at == 896
+}
+
+test "iTunSMPB replaces edit priming without subtracting the delay twice" {
+    let b = tiny_movie(true)
+    let d = open_bytes(b)?
+    let .Some(stream) = d.info else { fail bad("Missing AAC") }
+    assert stream.trim == 256 && stream.frames == 1728
+    assert probe_bytes(b)?.frames == 1728
+}

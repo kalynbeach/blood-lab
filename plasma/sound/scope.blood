@@ -1,0 +1,160 @@
+namespace sound
+
+priv const GRID: f64 = 15.0
+priv const PERIOD_TICKS: f64 = 94248.0
+
+pub struct Scope {
+    pub bands: Vec<f32>
+    pub step: f32 = 0.0
+    pub wave: Vec<f32>
+    pub level: f32 = 0.0
+    pub bass: f32 = 0.0
+    pub mid: f32 = 0.0
+    pub high: f32 = 0.0
+    pub clock: f32 = 0.0
+    pub still: bool = true
+    priv ticks: f64 = 0.0
+    priv window: Vec<f32>
+    priv re: Vec<f32>
+    priv im: Vec<f32>
+    priv edges: Vec<u64>
+}
+
+pub fn Scope.new() -> Scope {
+    let edges = Vec.new<u64>()
+    for i in 0..=BANDS {
+        let hz = 20.0 * std.f64.pow(1000.0, i.to_f64() / BANDS.to_f64())
+        edges.push(std.f64.ceil(hz * WINDOW.to_f64() / RATE.to_f64()).to_u64())
+    }
+    Scope {
+        bands: Vec.filled(ROWS * BANDS, 0.0f32)
+        wave: Vec.filled(WAVE, 0.0f32)
+        window: audio.hann_window(WINDOW)
+        re: Vec.filled(WINDOW, 0.0f32)
+        im: Vec.filled(WINDOW, 0.0f32)
+        edges
+    }
+}
+
+priv fn decay(x: f32, factor: f32) -> f32 {
+    let y = x * factor
+    if std.f32.abs(y) < 0.0001 { 0.0 } else { y }
+}
+
+priv fn Scope.settle(mut s: Scope, dt: f32) {
+    if s.still { return }
+    let fade = std.f32.exp(-dt * 10.0)
+    s.level = decay(s.level, fade)
+    s.bass = decay(s.bass, fade)
+    s.mid = decay(s.mid, fade)
+    s.high = decay(s.high, fade)
+    s.still = s.level == 0.0 && s.bass == 0.0 && s.mid == 0.0 && s.high == 0.0
+    for x in mut s.bands {
+        x = decay(x, fade)
+        if x != 0.0 { s.still = false }
+    }
+    for x in mut s.wave {
+        x = decay(x, fade)
+        if x != 0.0 { s.still = false }
+    }
+}
+
+priv fn Scope.capture(mut s: Scope, lr: [f32]) -> f32 {
+    let count = std.num.min(lr.len() / 2, WINDOW)
+    let first = lr.len() / 2 - count
+    let pad = WINDOW - count
+    let left = 0.0f32
+    let right = 0.0f32
+    for i in 0..pad {
+        s.re[i] = 0.0
+        s.im[i] = 0.0
+    }
+    for i in 0..count {
+        let j = 2 * (first + i)
+        let l = lr[j]
+        let r = lr[j + 1]
+        s.re[pad + i] = if std.f32.is_finite(l) { std.f32.clamp(l, -1.0, 1.0) } else { 0.0 }
+        s.im[pad + i] = if std.f32.is_finite(r) { std.f32.clamp(r, -1.0, 1.0) } else { 0.0 }
+        left += s.re[pad + i] * s.re[pad + i]
+        right += s.im[pad + i] * s.im[pad + i]
+    }
+    if left >= right { trace(mut s.wave, s.re) } else { trace(mut s.wave, s.im) }
+    for i in 0..WINDOW {
+        s.re[i] *= s.window[i]
+        s.im[i] *= s.window[i]
+    }
+    audio.fft_radix2_inplace(mut s.re, mut s.im, WINDOW)
+    std.f32.min(1.0, 2.5 * std.f32.sqrt((left + right) / (2.0 * WINDOW.to_f32())))
+}
+
+priv fn trace(mut wave: [f32], signal: [f32]) {
+    let last = WINDOW - WAVE * 4
+    let start = last
+    while start > 0 && !(signal[start] <= 0.0 && signal[start + 1] > 0.0) { start -= 1 }
+    let fraction = 0.0f32
+    if signal[start] <= 0.0 && signal[start + 1] > 0.0 {
+        fraction = -signal[start] / (signal[start + 1] - signal[start])
+    } else {
+        start = last
+    }
+    for i in 0..WAVE {
+        let j = start + i * 4
+        wave[i] = signal[j] * (1.0 - fraction) + signal[j + 1] * fraction
+    }
+}
+
+priv fn Scope.magnitude(s: Scope, band: u64) -> f32 {
+    let power = 0.0f32
+    for k in s.edges[band]..s.edges[band + 1] {
+        let j = WINDOW - k
+        power += s.re[k] * s.re[k] + s.im[k] * s.im[k] + s.re[j] * s.re[j] + s.im[j] * s.im[j]
+    }
+    let amplitude = 0.25 * WINDOW.to_f32()
+    let mean = power / (3.0 * amplitude * amplitude)
+    let db = 10.0 * std.f32.log10(std.f32.max(1.0e-10, mean))
+    let tilt = band.to_f32() - 7.5
+    std.f32.clamp((db + tilt + 64.0) / 64.0, 0.0, 1.0)
+}
+
+priv fn mean(bands: [f32], start: u64, end: u64) -> f32 {
+    let sum = 0.0f32
+    for i in start..end { sum += bands[i] }
+    sum / (end - start).to_f32()
+}
+
+priv fn Scope.history(mut s: Scope, dt: f32) {
+    let next = s.ticks + dt.to_f64() * GRID
+    let crossed = (std.f64.floor(next) - std.f64.floor(s.ticks)).to_u64()
+    let rows = std.num.min(ROWS - 1, crossed)
+    s.ticks = next - PERIOD_TICKS * std.f64.floor(next / PERIOD_TICKS)
+    s.clock = (s.ticks / GRID).to_f32()
+    s.step = (s.ticks - std.f64.floor(s.ticks)).to_f32()
+    if rows > 0 {
+        std.slice.copy_within(mut s.bands, (rows + 1) * BANDS, BANDS, (ROWS - 1 - rows) * BANDS)
+    }
+    for i in 0..BANDS {
+        let old = s.bands[i]
+        let target = s.magnitude(i)
+        let speed = if target > old { 50.0f32 } else { 5.0f32 }
+        for r in 0..rows {
+            let at = dt - (r.to_f32() + s.step) / GRID.to_f32()
+            s.bands[(r + 1) * BANDS + i] = target + (old - target) * std.f32.exp(-speed * std.f32.max(0.0, at))
+        }
+        s.bands[i] = target + (old - target) * std.f32.exp(-speed * dt)
+    }
+    s.bass = mean(s.bands, 0, 5)
+    s.mid = mean(s.bands, 5, 11)
+    s.high = mean(s.bands, 11, BANDS)
+}
+
+pub fn Scope.observe(mut s: Scope, lr: [f32], playing: bool, dt: f32) {
+    let delta = if std.f32.is_finite(dt) { std.f32.max(0.0, dt) } else { 0.0f32 }
+    if !playing {
+        s.settle(delta)
+        return
+    }
+    s.still = false
+    let level = s.capture(lr)
+    s.level = level + (s.level - level) * std.f32.exp(-delta * 10.0)
+    s.history(delta)
+}

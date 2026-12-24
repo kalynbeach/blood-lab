@@ -1,0 +1,145 @@
+namespace mac
+
+extern service Metal {
+    fn open(msl: [u8]) -> u64 = "plasma_mac_light_open"
+    fn close(light: u64) = "plasma_mac_light_close"
+    fn watch(light: u64, host: u64) = "plasma_mac_light_watch"
+    fn size(light: u64, w: u32, h: u32) -> u64 = "plasma_mac_light_size"
+    fn draw(light: u64, frame: [u8], params: [u8]) -> bool = "plasma_mac_light_draw"
+}
+
+extern service Shell {
+    fn prepare() -> bool = "plasma_mac_prepare"
+    fn attach(host: u64) -> i64 = "plasma_mac_attach"
+    fn detach() = "plasma_mac_detach"
+    fn menu(bits: u64) = "plasma_mac_menu"
+    fn choose(item: i64) -> bool = "plasma_mac_choose"
+    fn right_click(host: u64, x: f32, y: f32) -> bool = "plasma_mac_right_click"
+    fn font(mut out: [u8]) -> u64 = "plasma_mac_font"
+    fn menu_text(mut out: [u8]) -> u64 = "plasma_mac_menu_text"
+    fn frame(host: u64, mut out: [f32]) -> bool = "plasma_mac_frame"
+    fn limit(host: u64, width: f32) = "plasma_mac_limit"
+    fn fit(host: u64, mut frame: [f32], placed: bool) = "plasma_mac_fit"
+    fn origin(host: u64, x: f32, y: f32) = "plasma_mac_origin"
+    fn open(path: [u8]) -> bool = "plasma_mac_open"
+    fn breathe(ms: u32) = "plasma_mac_breathe"
+    fn full(host: u64) -> bool = "plasma_mac_full"
+    fn pick(host: u64, folder: bool, root: i64) = "plasma_mac_pick"
+    fn ask(title: [u8], body: [u8], yes: [u8], no: [u8]) -> bool = "plasma_mac_ask"
+    fn forward() = "plasma_mac_forward"
+    fn tell(host: u64, title: [u8], body: [u8]) = "plasma_mac_tell"
+    fn reveal(path: [u8]) = "plasma_mac_reveal"
+    fn media() = "plasma_mac_media"
+    fn playing(text: [u8], position_ms: u64, duration_ms: u64, state: i32, video: bool) = "plasma_mac_playing"
+    fn playing_art(rgba: [u8], w: u32, h: u32) = "plasma_mac_playing_art"
+    fn peek(mut number: [i64]) -> i32 = "plasma_mac_peek"
+    fn take(mut out: [u8]) -> u64 = "plasma_mac_take"
+}
+
+shareable extern service Bell {
+    fn bell(host: u64) = "plasma_mac_bell"
+    fn ring() = "plasma_mac_ring"
+}
+
+shareable extern service Disk {
+    fn mark(path: [u8], mut out: [u8]) -> u64 = "plasma_mac_mark"
+    fn find(key: [u8], mut out: [u8]) -> u64 = "plasma_mac_find"
+    fn picture(bytes: [u8], side: u32, mut out: [u8], mut size: [u32]) -> u64 = "plasma_mac_picture"
+    fn png(bgra: [u8], w: u32, h: u32, path: [u8]) -> bool = "plasma_mac_png"
+}
+
+extern service FilmHost {
+    fn now_ns() -> u64 = "plasma_mac_video_host_ns"
+    fn open(path: [u8]) -> u64 = "plasma_mac_video_open"
+    fn close(video: u64) = "plasma_mac_video_close"
+    fn state(video: u64) -> i32 = "plasma_mac_video_state"
+    fn size(video: u64) -> u64 = "plasma_mac_video_size"
+    fn play(video: u64, item_ns: i64, host_ns: u64) -> i32 = "plasma_mac_video_play"
+    fn pause(video: u64) -> i32 = "plasma_mac_video_pause"
+    fn seek(video: u64, item_ns: i64, tolerance_ns: i64) -> i32 = "plasma_mac_video_seek"
+    fn position_ns(video: u64, host_ns: u64) -> i64 = "plasma_mac_video_position_ns"
+    fn frame(video: u64, host_ns: u64, mut shown_ns: [i64]) -> u64 = "plasma_mac_video_frame"
+}
+
+@derive(Copy, Eq)
+enum Item {
+    AddFolder, AddFiles, NewPlaylist, NewSmart, TrackInfo, Find
+    Play, Stop, StopAfter, Next, Previous
+    Shuffle, RepeatOff, RepeatAll, RepeatOne, Crossfade
+    Louder, Quieter, Mute
+    Library, Compact, Stage
+    Browser, Queue, Equalizer, Playing, FullScreen
+}
+
+const ITEMS: [Item; 27] = [
+    .AddFolder, .AddFiles, .NewPlaylist, .NewSmart, .TrackInfo, .Find
+    .Play, .Stop, .StopAfter, .Next, .Previous
+    .Shuffle, .RepeatOff, .RepeatAll, .RepeatOne, .Crossfade
+    .Louder, .Quieter, .Mute
+    .Library, .Compact, .Stage
+    .Browser, .Queue, .Equalizer, .Playing, .FullScreen
+]
+
+@derive(Copy, Eq)
+struct Look { dark: bool = true, reduced: bool = false }
+
+enum Mail {
+    Menu(Item)
+    Picked { root: Option<player.RootId>, paths: Vec<str> }
+    Dropped(Vec<str>)
+    Opened(Vec<str>)
+    Look(Look)
+    Shown(bool)
+    Player(player.Msg)
+    Volumes
+    Full(bool)
+    Point { x: f32, y: f32 }
+}
+
+fn Look.read(bits: i64) -> Look { Look { dark: bits & 1 != 0, reduced: bits & 2 != 0 } }
+
+priv fn media_key(number: i64) -> Option<player.Msg> {
+    match number {
+        1 => .Some(.Toggle)
+        2 => .Some(.Play)
+        3 => .Some(.Pause)
+        4 => .Some(.Stop)
+        5 => .Some(.Next)
+        6 => .Some(.Previous)
+        _ => .None
+    }
+}
+
+fn Mail.read(kind: i32, number: i64, text: str) -> Option<Mail> {
+    let paths: Vec<str> = if text.is_empty() { [] } else { text.split("\0") }
+    match kind {
+        1 => if number >= 1 && number.to_u64() <= ITEMS.len() { .Some(.Menu(ITEMS[number.to_u64() - 1])) } else { .None }
+        2 => .Some(.Picked { root: if number == 0 { .None } else { .Some(player.RootId { raw: number.to_u64() }) }, paths })
+        3 => .Some(.Dropped(paths))
+        4 => .Some(.Opened(paths))
+        5 => .Some(.Look(Look.read(number)))
+        6 => .Some(.Shown(number != 0))
+        7 => if media_key(number) is .Some(m) { .Some(.Player(m.clone())) } else { .None }
+        8 => .Some(.Player(.Seek(std.num.max(number, 0).to_u64())))
+        9 => .Some(.Volumes)
+        10 => .Some(.Full(number != 0))
+        11 => .Some(.Point { x: (number >> 32).to_f32(), y: (number & 0xffff_ffff).to_f32() })
+        _ => .None
+    }
+}
+
+fn mail() -> Vec<Mail> needs { Shell } {
+    let all: Vec<Mail> = []
+    let head: [i64; 2] = [0; 2]
+    loop {
+        let kind = Shell.peek(mut head)
+        if kind == 0 { break all }
+        let text = std.bytes.Bytes.zeroed(head[1].to_u64())
+        let n = Shell.take(mut text.slice_mut(0, head[1].to_u64()))
+        if Mail.read(kind, head[0], std.text.from_utf8_lossy(text.view_of()[..n])) is .Some(m) { all.push(m.clone()) }
+    }
+}
+
+
+bundle Paint = { Metal, Shell, FilmHost, ui.WindowHost, ui.MacUnsafeHost }
+bundle Hosts = { mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.sys.Fs, std.sys.Clock }

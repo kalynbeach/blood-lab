@@ -1,0 +1,272 @@
+namespace panel
+
+priv fn sizes() -> [(f32, f32); 9] { [(480.0, 320.0), (620.0, 480.0), (760.0, 520.0), (820.0, 560.0), (899.0, 640.0), (1099.0, 700.0), (1180.0, 760.0), (1600.0, 1000.0), (2560.0, 1440.0)] }
+
+priv fn overlap(a: light.Rect, b: light.Rect) -> bool {
+    a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5
+}
+
+priv fn full(a: App, m: player.Mode, eq: bool, queue: bool) -> App {
+    let b = a.clone()
+    let s = b.player.settings.clone()
+    s.library_eq = eq
+    s.library_queue = queue
+    s.stage_eq = eq
+    s.stage_queue = queue
+    s.compact_eq = eq
+    s.compact_list = queue
+    s.mode = m
+    b.player.settings = s
+    b
+}
+
+test "nothing overlaps or leaves the window, and a scene stays inside the light's limits, at every size" {
+    let base = demo.app()
+    base.player.notice = .Some(.Halted)
+    for (w, h) in sizes() {
+        for m in [player.Mode.Library, .Compact, .Stage] {
+            for eq in [false, true] {
+                for q in [false, true] {
+                    let a = full(base, m, eq, q)
+                    if m == .Library && w < 760.0 { continue }
+                    a.w = if m == .Compact { std.f32.min(w - 140.0, 440.0) } else { w }
+                    a.h = if m == .Compact { compact_height(a) } else { h }
+                    if m == .Stage { a.player.back = .Some(.Library) }
+                    let l = layout(a)
+                    for i in 0..l.controls.len() {
+                        let c = l.controls[i]
+                        assert c.x - c.r >= 0.0 && c.x + c.r <= a.w && c.y - c.r >= 0.0 && c.y + c.r <= a.h
+                        for j in 0..i {
+                            let o = l.controls[j]
+                            assert (c.x - o.x).abs() + 0.5 >= std.f32.min(c.r + o.r, 26.0) || (c.y - o.y).abs() + 0.5 >= std.f32.min(c.r + o.r, 26.0)
+                        }
+                    }
+                    let parts: Vec<light.Rect> = []
+                    for part in [l.side, l.browser, l.table, l.eq, l.queue] { if part is .Some(r) { parts.push(r) } }
+                    parts.push(l.modes)
+                    assert l.seek.w > 60.0 && l.volume.w >= 60.0
+                    if m == .Stage {
+                        parts.push(l.banner)
+                        if l.title is .Some(r) { parts.push(r) }
+                    }
+                    for i in 0..parts.len() {
+                        let p = parts[i]
+                        assert p.x >= 0.0 && p.y >= 0.0 && p.x + p.w <= a.w + 0.5 && p.y + p.h <= a.h + 0.5 && p.w > 0.0 && p.h > 0.0
+                        for j in 0..i { assert !overlap(p, parts[j]) }
+                    }
+                    let s = scene(a)
+                    assert s.panels.len() <= 5 && s.dials.len() <= 4 && s.icons.len() <= 20
+                    assert light.params(s, demo.sounding()).len() > 0
+                }
+            }
+        }
+    }
+}
+
+test "every view draws at its own size and at the smallest, in both themes, with a name on every control" {
+    for name in demo.views() {
+        for theme in [player.Theme.Dark, .Light] {
+            for small in [false, true] {
+                let a = demo.show(name)
+                a.player.settings.theme = theme
+                if small && mode(a) != .Compact { a.w = 760.0; a.h = 520.0 }
+                let b = bench(a)
+                let controls: u64 = 0
+                for n in b.named() {
+                    if !(n.role is .Button | .TextField | .Switch) { continue }
+                    controls += 1
+                    assert !n.name.trim().is_empty()
+                }
+                assert controls >= 2 || name == "stage-rest"
+                assert !moving(b.rig.a)
+            }
+        }
+    }
+}
+
+test "an empty library offers a folder, and a folder that needs permission offers to reconnect" {
+    let a = demo.fresh()
+    a.platform = .Web
+    let b = bench(a)
+    assert b.press("Choose Music Folder…")
+    assert b.rig.out.len() == 1 && b.rig.out[0] is .ChooseFolder
+    let r = bench(demo.show("reconnect"))
+    r.rig.out.clear()
+    assert r.press("Reconnect Folder")
+    let asked = false
+    for c in r.rig.out { if c is .Reconnect(_) { asked = true } }
+    assert asked
+}
+
+test "an ease lands exactly and then stops asking for frames" {
+    let e = Ease {}
+    e.toward(10.0, 1.0, 16.0, false)
+    assert e.value(10.0) == 0.0 && e.moving(10.1)
+    let half = e.value(10.05)
+    e.toward(10.05, 0.0, 16.0, false)
+    assert (e.value(10.05) - half).abs() < 0.0001
+    assert e.value(12.0) == 0.0 && !e.moving(12.0)
+}
+
+test "durations, dates and numbers read back as they were written" {
+    assert duration("3:30") == .Some(210u64) && duration("1:02:03") == .Some(3723u64) && duration("3:").is_none() && duration("x").is_none()
+    assert number(" 42 ") == .Some(42u64) && number("").is_none() && number("-1").is_none()
+    assert clock(0) == "0:00" && clock(59) == "0:59" && clock(3600) == "1:00:00"
+    assert grouped(1234567) == "1,234,567" && tracks(1) == "1 track" && tracks(1000) == "1,000 tracks"
+}
+
+test "editing the rules of a smart playlist keeps every rule it had" {
+    let a = demo.app()
+    let kept: u64 = 0
+    for list in a.player.library.lists.clone() {
+        if list.body is .Smart(s) {
+            demo.tell(mut a, .Draft(.Smart(.Some(list.id))))
+            if a.sheet is .Smart(d) && smart_of(d) is .Some(back) && back.rules.len() == s.rules.len() && back.all == s.all && back.live == s.live && player.matching(a.player, back) == player.matching(a.player, s) { kept += 1 }
+            demo.tell(mut a, .Cancel)
+        }
+    }
+    assert kept == 4
+}
+
+test "a finished import says so for six seconds, but stays when files were skipped" {
+    for (unread, gone) in [(0u64, true), (3u64, false)] {
+        let b = bench(demo.app())
+        b.key(UP)
+        b.rig.a.player.notice = .Some(.Added { tracks: 5, unread })
+        b.key(DOWN)
+        b.wait(5.0)
+        assert b.rig.a.player.notice.is_some()
+        b.wait(1.5)
+        assert b.rig.a.player.notice.is_none() == gone
+    }
+}
+
+test "a saved library is listed and counted as soon as it is opened" {
+    let was = demo.app()
+    let a = App { now: 1.0 }
+    install(mut a, player.load(player.save(was.player))?)
+    assert a.rows == was.rows && a.counts == was.counts && a.total == was.total && a.rows.len() > 20
+}
+
+test "a menu or a sheet too tall for the window stays inside it and scrolls to its last row" {
+    let a = demo.app()
+    for i in 0..40u64 { demo.tell(mut a, .Player(.NewList { name: "Crate ${i + 1}", tracks: [] })) }
+    a.w = 760.0
+    a.h = 520.0
+    let b = bench(a)
+    demo.tell(mut b.rig.a, .Open(menu_at(.AddTo, 300.0, 300.0)))
+    b.scene.invalidate()
+    b.wait(0.1)
+    b.key(UP)
+    let last = b.at("Crate 40")
+    assert last.y > 8.0 && last.y + last.h <= 512.0
+    b.wheel(last.x + 20.0, last.y + 10.0, -5000.0)
+    let first = b.at("New Playlist…")
+    assert first.y >= 8.0 && first.y < 20.0
+    b.key(ESCAPE)
+    demo.tell(mut b.rig.a, .Draft(.Smart(.None)))
+    for i in 0..15u64 { demo.tell(mut b.rig.a, .Draft(.Add(i))) }
+    b.scene.invalidate()
+    b.wait(0.1)
+    let save = b.at("Save")
+    assert save.y + save.h <= 512.0
+    let live = b.at("Live updating")
+    assert live.y > save.y
+    let name = b.at("Name")
+    b.click(name.x + 20.0, name.y + 10.0)
+    for _ in 0..90u64 {
+        b.key(9)
+        for n in b.named() { if n.name == "Live updating" && n.id == b.scene.focused() { live = b.at("Live updating") } }
+    }
+    assert live.y + live.h <= save.y && live.y > 300.0
+    b.wheel(name.x + 20.0, 300.0, -5000.0)
+    assert (b.at("Name").y - name.y).abs() < 1.0
+    b.wheel(name.x + 20.0, 300.0, 5000.0)
+    assert b.at("Live updating").y + live.h <= save.y
+}
+
+test "a short sheet is walked both ways, and a choice hands focus back to its picker" {
+    let a = demo.app()
+    a.w = 480.0
+    a.h = 320.0
+    let b = bench(a)
+    demo.tell(mut b.rig.a, .Draft(.Smart(.None)))
+    for i in 0..7u64 { demo.tell(mut b.rig.a, .Draft(.Add(i))) }
+    demo.tell(mut b.rig.a, .Draft(.Limited(true)))
+    demo.tell(mut b.rig.a, .Draft(.Name("Low tide")))
+    for i in 0..8u64 { demo.tell(mut b.rig.a, .Draft(.Value(i, "a"))) }
+    b.scene.invalidate()
+    b.wait(0.1)
+    assert b.press("Artist")
+    b.key(DOWN)
+    b.key(ENTER)
+    b.wait(0.1)
+    assert b.rig.a.menu.is_none() && b.scene.focused() == ui.key("plasma").child("sheet").child("at").child("body").child("roll").child("part").child("page").index(0).child("field").child("pick")
+    let back = ui.Mods { shift: true }
+    for _ in 0..60u64 { if b.focused() != "Cancel" { b.key(9) } }
+    b.key(9, back)
+    assert b.focused() == "Live updating"
+    let by = b.at("random")
+    assert by.x + by.w <= 472.0
+    b.key(9)
+    b.key(9)
+    assert b.focused() == "Save"
+    b.key(9)
+    assert first_control(b.rig.a) is .Some(id) && b.scene.focused() == id && b.at("Name").y > 40.0
+    b.key(9, back)
+    assert b.focused() == "Save"
+    b.key(ESCAPE)
+    b.wait(0.1)
+    b.keys(",", ui.Mods { cmd: true })
+    b.wait(0.1)
+    assert b.focused() == "Done"
+    b.key(9)
+    assert b.focused() == "System"
+    b.key(9, back)
+    assert b.focused() == "Done"
+}
+
+test "a video in Stage hides its controls without being asked, and a sheet still shows over it" {
+    let a = demo.show("stage-video")
+    demo.tell(mut a, .Player(.Mode(.Library)))
+    let b = bench(a)
+    b.keys("#", ui.Mods { shift: true })
+    b.wait(2.6)
+    for _ in 0..60u64 { b.wait(0.017) }
+    assert curtain(b.rig.a) == 0.0 && !b.has("Pause")
+    b.keys(",", ui.Mods { cmd: true })
+    b.wait(0.1)
+    assert b.has("Done") && !b.has("Pause")
+}
+
+test "reduced motion holds the light still and steps the playhead once a second" {
+    let a = demo.app()
+    a.player.position_ms = 12750
+    assert stirring(a) && position_ms(a) == 12750
+    a.reduced = true
+    assert !stirring(a) && position_ms(a) == 12000
+}
+
+test "an open smart playlist and its count keep up as songs are heard and skipped" {
+    let a = demo.app()
+    let never = a.player.library.lists.find { l => l.name == "Never Played" } ?? fail std.NotFound {}
+    choose_source(mut a, .List(never.id))
+    let was = a.rows.len()
+    let first = a.rows[0].track
+    demo.tell(mut a, .Player(.Start { source: a.source, rows: a.rows.clone(), at: 0 }))
+    demo.tell(mut a, .Player(.Host(.Loaded { track: first, duration_ms: 100000 })))
+    demo.tell(mut a, .Player(.Host(.Position { track: first, ms: 79000, heard_ms: 79000 })))
+    assert a.rows.len() == was && a.total == was
+    demo.tell(mut a, .Player(.Host(.Position { track: first, ms: 80000, heard_ms: 80000 })))
+    assert a.rows.len() == was - 1 && a.total == was - 1
+    assert !a.rows.any { r => r.track == first }
+    let least = player.Smart { rules: [.Number { field: .Skips, op: .Is(0) }] }
+    demo.tell(mut a, .Player(.NewSmart { name: "Never Skipped", smart: least }))
+    let kept = a.counts[a.counts.len() - 1]
+    demo.tell(mut a, .Player(.Start { source: .Music, rows: demo.app().rows, at: 0 }))
+    let next = a.player.queue.current ?? fail std.NotFound {}
+    demo.tell(mut a, .Player(.Host(.Loaded { track: next.track, duration_ms: 100000 })))
+    demo.tell(mut a, .Player(.Host(.Position { track: next.track, ms: 5000, heard_ms: 5000 })))
+    demo.tell(mut a, .Player(.Next))
+    assert a.counts[a.counts.len() - 1] == kept - 1
+}

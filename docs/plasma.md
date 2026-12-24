@@ -15,13 +15,14 @@ Plasma is a media player written in Blood. It runs as a native macOS app and in 
 
 ## Visual direction
 
-`design/light/` is the working direction, pending Kalyn's lock. Its `brief.md` holds the idea and Kalyn's words, `states.md` holds the states, and `index.html` is the live prototype. It grew from `design/chrome/`, which stays as the record of the step before it.
+`design/light/` is the approved direction. Its `brief.md` holds the idea and Kalyn's words, `states.md` holds the states, and `index.html` is the live prototype. It grew from `design/chrome/`, which stays as the record of the step before it.
 
 - Layouts: Library from Anodized and Vessel, Compact from Rack, Stage from Vessel.
 - Thin glass and a little sharp chrome, with plasma light inside the glass. The playhead is the light source, and glass edges near it split its light into color.
 - Every mode has a real play button with a visible symbol. The Orb is one visualizer among several, never a control.
-- One shader draws the backdrop, glass, play button, seek beam and visualizers. The interface toolkit draws text, lists, symbols and thin sliders over it.
-- Light and dark are two themes. Color is separate. Chrome blue is the default. Astral, Phosphor, Flame, Magenta and Gold use the hues of the signal colors in Kevelle, at `/Users/kalynbeach/dev/kb/kkb/apps/registry/registry/kevelle`.
+- One shader draws the backdrop, glass, buttons and their symbols, the seek beam and visualizers. The interface toolkit draws text, lists and thin sliders over it.
+- Light and dark are two themes. Color is separate. Chrome blue is the default. Astral, Phosphor, Flame, Magenta and Gold use the hues of the signal colors in Kevelle.
+- The app icon is a glass play triangle. Its sources are in `plasma/brand/`.
 - Departure Mono at 11 and 22 px for display text and labels.
 - Interaction reference: https://github.com/rauchg/winamp-ui-sdk. Artwork, name and logo are original. Copy no skin bitmaps.
 
@@ -30,117 +31,54 @@ Plasma is a media player written in Blood. It runs as a native macOS app and in 
 Portable Blood owns the domain model, library, queue, DSP, analysis, visualizers and UI. Hosts are thin and own only what a platform must: decoding compressed audio, the output device, file access, storage, video frames and media keys.
 
 - **Audio.** The engine works on 48 kHz stereo `f32`. EQ, crossfade, gain and analysis are the same Blood functions on both hosts.
-- **Light, glass and visualizers.** One WGSL shader through `pkg/shader`, on Metal and WebGPU, behind the interface. See the GPU light spike.
+- **Light, glass and visualizers.** One WGSL shader through `pkg/shader`, on Metal and WebGPU, behind the interface.
 - **Sound for the visualizers.** A shader's `Params` holds up to 4,096 bytes, about 1,000 numbers a frame. Use it for the spectrum, the waveform and about two seconds of history, so visualizers follow the real sound. `design/light/sound.glsl` holds the layout: 32 rows of 16 bands, where row 0 is now and the rest sit on a fixed 15 Hz grid, so history scrolls without shimmer. Bands run 20 Hz to 20 kHz on a log scale.
 - **Paused is still.** The visualizer clock stops with the sound, so the app can stop drawing.
 - **Stage visualizers for the first version.** Veil, Ripple, Phase, Lattice, Trace, Filament and Orb. Smooth `LEVEL` over about 100 ms, because Phase opens with it.
-- **Album art.** Blood produces RGBA pixel buffers. The native host uploads them to an external texture slot. The web host paints them into a canvas placed by `View.surface`.
+- **Album art.** Blood finds the picture inside the file. Each host decodes it. The Mac uploads it to an external texture slot, and the web paints it into a canvas placed by `View.surface`.
 - **UI.** `pkg/ui` on both hosts.
 
-These are hypotheses until the spikes settle them: how audio reaches the device on each host, whether one view renders acceptably on both hosts, and how video frames reach the window.
+`docs/architecture.md` holds the packages, the contracts between them and the threads.
 
-## Verified facts
+## What the spikes taught
 
-- Blood is `0.0.19` on macOS 27.2.1, arm64, with command-line tools and no full Xcode.
-- A native Blood program linked an Objective-C file and ran AVAudioEngine offline.
-- `BLOOD_WASM_LD=/opt/homebrew/opt/lld@22/bin/wasm-ld blood build PKG --target wasm32-unknown-unknown --emit cdylib -o OUT.wasm` produces a module with zero imports. Node called an exported `[f32]` function through `blood_alloc` with correct results.
-- Exports need `ffi: Ffi { symbols: ["plasma_*"] }` in the manifest.
-- `blood pkg add NAME --dry-run` prints the exact `caps`, `allow_ffi` and `Grant` lines a package needs.
-- `pkg/ui`'s browser renderer draws quads, gradients, shadows, borders and text. It does not draw images, strokes, triangles or icons.
-- `pkg/ui/canvas` caps one canvas at 256 strokes and 128 triangles.
-- `Window.upload_external` takes CPU pixels. `Window.bind_external` takes a Metal texture, `CVPixelBuffer` or `IOSurface` and needs `ui.MacUnsafeHost`.
-- `pkg/flac` decodes FLAC and `pkg/audio` decodes WAV, both in Blood. Blood has no MP3 or AAC decoder.
+Five spikes tested the risky parts first. Their branches stay local. These findings still bind the code.
 
-## Spike results
+- **Blood.** Version `0.0.22` on macOS 27.2, arm64, with command-line tools and no full Xcode. Web builds need `BLOOD_WASM_LD` to point at LLVM 22's `wasm-ld`. Never run two `blood` builds in one checkout at the same time.
+- **Text.** Keep a single-line text box no taller than 2.2 times its font size, or set `text_trim: .Cap`. Taller boxes switch to multi-line layout, which aligns differently on each host.
+- **Painting.** Paint text and shapes into a box before you add children to it. Blood drops whatever is painted after a child, and no test sees it, so look at the picture.
+- **Light.** Metal blends translucent boxes in linear light and the browser blends them in sRGB, so every glass tint belongs in the shader. The shader's output is already encoded for the screen. Its source is close to the 64 KiB limit.
+- **MP3.** Never subtract a fixed encoder delay. Trust Xing or Info data when it is there.
+- **WebCodecs.** Never flush a decoder before the end of a file. Give an MP3 seek ten packets of preroll. `decodeAudioData` holds the whole file in memory, so it is a fallback for short files only.
+- **Video on the Mac.** A muted `AVPlayer` supplies the picture and the audio engine owns the clock. The frames arrive unrotated, so the host turns them.
+- **Video on the web.** The `<video>` element sits under the interface and owns the clock. Anything opaque the panel paints there hides it.
 
-### Web audio, accepted
+## Known limits
 
-Branch `feat/web-audio-engine-spike`, commit `6c453f9`. The lead reran its proof and got the same results.
+- The Mac visualizer pauses while a window edge or a menu is held.
+- Column widths and the sort of each list are not saved.
+- With 50,000 tracks, rating one track or finishing one takes 90 to 150 ms while the lists are counted again. With 1,000 it takes under 1 ms.
+- Files opened from Finder by a second copy of the Mac app are not passed to the first.
+- A home folder on a disk without file locks cannot hold the Mac library. Plasma says so and closes.
+- On the Mac, stopping a scan or quitting during one leaves out loose files it had not reached. Add them again.
+- On the Mac, a song first found through a link can be listed twice if its size changes before its own folder or file is added.
+- On the Mac, a loose song opened from Finder while its first import is still running may not start playing. It is still listed once.
+- Artwork comes from tags. A `cover.jpg` beside the music is not read.
+- An equalizer change is heard up to 170 ms late.
+- On the web, a file that needs `decodeAudioData` can be at most 64 MiB or 10 minutes.
+- On the web, files added on their own must be added again after a reload. Adding only some of them marks the rest as missing until they return.
+- On the web, if the browser cannot read the stored folder handles, every folder asks to be opened again. The library itself still opens.
+- On the web, if the browser cannot read a saved copy at all, the message says a copy was kept, but that copy is empty.
+- On the web, a change made in the few milliseconds while an earlier save finishes can be lost if the page closes at that moment.
+- Show Details and Clear Cached Artwork from the experience spec are not built.
 
-- Blood runs as wasm in a Worker and fills a `SharedArrayBuffer` ring. A small AudioWorklet only drains it. This needs a cross-origin isolated page.
-- WAV is decoded in bounded slices by Blood. Compressed audio is demuxed in chunks and decoded by WebCodecs, which needs Chromium 94, Firefox 130 or Safari 26. `decodeAudioData` is a fallback for short files only, because the 13:46 MP3 peaked near 920 MiB that way and 54 MiB when streamed.
-- Never flush the WebCodecs decoder before the end of a file. Seek MP3 with ten packets of preroll.
-
-The product must fix these before it reuses the spike:
-
-- Ring positions are `Int32`. After 12.4 hours without a seek they overflow, which corrupts audio and stops the Worker. Use wrapping cursor arithmetic with a power-of-two capacity.
-- `configure` clears filter history. A 0.5 dB slider move made a step 21 times larger than the signal's own. Change coefficients without clearing history, and smooth them.
-- EQ and volume changes sit behind up to 683 ms of buffered audio. Shorten the buffer or apply volume in the callback.
-- MP3 support covers only untagged 320 kbps CBR at 48 kHz. Tags, VBR, other rates, encoder delay trimming and AAC are missing.
-- `spectrum` allocates on every call.
-
-Unproven: Safari, Firefox, background tabs, real speakers.
-
-### Shared UI, accepted
-
-Branch `spike/plasma-cross-platform-ui`, commit `e03d6e3`. The lead reran `blood check` and its four tests, inspected both captures and measured text positions separately.
-
-- One package owns the model, messages, `on`, `draw` and RGBA generators. `native/` and `web/` are thin hosts. The only branch in the view is the media leaf: `ImageId.external` on native, `View.surface` on the web.
-- `ui.app.Runner` stays. `Runner.with_window` reaches external texture uploads.
-- Draw small icons from integer-width quads. Rasterize complex art into a pixel buffer.
-- The published browser host needs small patches to expose wasm exports and mount canvases. Recheck them on every Blood upgrade.
-- Finder drops, a Playback menu and media keys attach through a small Objective-C bridge.
-
-Rules for the product:
-
-- Keep a single-line text box no taller than 2.2 times its font size, or set `text_trim: .Cap`. Taller boxes switch to multi-line layout, which top-aligns on native but not on the web. The spike's row numbers, `#`, `1 kHz` and `+3 dB` sat 6 to 7 pixels high because of this. The spike's own comparison missed it. The lead's copy with 24-point boxes moved them into place.
-- Render visualizers at no more than 1x window size and scale up. One thread needs these times to generate the spike's simple plasma pattern, before upload:
-
-| Pixels | Native | Wasm in Node |
-|---|---:|---:|
-| 320 by 200 | 0.7 ms | 1.0 ms |
-| 590 by 304 | 1.6 ms | 2.6 ms |
-| 1180 by 608 | 6.6 ms | 10.5 ms |
-| 2360 by 1216 | 25.3 ms | 42.0 ms |
-
-A 60 Hz frame is 16.7 ms, so Retina size does not fit on one thread. More complex visualizers cost more.
-
-Unproven: Retina capture, Safari and Firefox rendering, real Finder drops, hardware media keys, visible windows.
-
-### Native audio, accepted
-
-Branch `feat/native-audio-spike`, commit `fc34812`. The lead reran the checks and the unpaced measurements and got the same results. The five 30-second real-time trials are the agent's own.
-
-- Blood's producer thread owns decoding, mixing, EQ, spectrum and the queue. C owns an 8,192-frame ring with 64-bit cursors and a callback that only drains it. No Blood runs in the callback.
-- `ExtAudioFile` decodes to 48 kHz stereo `f32`. Files with more than two channels need the explicit downmix.
-- Use this spike's `dsp.blood` on both hosts. It keeps filter history through gain changes, allocates its spectrum buffers once and gave byte-identical output as wasm.
-- Never subtract a fixed MP3 delay. Files with Xing metadata start at the right sample. Files without it can start 576 frames late.
-
-Still to build: real crossfade curves, since `mix` only averages two sources; smoothing for large EQ moves; a limiter; volume that does not wait behind the 171 ms ring; output device changes.
-
-Unproven: real speakers, hardware deadlines, true latency.
-
-### Video, accepted
-
-Branch `spike/video-rendering-audio-sync`, commit `538da72`. The lead reran the frame, seek, playback, audio and format probes on both hosts and got the same results. The binding timings and WebKit format claims are the agent's own.
-
-- Native: a muted `AVPlayer` supplies BGRA `CVPixelBuffer`s that `Window.bind_external` shows. `AVAssetReader` decodes the sound separately into the audio engine, which owns the clock. Seek with zero tolerance.
-- Web: a `<video>` element sits under the Blood canvases at the rect `View.surface` reports and owns the clock. Its sound goes through `createMediaElementSource` into the Blood DSP worklet.
-- An all-zero surface `clip` means unclipped.
-- Use the native audio spike's `dsp.blood` here too. This spike's EQ was only a probe.
-- H.264 with AAC in MP4 or MOV is the format both hosts play. Native cannot open MKV, WebM or AVI. The tested Chromium shows no picture for HEVC, ProRes or MPEG-4 Part 2.
-- `plasma_video_audio_open` blocks its caller while the file loads. Call it from the producer thread, never the UI thread.
-
-Unproven: drift against a real audio device, sync on real speakers, Safari and Firefox, HDR, rotated and long files.
-
-### GPU light, accepted
-
-Branch `spike/gpu-light`, commit `6b8eb6d`, folder `spikes/gpu-light`. The timings are the spike's own and have not been repeated by a second agent.
-
-- One WGSL file renders behind `pkg/ui` on both hosts. The web renderer needs no patch. The native host binds a Metal texture with `Window.bind_external`.
-- At 1180 × 780 at 2x the shader's median GPU time was 1.49 ms on Metal and 1.63 ms on WebGPU.
-- Shader pixels match across hosts within 1/255. Translucent interface boxes do not, because Metal blends in linear light and the browser in sRGB. Draw every glass tint in the shader.
-- Render to `RGBA8Unorm` with an `_sRGB` view. Give the shader and the interface the same rectangles.
-- The web can leave the interface undrawn between changes. The native host must resubmit its retained draw data each frame.
-- The CPU fallback took 1,788 ms for one 320 × 200 frame. Without WebGPU, show a cached still.
-- Untested: a visible desktop window, Safari and Firefox.
-
-### Platform exceptions
+## Platform exceptions
 
 - Safari and Firefox cannot keep access to a music folder between visits. The library, ratings and playlists stay. The user opens the folder again.
 - A web page cannot resize its browser window, so Compact renders inside the page.
 - Reveal in Finder is native only.
-- Compressed formats vary by browser. ALAC and AIFF are the main gaps.
+- Formats vary by browser. ALAC is the main gap in sound. H.264 with AAC in MP4 or MOV is the video both hosts play. The Mac cannot open MKV, WebM or AVI.
+- Without the two cross-origin isolation headers, a page has no equalizer, gapless joins or visualizer input.
 
 ## Working rules
 

@@ -1,0 +1,129 @@
+namespace web_audio
+
+priv const AHEAD: u64 = 48
+
+pub struct Output {
+    mixer: sound.Mixer
+    deep: u64
+    now: Rate
+    next: Rate
+    owed: u64 = 0
+    open: bool = true
+    ready: bool = false
+    lr: Vec<f32>
+}
+
+pub fn Output.new() -> Output {
+    let mixer = sound.Mixer.new()
+    Output {
+        deep: mixer.room(.Now)
+        mixer: move mixer
+        now: Rate.new(48000)
+        next: Rate.new(48000)
+        lr: Vec.filled(2 * PIECE, 0.0f32)
+    }
+}
+
+pub fn Output.reset(mut o: Output) {
+    o.mixer.reset()
+    o.owed = 0
+    o.open = true
+    o.ready = false
+}
+
+pub fn Output.held(o: Output) -> u64 { if o.open { o.deep - o.mixer.room(.Now) } else { 0 } }
+
+priv fn retune(mut r: Rate, from: u32, at: u64) -> u64 {
+    if r.from != from.to_u64() { r = Rate.new(from) }
+    r.start(at)
+}
+
+pub fn Output.start(mut o: Output, slot: sound.Slot, from: u32, at: u64) -> u64 {
+    match slot { .Now => retune(mut o.now, from, at), .Next => retune(mut o.next, from, at) }
+}
+
+pub fn Output.close(mut o: Output) {
+    o.mixer.finish(.Now)
+    o.open = false
+}
+
+pub fn Output.emit(mut o: Output, slot: sound.Slot, n: u64) {
+    let from = match slot { .Now => o.now, .Next => o.next }
+    for i in 0..n {
+        o.lr[2 * i] = from.l[i]
+        o.lr[2 * i + 1] = from.r[i]
+    }
+    let before = if slot == .Next { std.num.min(o.owed, n) } else { 0u64 }
+    if before > 0 {
+        let fed = o.mixer.feed(.Now, o.lr.view_of()[..2 * before])
+        assert fed == before
+        o.owed -= before
+        if o.owed == 0 { o.close() }
+    }
+    let fed = o.mixer.feed(slot, o.lr.view_of()[2 * before..2 * n])
+    assert fed == n - before
+}
+
+pub fn Output.feed(mut o: Output, slot: sound.Slot, left: [f32], right: [f32]) -> u64 {
+    let used = 0u64
+    while used < left.len() && o.mixer.room(slot) >= 2 * PIECE {
+        let turn = match slot {
+            .Now => o.now.push(left[used..], right[used..])
+            .Next => o.next.push(left[used..], right[used..])
+        }
+        used += turn.taken
+        o.emit(slot, turn.made)
+    }
+    used
+}
+
+pub fn Output.finish(mut o: Output, slot: sound.Slot) {
+    loop {
+        let turn = match slot { .Now => o.now.flush(), .Next => o.next.flush() }
+        if turn.made == 0 { break }
+        o.emit(slot, turn.made)
+    }
+    match slot {
+        .Now => o.close()
+        .Next => {
+            o.mixer.finish(.Next)
+            o.ready = true
+        }
+    }
+}
+
+pub fn Output.splice(mut o: Output) {
+    std.mem.swap(mut o.now, mut o.next)
+    o.owed = o.next.owed()
+    if o.owed == 0 { o.close() }
+}
+
+pub fn Output.drop_next(mut o: Output) {
+    if o.owed > 0 { o.finish(.Next) }
+    o.mixer.drop_next()
+    o.ready = false
+}
+
+pub fn Output.render(mut o: Output, mut lr: [f32]) -> sound.Rendered {
+    let limit = if o.open { std.num.min(lr.len(), 2 * o.held().saturating_sub(AHEAD)) } else { lr.len() }
+    let done = o.mixer.render(mut lr[..limit])
+    if done.advanced.is_some() {
+        std.mem.swap(mut o.now, mut o.next)
+        o.open = !o.ready
+        o.ready = false
+    }
+    done
+}
+
+pub struct Strip { mixer: sound.Mixer, primed: bool = false }
+
+pub fn Strip.run(mut s: Strip, mut lr: [f32]) -> bool {
+    let _ = s.mixer.feed(.Now, lr)
+    if s.primed {
+        s.mixer.render(mut lr).limited
+    } else {
+        for x in mut lr { x = 0.0 }
+        s.primed = true
+        false
+    }
+}

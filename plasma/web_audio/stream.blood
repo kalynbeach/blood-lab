@@ -1,0 +1,261 @@
+namespace web_audio
+
+priv const PAGE: u64 = 65_536
+
+pub struct Flac {
+    size: u64
+    rate: u32
+    channels: u64
+    depth: u64
+    block: u64
+    variable: bool
+    total: u64
+    first: u64 = 0
+    frames: u64 = 0
+    hunt: Option<Hunt> = .None
+    buffer: std.bytes.Bytes = std.bytes.Bytes.new()
+    base: u64 = 0
+    cursor: u64 = 0
+    from: u64 = 0
+    pcm: Vec<u8> = []
+}
+
+@derive(Copy)
+pub struct Hunt { low: u64, high: u64, target: u64 }
+
+@derive(Copy)
+pub struct Frame { head: u64, number: u64, sample: u64, block: u64 }
+
+priv const CRC16: [u16; 256] = crc16_table()
+
+priv fn crc16_table() -> [u16; 256] {
+    let table: [u16; 256] = [0; 256]
+    for i in 0..256 {
+        let crc = i.to_u16() << 8
+        for _ in 0..8 {
+            let tap = if crc >= 0x8000 { 0x8005u16 } else { 0u16 }
+            crc = (crc << 1) ^ tap
+        }
+        table[i] = crc
+    }
+    table
+}
+
+@inline
+priv fn crc16(crc: u16, byte: u8) -> u16 {
+    ((crc & 255) << 8) ^ CRC16[((crc >> 8) ^ byte.to_u16()).to_u64()]
+}
+
+priv fn crc8(bytes: [u8]) -> u8 {
+    let crc = 0u8
+    for byte in bytes {
+        crc ^= byte
+        for _ in 0..8 { crc = ((crc & 127) << 1) ^ (if crc >= 128 { 7u8 } else { 0u8 }) }
+    }
+    crc
+}
+
+priv fn stream_info(b: [u8], at: u64, size: u64) -> Flac fails { media.Unreadable } {
+    if b.len() < at + 42 || b[at + 4] & 127 != 0 { fail bad("damaged FLAC header") }
+    let word = std.bytes.load_u64_be(b, at + 18)
+    let low = std.bytes.load_u16_be(b, at + 8).to_u64()
+    let high = std.bytes.load_u16_be(b, at + 10).to_u64()
+    let f = Flac {
+        size
+        rate: (word >> 44).to_u32()
+        channels: ((word >> 41) & 7) + 1
+        depth: ((word >> 36) & 31) + 1
+        block: high
+        variable: low != high
+        total: word & 0xf_ffff_ffff
+    }
+    if f.rate == 0 || f.block < 16 { fail bad("damaged FLAC header") }
+    if f.channels > 2 || (f.depth != 16 && f.depth != 24) { fail bad("unsupported FLAC layout") }
+    f
+}
+
+pub fn Flac.bound(f: Flac) -> u64 { f.block * f.channels * (f.depth / 8 + 1) + 256 }
+
+pub fn Flac.window(f: Flac) -> u64 { std.num.max(PAGE, 2 * f.bound()) }
+
+pub fn Flac.frame(f: Flac, b: [u8], at: u64) -> Option<Frame> {
+    if b.len() < at + 16 || b[at] != 255 || b[at + 1] & 254 != 248 { return .None }
+    let sizing = (b[at + 2] >> 4).to_u64()
+    let rating = b[at + 2] & 15
+    let layout = (b[at + 3] >> 4).to_u64()
+    let deep = (b[at + 3] >> 1) & 7
+    let channels = if layout < 8 { layout + 1 } else { 2u64 }
+    if sizing == 0 || rating == 15 || layout > 10 || b[at + 3] & 1 != 0 || channels != f.channels { return .None }
+    if deep != 0 && deep.to_u64() * 4 != f.depth { return .None }
+    let lead = b[at + 4]
+    let extra = if lead < 128 { 0u64 } else { (255 ^ lead).leading_zeros().to_u64() - 1 }
+    if lead >= 128 && (extra == 0 || extra > 6) { return .None }
+    let number = if extra == 0 { lead.to_u64() } else { lead.to_u64() & ((1u64 << (6 - extra)) - 1) }
+    for i in 0..extra {
+        let next = b[at + 5 + i]
+        if next & 192 != 128 { return .None }
+        number = (number << 6) | (next & 63).to_u64()
+    }
+    let pos = at + 5 + extra
+    let block = match sizing {
+        1 => 192u64
+        x if x <= 5 => 144u64 << sizing
+        6 => b[pos].to_u64() + 1
+        7 => std.bytes.load_u16_be(b, pos).to_u64() + 1
+        _ => 1u64 << sizing
+    }
+    if sizing == 6 { pos += 1 } else if sizing == 7 { pos += 2 }
+    if rating == 12 { pos += 1 } else if rating > 12 { pos += 2 }
+    if b.len() <= pos || block > f.block || crc8(b[at..pos]) != b[pos] { return .None }
+    let sample = if f.variable || b[at + 1] & 1 == 1 { number } else { number * f.block }
+    .Some(Frame { head: pos + 1 - at, number: extra + 1, sample, block })
+}
+
+pub fn Flac.frame_end(f: Flac, b: [u8], at: u64, frame: Frame, last: bool) -> Option<u64> {
+    let crc = 0u16
+    let end = std.num.min(b.len(), at + f.bound())
+    for i in at..end {
+        crc = crc16(crc, b[i])
+        if crc != 0 || i < at + frame.head + 2 { continue }
+        let next = i + 1
+        if next + 1 < b.len() && b[next] == 255 && b[next + 1] & 254 == 248 { return .Some(next) }
+        if last && (next == b.len() || frame.sample + frame.block == f.frames) { return .Some(next) }
+    }
+    .None
+}
+
+pub fn Flac.find(f: Flac, b: [u8], from: u64, last: bool) -> Option<(u64, Frame)> {
+    for at in from..b.len() {
+        if b[at] != 255 { continue }
+        if f.frame(b, at) is .Some(frame) && f.frame_end(b, at, frame, last).is_some() { return .Some((at, frame)) }
+    }
+    .None
+}
+
+pub fn Flac.seek(mut f: Flac, frame: u64) {
+    f.from = frame
+    f.buffer.clear()
+    f.base = f.first
+    f.cursor = 0
+    f.hunt = if frame == 0 { .None } else { .Some(Hunt { low: f.first, high: f.size, target: frame }) }
+}
+
+pub fn Flac.next(mut f: Flac) -> Option<media.Span> {
+    let window = f.window()
+    if f.hunt is .Some(h) {
+        if h.high - h.low > 2 * window {
+            return .Some(media.Span { at: h.low + (h.high - h.low) / 2, len: window })
+        }
+        f.base = h.low
+        f.hunt = .None
+    }
+    let at = f.base + f.buffer.len()
+    if at >= f.size || f.cursor >= f.frames { return .None }
+    .Some(media.Span { at, len: std.num.min(PAGE, f.size - at) })
+}
+
+pub fn Flac.narrow(mut f: Flac, b: [u8]) {
+    let .Some(h) = f.hunt else { return }
+    let middle = h.low + (h.high - h.low) / 2
+    if f.find(b, 0, false) is .Some(found) && found.1.sample <= h.target {
+        h.low = middle + found.0
+        f.cursor = found.1.sample
+    } else {
+        h.high = middle
+    }
+    f.hunt = .Some(h)
+}
+
+pub fn Flac.single(f: Flac, b: [u8], frame: Frame) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(b.len() + 48)
+    out.push_str("fLaC")
+    out.push_u32_be(0x8000_0022)
+    out.push_u16_be(16)
+    out.push_u16_be(65535)
+    out.push_u24_be(0)
+    out.push_u24_be(0)
+    out.push_u64_be((f.rate.to_u64() << 44) | ((f.channels - 1) << 41) | ((f.depth - 1) << 36))
+    for _ in 0..16 { out.push_byte(0) }
+    let start = out.len()
+    out.push_bytes(b[..4])
+    out.push_byte(0)
+    out.push_bytes(b[4 + frame.number..frame.head - 1])
+    out.push_byte(crc8(out.view_of()[start..]))
+    out.push_bytes(b[frame.head..b.len() - 2])
+    let crc = 0u16
+    for byte in out.view_of()[start..] { crc = crc16(crc, byte) }
+    out.push_u16_be(crc)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub fn Flac.unpack(mut f: Flac, at: u64, end: u64, frame: Frame) -> bool {
+    let single = f.single(f.buffer.view_of()[at..end], frame)
+    (try flac.decode_into(single, 65535 * 6, mut f.pcm)).is_ok()
+}
+
+pub fn Flac.discard(mut f: Flac, n: u64) {
+    let rest = std.bytes.Bytes.with_capacity(f.buffer.len() - n + PAGE)
+    rest.push_bytes(f.buffer.view_of()[n..])
+    f.buffer = move rest
+    f.base += n
+}
+
+pub fn Flac.fill(mut f: Flac, frame: Frame, at: u64, n: u64, mut left: [f32], mut right: [f32]) {
+    let bytes = f.depth / 8
+    let kind: Sample = if f.depth == 16 { .I16 } else { .I24 }
+    for i in 0..n {
+        let pos = (at + i - frame.sample) * f.channels * bytes
+        left[i] = read_sample(f.pcm, pos, kind, false)
+        right[i] = if f.channels == 2 { read_sample(f.pcm, pos + bytes, kind, false) } else { left[i] }
+    }
+}
+
+priv fn silence(n: u64, mut left: [f32], mut right: [f32]) {
+    for i in 0..n {
+        left[i] = 0.0
+        right[i] = 0.0
+    }
+}
+
+pub fn Flac.decode(mut f: Flac, mut left: [f32], mut right: [f32]) -> u64 {
+    let at = 0u64
+    let last = f.base + f.buffer.len() >= f.size
+    let begin = std.num.max(f.cursor, f.from)
+    while begin < f.frames {
+        let .Some(found) = f.find(f.buffer, at, last) else {
+            let keep = std.num.min(f.buffer.len(), f.bound() + PAGE)
+            f.discard(if last { f.buffer.len() } else { std.num.max(at, f.buffer.len() - keep) })
+            return 0
+        }
+        let (start, frame) = found
+        if frame.sample > begin {
+            let n = std.num.min(std.num.min(frame.sample, f.frames) - begin, left.len())
+            silence(n, mut left, mut right)
+            f.cursor = begin + n
+            f.discard(start)
+            return n
+        }
+        let end = f.frame_end(f.buffer, start, frame, last) ?? f.buffer.len()
+        if frame.sample + frame.block > begin {
+            let n = std.num.min(frame.sample + frame.block, f.frames) - begin
+            if f.unpack(start, end, frame) {
+                f.fill(frame, begin, n, mut left, mut right)
+            } else {
+                silence(n, mut left, mut right)
+            }
+            f.cursor = begin + n
+            f.discard(end)
+            return n
+        }
+        at = end
+    }
+    0
+}
+
+pub fn Flac.measure(mut f: Flac, b: [u8]) {
+    let at = 0u64
+    while f.find(b, at, true) is .Some(found) {
+        f.frames = found.1.sample + found.1.block
+        at = f.frame_end(b, found.0, found.1, true) ?? b.len()
+    }
+}

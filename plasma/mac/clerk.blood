@@ -1,0 +1,75 @@
+namespace mac
+
+const ART_SIDE: u32 = 640
+
+struct Picture { w: u32, h: u32, rgba: Vec<u8> }
+
+enum Chore {
+    Keep { dir: str, model: player.Model, frames: Frames }
+    Art { track: player.TrackId, path: str }
+}
+
+enum Done {
+    Kept(bool)
+    Art { track: player.TrackId, picture: Option<Picture> }
+}
+
+struct Clerk {
+    priv chores: std.sync.Channel<Chore>
+    priv done: std.sync.Channel<Done>
+}
+
+fn Clerk.new() -> Clerk { Clerk { chores: std.sync.Channel.unbounded(), done: std.sync.Channel.unbounded() } }
+
+fn Clerk.close(move c: Clerk) {
+    let Clerk { chores, done } = move c
+    std.sync.Channel.release(move chores)
+    std.sync.Channel.release(move done)
+}
+
+fn Clerk.ask(c: Clerk, move chore: Chore) { let _ = c.chores.try_send(move chore) }
+
+fn Clerk.poll(c: Clerk) -> Option<Done> { c.done.try_recv().ok() }
+
+fn Clerk.wait(c: Clerk) -> Option<Done> { (try c.done.recv()).ok() }
+
+fn Clerk.shutdown(c: Clerk) { c.chores.close() }
+
+fn Clerk.run(c: view Clerk) needs { std.sys.Fs, Disk, Bell } {
+    while (try c.chores.recv()).ok() is .Some(chore) {
+        let done: Done = match chore {
+            .Keep { dir, model, frames } => .Kept(keep_all(dir, model, frames))
+            .Art { track, path } => .Art { track, picture: cover_of(path) }
+        }
+        let _ = c.done.try_send(done)
+        Bell.ring()
+    }
+}
+
+fn keep_all(dir: str, model: player.Model, frames: Frames) -> bool needs { std.sys.Fs } {
+    try {
+        keep(dir, player.save(model))?
+        keep_frames(dir, frames)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+fn cover_of(path: str) -> Option<Picture> needs { std.sys.Fs, Disk } {
+    try {
+        let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let info = probe(fd, path, std.sys.Fs.size(fd)?)?
+        let .Some(cover) = info.cover else { return .None }
+        scaled(cover.image(std.sys.Fs.read_exact_at(fd, cover.span.at, cover.span.len)?))
+    } catch { std.sys.IoError { .. } | media.Unreadable { .. } => .None }
+}
+
+fn scaled(bytes: [u8]) -> Option<Picture> needs { Disk } {
+    let side = ART_SIDE.to_u64()
+    let rgba = Vec.zeroed_u8(side * side * 4)
+    let size: [u32; 2] = [0; 2]
+    let n = Disk.picture(bytes, ART_SIDE, mut rgba.view_of_mut(), mut size)
+    if n == 0 { return .None }
+    rgba.truncate(n)
+    .Some(Picture { w: size[0], h: size[1], rgba })
+}

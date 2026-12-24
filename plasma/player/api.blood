@@ -1,0 +1,12 @@
+namespace player
+
+pub fn on(mut m: Model, move msg: Msg, mut out: Vec<Cmd>) {
+    match msg {
+        .NewList { .. } | .NewSmart { .. } | .EditSmart { .. } | .Rename { .. } | .Delete(_) | .AddTo { .. }
+        | .RemoveFrom { .. } | .MoveIn { .. } | .Unrepeat(_) | .Rate { .. } | .Edit { .. } | .Remove(_)
+        | .ChooseFolder | .ChooseFiles | .Reconnect(_) | .CancelScan | .Reveal(_)
+        | .Host(.RootOpened(_)) | .Host(.RootAccess { .. }) | .Host(.Scanning { .. })
+        | .Host(.Scanned { .. }) | .Host(.ScanDone { .. }) => library_on(mut m, move msg, mut out)
+        _ => play_on(mut m, move msg, mut out)
+    }
+}

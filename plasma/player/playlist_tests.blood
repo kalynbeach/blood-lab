@@ -1,0 +1,33 @@
+namespace player
+
+fn ordered_list(m: Model, id: ListId) -> Vec<Item> {
+    rows(m, .List(id), Filter {}, Sort { column: .Order })
+}
+
+test "manual repeats retain identity across sorting moves and removals" {
+    let m = library_fixture()
+    let a = m.library.tracks[0].id
+    let b = m.library.tracks[1].id
+    library_msg(mut m, .NewList { name: "Current", tracks: [a, b] })
+    let list = m.library.lists[4].id
+    assert duplicates(m, list, [a, m.library.tracks[2].id]) == [a]
+    library_msg(mut m, .AddTo { list, tracks: [a, b], repeats: false })
+    assert ordered_list(m, list).len() == 2
+    library_msg(mut m, .AddTo { list, tracks: [a, a], repeats: true })
+    let entries = ordered_list(m, list)
+    assert entries.len() == 4 && entries[0].entry != entries[2].entry
+    assert rows(m, .List(list), Filter {}, Sort {})[0] == entries[1]
+    assert ordered_list(m, list) == entries
+    library_msg(mut m, .MoveIn { list, from: 3, to: 0 })
+    assert ordered_list(m, list)[0] == entries[3]
+    library_msg(mut m, .RemoveFrom { list, entries: [entries[0].entry ?? EntryId { raw: 0 }] })
+    assert ordered_list(m, list) == [entries[3], entries[1], entries[2]]
+    library_msg(mut m, .Unrepeat(list))
+    assert ordered_list(m, list) == [entries[3], entries[1]]
+    library_msg(mut m, .Remove([a]))
+    assert ordered_list(m, list) == [entries[1]] && position(m, b) == .Some(0)
+    library_msg(mut m, .Rename { list, name: "Pulse" })
+    assert m.library.lists[4].name == "Pulse"
+    library_msg(mut m, .Delete(list))
+    assert ordered_list(m, list).is_empty() && m.library.lists.len() == 4
+}

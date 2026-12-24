@@ -1,0 +1,302 @@
+namespace mac_audio
+
+priv const BLOCK: u64 = 4096
+
+priv struct Source {
+    track: player.TrackId
+    path: str
+    video: bool = false
+    fade: u64 = 0
+}
+
+priv struct Stream {
+    source: Source
+    file: u64
+    length: u64
+    decoded: u64 = 0
+    finished: bool = false
+}
+
+struct Producer {
+    mixer: sound.Mixer
+    eq: player.Equalizer = player.Equalizer {}
+    current: Option<Stream> = .None
+    next: Option<Stream> = .None
+    join: Option<u64> = .None
+    repeat_fault: player.Fault = .None
+    end: Option<u64> = .None
+    playing: bool = false
+    origin: u64 = 0
+    offset: u64 = 0
+    heard: u64 = 0
+    reported: u64 = 0
+    produced: u64 = 0
+    pcm: Vec<f32> = Vec.filled(8192, 0.0f32)
+}
+
+priv fn close_stream(mut stream: Option<Stream>) needs { Native } {
+    if stream is .Some(s) { Native.close(s.file) }
+    stream = .None
+}
+
+fn Producer.release(mut p: Producer) needs { Native } {
+    close_stream(mut p.current)
+    close_stream(mut p.next)
+}
+
+priv fn Producer.configure(mut p: Producer) {
+    p.mixer.equalize(p.eq.on, p.eq.preamp, p.eq.bands, p.eq.limiter)
+}
+
+priv fn Producer.reset(mut p: Producer, e: Engine) needs { Native } {
+    let tail = Native.cut(e.output)
+    p.release()
+    p.mixer.reset()
+    p.configure()
+    p.join = .None
+    p.repeat_fault = .None
+    p.end = .None
+    p.playing = false
+    p.produced = tail
+    p.reported = tail
+    p.heard += tail - p.origin
+    p.origin = tail
+}
+
+@derive(Copy)
+priv enum Read { Idle, Fed, Broken }
+
+priv fn feed(mut stream: Stream, mut mixer: sound.Mixer, slot: sound.Slot, mut pcm: Vec<f32>) -> Read needs { Native } {
+    if stream.finished { return .Idle }
+    let count = std.num.min(BLOCK, mixer.room(slot))
+    if count == 0 { return .Idle }
+    let n = Native.read(stream.file, mut pcm.slice_mut(0, count * 2))
+    if n < 0 || (n == 0 && stream.decoded == 0) { return .Broken }
+    if n == 0 {
+        mixer.finish(slot)
+        stream.finished = true
+    } else {
+        let accepted = mixer.feed(slot, pcm.view_of()[..n.to_u64() * 2])
+        assert accepted == n.to_u64()
+        stream.decoded += accepted
+    }
+    .Fed
+}
+
+priv fn Producer.open(mut p: Producer, source: Source, at: u64, slot: sound.Slot) -> Result<Stream, player.Fault> needs { Native } {
+    let file = Native.open(source.path, at, source.video)
+    if file == 0 { return .Err(.Missing) }
+    if file == 1 { return .Err(.Unsupported) }
+    let stream = Stream { source: source.clone(), file, length: Native.length(file) }
+    if stream.length > 0 && at >= stream.length {
+        p.mixer.finish(slot)
+        stream.finished = true
+        return .Ok(move stream)
+    }
+    if feed(mut stream, mut p.mixer, slot, mut p.pcm) is .Broken {
+        Native.close(file)
+        return .Err(.Unsupported)
+    }
+    .Ok(move stream)
+}
+
+priv fn Producer.load(mut p: Producer, e: Engine, source: Source, ms: u64, play: bool, seek: bool) needs { Native } {
+    p.reset(e)
+    if !seek { p.heard = 0 }
+    p.offset = std.num.min(ms, std.i64.MAX.to_u64() / 48) * 48
+    match p.open(source, p.offset, .Now) {
+        .Err(fault) => e.emit(.Failed { track: source.track, fault }),
+        .Ok(stream) => {
+            if !seek { e.emit(.Loaded { track: source.track, duration_ms: stream.length / 48 }) }
+            p.current = .Some(move stream)
+            p.playing = play
+            Native.play(e.output, play)
+            e.emit(.Position { track: source.track, ms: p.offset / 48, heard_ms: p.heard / 48 })
+        }
+    }
+}
+
+priv fn Producer.cue_failed(mut p: Producer, e: Engine, track: player.TrackId, fault: player.Fault) needs { Native } {
+    p.mixer.drop_next()
+    close_stream(mut p.next)
+    if p.current is .Some(current) && current.source.track == track {
+        p.repeat_fault = fault
+    } else {
+        e.emit(.Failed { track, fault })
+    }
+}
+
+priv fn Producer.cue(mut p: Producer, e: Engine, source: Source) needs { Native } {
+    if p.current.is_none() { return }
+    match p.open(source, 0, .Next) {
+        .Err(fault) => p.cue_failed(e, source.track, fault),
+        .Ok(stream) => {
+            p.end = .None
+            p.next = .Some(move stream)
+            p.mixer.join(source.fade)
+        }
+    }
+}
+
+priv fn Producer.drop_cue(mut p: Producer, e: Engine) needs { Native } {
+    if p.join is .Some(join) {
+        if !Native.retract(e.output, join) {
+            p.observe(e)
+        } else if p.current is .Some(now) {
+            p.join = .None
+            p.produced = join
+            p.end = .None
+            p.mixer = sound.Mixer.new()
+            p.configure()
+            if join - p.origin == now.decoded {
+                p.mixer.finish(.Now)
+            } else {
+                let at = join - p.origin
+                let src = now.source.clone()
+                close_stream(mut p.current)
+                match p.open(src, p.offset + at, .Now) {
+                    .Err(fault) => {
+                        p.reset(e)
+                        e.emit(.Failed { track: src.track, fault })
+                    },
+                    .Ok(stream) => {
+                        stream.decoded += at
+                        p.current = .Some(move stream)
+                    }
+                }
+            }
+        }
+    }
+    p.repeat_fault = .None
+    close_stream(mut p.next)
+    p.mixer.drop_next()
+}
+
+fn Producer.apply(mut p: Producer, e: Engine, request: Request) needs { Native } {
+    match request.command {
+        .Load(load) => {
+            let source = Source { track: load.item.track, path: request.path.clone(), video: load.video }
+            p.load(e, source, load.at_ms, load.play, false)
+        },
+        .Cue(cue) => {
+            p.drop_cue(e)
+            if cue is .Some(c) {
+                let fade = match c.join { .Gapless => 0u64, .Fade { ms } => ms.to_u64() * 48 }
+                p.cue(e, Source { track: c.item.track, path: request.path.clone(), fade })
+            }
+        },
+        .Seek(ms) => {
+            if p.current is .Some(now) {
+                let source = now.source.clone()
+                let cue: Option<Source> = if p.next is .Some(next) { .Some(next.source.clone()) } else { .None }
+                let play = p.playing
+                p.load(e, source, ms, play, true)
+                if cue is .Some(next) {
+                    let _ = p.fill(e)
+                    p.cue(e, next)
+                }
+            }
+        },
+        .Play => {
+            if p.current.is_some() {
+                p.playing = true
+                Native.play(e.output, true)
+            }
+        },
+        .Pause => {
+            p.playing = false
+            Native.play(e.output, false)
+        },
+        .Halt => p.reset(e),
+        .Equalize(eq) => {
+            p.eq = eq
+            p.configure()
+        },
+        _ => ()
+    }
+}
+
+priv fn supply(mut deck: Option<Stream>, mut mixer: sound.Mixer, slot: sound.Slot, mut pcm: Vec<f32>) -> Read needs { Native } {
+    let .Some(stream) = std.mem.replace(mut deck, .None) else { return .Idle }
+    let status = feed(mut stream, mut mixer, slot, mut pcm)
+    deck = .Some(move stream)
+    status
+}
+
+fn Producer.fill(mut p: Producer, e: Engine) -> bool needs { Native } {
+    if p.current.is_none() || p.end.is_some() { return false }
+    let progress = false
+    let pending = p.join.is_some()
+    if !pending {
+        match supply(mut p.current, mut p.mixer, .Now, mut p.pcm) {
+            .Broken => {
+                if p.current is .Some(s) { e.emit(.Failed { track: s.source.track, fault: .Unsupported }) }
+                p.reset(e)
+                return false
+            },
+            .Fed => progress = true,
+            .Idle => ()
+        }
+    }
+    let slot: sound.Slot = if pending { .Now } else { .Next }
+    match supply(mut p.next, mut p.mixer, slot, mut p.pcm) {
+        .Broken => {
+            if p.next is .Some(s) {
+                let track = s.source.track
+                if pending { p.drop_cue(e) }
+                p.cue_failed(e, track, .Unsupported)
+            }
+        },
+        .Fed => progress = true,
+        .Idle => ()
+    }
+    let room = std.num.min(Native.room(e.output), BLOCK)
+    if room == 0 { return progress }
+    let report = p.mixer.render(mut p.pcm.slice_mut(0, 2 * room))
+    if report.advanced is .Some(at) { p.join = .Some(p.produced + at) }
+    if report.frames > 0 {
+        Native.push(e.output, p.pcm.view_of()[..report.frames * 2])
+        p.produced += report.frames
+        if report.limited { Native.limited(e.output) }
+    }
+    if report.ended { p.end = .Some(p.produced) }
+    progress || report.frames > 0
+}
+
+priv fn Producer.position(p: Producer, e: Engine, at: u64) {
+    if p.current is .Some(s) {
+        let elapsed = at - p.origin
+        e.emit(.Position { track: s.source.track, ms: (p.offset + elapsed) / 48, heard_ms: (p.heard + elapsed) / 48 })
+    }
+}
+
+fn Producer.observe(mut p: Producer, e: Engine) needs { Native } {
+    if p.current.is_none() { return }
+    let tail = Native.played(e.output)
+    if p.join is .Some(join) && tail > join {
+        p.position(e, join)
+        close_stream(mut p.current)
+        p.current = std.mem.replace(mut p.next, .None)
+        p.join = .None
+        p.origin = join
+        p.offset = 0
+        p.heard = 0
+        p.reported = join
+        if p.current is .Some(s) {
+            e.emit(.Advanced { track: s.source.track })
+            e.emit(.Loaded { track: s.source.track, duration_ms: s.length / 48 })
+        }
+    }
+    if p.playing && p.end is .Some(end) && tail >= end {
+        p.position(e, tail)
+        if p.current is .Some(s) {
+            let track = s.source.track
+            if p.repeat_fault == .None { e.emit(.Ended { track }) }
+            else { e.emit(.Failed { track, fault: p.repeat_fault }) }
+        }
+        p.reset(e)
+    } else if tail - p.reported >= 768 || (!p.playing && tail != p.reported) {
+        p.position(e, tail)
+        p.reported = tail
+    }
+}
