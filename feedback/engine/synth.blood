@@ -10,6 +10,7 @@ pub struct Synth {
     priv phase_b: f64 = 0.0
     priv elapsed: f64 = 0.0
     priv credit: f64 = 0.0
+    priv pulse: u32 = 0
     priv steps: u32 = 0
     priv pending: Pass = .Seed
     pub paused: bool = false
@@ -20,6 +21,7 @@ pub fn Synth.new() -> Synth { Synth { patch: preset(0), limits: dials() } }
 pub fn Synth.save(s: Synth) -> str { std.json.encode(s.patch) }
 
 priv fn Synth.restart(mut s: Synth) {
+    s.pulse = 0
     s.phase_a = 0.0
     s.phase_b = 0.0
     s.elapsed = 0.0
@@ -61,7 +63,16 @@ pub fn Synth.route(mut s: Synth, channel: u64, route: Route) -> bool {
     true
 }
 
+pub fn Synth.blend(mut s: Synth, mode: u32) -> bool {
+    if mode >= blends().len().to_u32() { return false }
+    s.patch.blend = mode
+    true
+}
+
+pub fn Synth.pulse(mut s: Synth) { s.pulse = 30 }
+
 pub fn Synth.clear(mut s: Synth) {
+    s.pulse = 0
     s.steps = 0
     s.credit = 0.0
     s.pending = .Clear
@@ -129,10 +140,15 @@ pub fn Synth.render(mut s: Synth, mut out: [f32]) -> Pass {
     out[17] = turn.sin() * scale
     out[18] = 0.995 * (1.0 - out[7])
     out[19] = if pass == .Seed { 1.0 } else { out[0] }
+    if s.pulse > 0 && pass != .Seed {
+        let envelope = (3.14159265 * s.pulse.to_f32() / 31.0).sin()
+        out[19] += 1.5 * envelope * envelope
+        s.pulse -= 1
+    }
     let shift = out[8] * 0.11
     out[20] = shift.cos()
     out[21] = shift.sin() * 0.577350269
     out[22] = (1.0 - out[20]) / 3.0
-    out[23] = out[8] * 3.14159265
+    out[23] = s.patch.blend.to_f32()
     if pass == .Seed { .Seed } else { .Draw }
 }

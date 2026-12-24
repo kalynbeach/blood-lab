@@ -102,7 +102,7 @@ ENTRY {
         source = READ(inputImage,loc).rgb;
         source *= mix(0.04,0.28,u[0].y);
     } else {
-        source = emitLight(p,u[3].x,u[0].y,t,u[5].w);
+        source = emitLight(p,u[3].x,u[0].y,t,u[2].x*3.14159265);
     }
     float gain = u[4].w;
     if (u[3].y > 0.5) {
@@ -110,7 +110,13 @@ ENTRY {
         gain = u[6].z > 0.0 ? 1.0/mix(0.04,0.28,u[0].y) : 2.4;
     }
     vec3 feed = clamp(source*gain,vec3(0.0),vec3(1.0));
-    WRITE(clamp(echo + (1.0-echo)*feed,vec3(0.0),vec3(1.0)));
+    vec3 mixed = echo + (1.0-echo)*feed;
+    if (u[5].w > 1.5) {
+        mixed = abs(echo-feed);
+    } else if (u[5].w > 0.5) {
+        mixed = max(echo,feed);
+    }
+    WRITE(clamp(mixed,vec3(0.0),vec3(1.0)));
 }
 "
 

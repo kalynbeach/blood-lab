@@ -101,3 +101,23 @@ test "subframe rounding does not push a two-tick callback over budget" {
     assert draws == 3
     assert s.due(1.0 / 30.0) == 2
 }
+
+test "pulse adds a bounded half second of feed without changing the patch" {
+    let s = Synth.new()
+    let out = Vec.filled<f32>(WORDS, 0.0)
+    assert s.set(0, 0)
+    assert s.blend(2)
+    assert !s.blend(3)
+    let saved = s.save()
+    assert s.render(mut out) == .Seed
+    s.pulse()
+    for i in 0..30 {
+        assert s.render(mut out) == .Draw
+        assert out[19] > 0.0 && out[19] <= 1.5
+        if i == 15 { assert out[19] > 1.4 }
+    }
+    assert s.render(mut out) == .Draw
+    assert out[19] == 0.0
+    assert s.save() == saved
+    assert !s.load(saved.replace("\"blend\":2", "\"blend\":42"))
+}

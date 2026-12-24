@@ -1,7 +1,7 @@
 namespace feedback_host
 
 @derive(std.Json)
-priv struct Layout { dials: Vec<feedback.Dial>, presets: Vec<str>, sources: Vec<str> }
+priv struct Layout { dials: Vec<feedback.Dial>, presets: Vec<str>, sources: Vec<str>, blends: Vec<str>, formats: Vec<feedback.Format> }
 
 priv fn write(text: str, mut out: [u8]) -> u32 {
     if text.len() > out.len() { return 0 }
@@ -17,7 +17,7 @@ pub fn destroy(id: u64) -> bool { std.hot.try_box_drop<feedback.Synth>(id) }
 
 @export("feedback_layout")
 pub fn layout(mut out: [u8]) -> u32 {
-    write(std.json.encode(Layout { dials: feedback.dials(), presets: feedback.titles(), sources: feedback.sources() }), mut out)
+    write(std.json.encode(Layout { dials: feedback.dials(), presets: feedback.titles(), sources: feedback.sources(), blends: feedback.blends(), formats: feedback.formats() }), mut out)
 }
 
 @export("feedback_save")
@@ -64,6 +64,13 @@ pub fn source(id: u64, index: u32) -> bool {
     s.source(index)
 }
 
+@export("feedback_blend")
+pub fn blend(id: u64, mode: u32) -> bool {
+    let s = std.hot.box_take<feedback.Synth>(id)
+    defer { std.hot.box_put<feedback.Synth>(id, move s) }
+    s.blend(mode)
+}
+
 @export("feedback_transport")
 pub fn transport(id: u64, action: u32) -> bool {
     let s = std.hot.box_take<feedback.Synth>(id)
@@ -74,6 +81,7 @@ pub fn transport(id: u64, action: u32) -> bool {
         3 => s.reseed()
         4 => s.step()
         5 => s.refresh()
+        6 => s.pulse()
         _ => ()
     }
     s.paused

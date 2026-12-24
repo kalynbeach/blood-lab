@@ -28,16 +28,30 @@ pub struct Patch {
     pub version: u32
     pub source: u32
     pub seed: u32
+    pub blend: u32
     pub values: Vec<i32>
     pub routes: Vec<Route>
 }
 
+@derive(Copy, std.Json)
+pub struct Format { pub width: u32, pub height: u32 }
+
+pub fn formats() -> Vec<Format> {
+    [
+        Format { width: 1280, height: 720 }
+        Format { width: 1920, height: 1080 }
+        Format { width: 3840, height: 2160 }
+    ]
+}
+
 pub fn titles() -> Vec<str> { ["Tidal Glass", "Carbon Press", "Sun Cage", "After Silk"] }
+
+pub fn blends() -> Vec<str> { ["Screen", "Peak", "Difference"] }
 
 pub fn sources() -> Vec<str> { ["Aperture", "Raster", "Orbit"] }
 
 priv fn scene(source: u32, move values: Vec<i32>, a: Route, b: Route) -> Patch {
-    Patch { version: 1, seed: 0, source, values: move values, routes: [a, b] }
+    Patch { version: 1, seed: 0, blend: if source == 1 { 1 } else { 0 }, source, values: move values, routes: [a, b] }
 }
 
 pub fn preset(index: u32) -> Patch {
@@ -58,7 +72,7 @@ pub fn Route.valid(r: Route) -> bool {
 }
 
 pub fn Patch.valid(p: Patch) -> bool {
-    if p.version != 1 || p.source >= sources().len().to_u32() || p.seed > 65535 || p.routes.len() != 2 { return false }
+    if p.version != 1 || p.blend >= blends().len().to_u32() || p.source >= sources().len().to_u32() || p.seed > 65535 || p.routes.len() != 2 { return false }
     let spec = dials()
     if p.values.len() != spec.len() { return false }
     for r in p.routes { if !r.valid() { return false } }
