@@ -61,7 +61,9 @@ At 1×, 240 display ticks take four seconds and the sweep advances 12 Hz per sec
 
 ## Check both hosts
 
-Run `bun resonance/check.ts` on an Apple silicon Mac. Set `CHROMIUM_HEADLESS_SHELL` to a Chromium headless shell if the Playwright 1208 binary is unavailable. The script runs the nested Blood workspace's checks, builds both apps, drives a hidden AppKit window and exercises WebGL in isolated headless profiles. It decodes the PNGs, compares replay on each host, exchanges saved studies and tests both the served site and standalone file. Captures land in `resonance/build/proof/`.
+Run `bun resonance/check.ts` on an Apple silicon Mac. Set `CHROMIUM_HEADLESS_SHELL` to a Chromium headless shell if the Playwright 1208 binary is unavailable. The script runs the nested Blood workspace's checks, builds both apps, drives a hidden AppKit window and exercises the served site and standalone file in isolated headless profiles.
+
+Both hosts must save the same experiment after a 40 Hz sweep and reproduce their own exports after reopening it. The script compares every decoded RGBA channel of the two 3200 × 3200 stills. The mean absolute difference must stay below one 8-bit level. See `resonance/build/proof/web/comparison.json` for the mean and maximum and `resonance/build/proof/` for captures.
 
 For just the model and controls, run `cd resonance && blood check && blood test && blood lint`. To render a saved file without opening a window, use the built binary.
 

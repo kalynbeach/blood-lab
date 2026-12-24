@@ -23,10 +23,10 @@ func proof(_ folder: URL) throws {
     guard !window.isVisible, window.makeFirstResponder(view), view.accessibilityValue() != nil
     else { throw Failure("Could not draw and focus the offscreen window.") }
     func state() throws -> Experiment { try JSONDecoder().decode(Experiment.self, from: lab.save()) }
-    func key(_ value: String, code: UInt16 = 0, mods: NSEvent.ModifierFlags = []) throws {
+    func key(_ value: String, code: UInt16 = 0, mods: NSEvent.ModifierFlags = [], repeating: Bool = false) throws {
         guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods,
             timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: value, charactersIgnoringModifiers: value,
-            isARepeat: false, keyCode: code) else { throw Failure("Cannot create a key event.") }
+            isARepeat: repeating, keyCode: code) else { throw Failure("Cannot create a key event.") }
         view.keyDown(with: event)
     }
     func drag(_ start: CGPoint, _ end: CGPoint) throws {
@@ -73,6 +73,7 @@ func proof(_ folder: URL) throws {
     try saved.write(to: file, options: .atomic)
     try key("v")
     try key(" ")
+    try key(" ", repeating: true)
     for _ in 0..<10 { view.send(6, 0.1) }
     try key(" ")
     let tilted = try state()

@@ -66,9 +66,25 @@ test "keyboard nudges leave minimum damping and reach the next plate mode" {
     a.focus = .Damping
     let _ = event(mut a, 4, 39.0, 0.0, 0)
     assert a.study.plate.damping > 0.001
+    a.focus = .Phase
+    let _ = event(mut a, 4, 39.0, 0.0, 4)
+    assert a.study.plate.phase == 1.0
     a.focus = .Next
     let _ = event(mut a, 4, 13.0, 0.0, 0)
     assert (a.study.plate.hz - 1214.16776839).abs() < 0.000001
+}
+
+test "trackpad deltas accumulate only on the control under the pointer" {
+    let a = start(true)
+    let hz = a.study.plate.hz
+    let _ = event(mut a, 2, 96.0, 745.0, 0)
+    for _ in 0..19 { let _ = event(mut a, 5, 1.0, 0.0, 0) }
+    assert a.study.plate.hz == hz
+    let _ = event(mut a, 5, 2.0, 0.0, 0)
+    assert a.study.plate.hz == hz - 1.0
+    let _ = event(mut a, 2, 1139.0, 311.0, 0)
+    let _ = event(mut a, 5, -20.0, 0.0, 0)
+    assert a.study.plate.phase == 1.0
 }
 
 test "seeded settling reduces motion at grain sites and repeats exactly" {

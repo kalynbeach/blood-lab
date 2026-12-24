@@ -9,7 +9,7 @@ await $`blood lint`
 await $`bun build.ts`
 const app = "build/Resonance.app/Contents/MacOS/Resonance"
 await $`${app} --proof`
-await $`bun web/check.js build/proof/mac/after.resonance.json`
+await $`bun web/check.js build/proof/mac/after.resonance.json build/proof/mac/after-export.png`
 await $`${app} --render build/proof/web/swept.resonance.json build/proof/mac/web-import.png`
 await $`cmp build/proof/mac/after-export.png build/proof/mac/web-import.png`
 await $`bun web/check.js --portable`

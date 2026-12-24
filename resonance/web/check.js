@@ -3,7 +3,6 @@ import { pathToFileURL } from "node:url"
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { isDeepStrictEqual } from "node:util"
 import { serve } from "./serve.ts"
 
 const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell")
@@ -91,7 +90,11 @@ try {
     await Bun.write(join(out, name + ".png"), Buffer.from(data, "base64"))
     console.info(name, await run("document.querySelector('main').ariaLabel"))
   }
+  let lastDownload = 0
   async function download(name, suffix) {
+    const spacing = 150 - (performance.now() - lastDownload)
+    if (spacing > 0) await Bun.sleep(spacing)
+    lastDownload = performance.now()
     const previous = new Set(await readdir(downloads))
     completed = 0
     await key(suffix === ".png" ? "e" : "s", 4)
@@ -113,11 +116,14 @@ try {
     await call("DOM.setFileInputFiles", { backendNodeId, files: [path] })
     await frames()
   }
-  async function png(name) {
-    const path = await download(name, ".png")
+  async function inspect(...files) {
     const { root } = await call("DOM.getDocument")
     const { nodeId } = await call("DOM.querySelector", { nodeId: root.nodeId, selector: "#inspect" })
-    await call("DOM.setFileInputFiles", { nodeId, files: [path] })
+    await call("DOM.setFileInputFiles", { nodeId, files })
+  }
+  async function png(name) {
+    const path = await download(name, ".png")
+    await inspect(path)
     const image = await run(`(async () => {
       const bitmap = await createImageBitmap(document.querySelector("#inspect").files[0])
       const ctx = new OffscreenCanvas(512, 512).getContext("2d")
@@ -134,12 +140,42 @@ try {
     assert.equal(image[3], true, "transparent pixels")
     return Bun.file(path).bytes()
   }
+  async function compareExports(native, web) {
+    await inspect(native, web)
+    const summary = await run(`(async () => {
+      const canvas = new OffscreenCanvas(3200, 3200)
+      const ctx = canvas.getContext("2d", { willReadFrequently: true })
+      async function decode(file) {
+        const bitmap = await createImageBitmap(file)
+        if (bitmap.width !== canvas.width || bitmap.height !== canvas.height) throw Error("Unexpected PNG size")
+        ctx.clearRect(0, 0, canvas.width, canvas.height)
+        ctx.drawImage(bitmap, 0, 0)
+        bitmap.close()
+        return ctx.getImageData(0, 0, canvas.width, canvas.height).data
+      }
+      const [native, web] = document.querySelector("#inspect").files
+      const a = await decode(native)
+      const b = await decode(web)
+      let sum = 0, max = 0
+      for (let i = 0; i < a.length; i++) {
+        const delta = Math.abs(a[i] - b[i])
+        sum += delta
+        max = Math.max(max, delta)
+      }
+      return { channelCount: a.length, mean: sum / a.length, max }
+    })()`)
+    console.info("Metal and WebGL absolute channel differences", summary)
+    await Bun.write(join(out, "comparison.json"), JSON.stringify(summary))
+    assert.ok(summary.mean < 1, "Mean channel difference reached a full 8-bit level")
+  }
 
   await call("Page.navigate", { url: server?.url.href ?? pathToFileURL(join(import.meta.dir, "../build/Resonance.html")).href })
   await until(() => run("document.querySelector('#notice')?.hidden && document.querySelector('main').ariaLabel !== 'Resonance'"), "first frame")
-  await run(`document.body.insertAdjacentHTML("beforeend", '<input id="inspect" type="file" hidden>')`)
+  await run(`document.body.insertAdjacentHTML("beforeend", '<input id="inspect" type="file" multiple hidden>')`)
   await capture("initial")
+  await key("?")
   const initial = await save("initial")
+  await key("?")
   const first = await png("initial-plate")
   await key("Tab")
   await capture("focus")
@@ -174,6 +210,8 @@ try {
   await reopen(join(out, "initial.resonance.json"))
   await key("?")
   await capture("help")
+  await reopen(join(out, "initial.resonance.json"))
+  await key("?")
   await key("Escape")
   await key("v")
   await capture("spatial")
@@ -248,11 +286,13 @@ try {
   if (Bun.argv[2] && !portable) {
     const path = resolve(Bun.argv[2])
     const native = await Bun.file(path).json()
+    assert.deepEqual(native, swept, "The two hosts saved different experiments after the same sweep")
     await reopen(path)
     assert.deepEqual(await save("from-mac"), native)
     await capture("from-mac")
     const imported = await png("from-mac-plate")
-    if (isDeepStrictEqual(native, swept)) assert.equal(Buffer.compare(imported, second), 0, "native save changed the image")
+    assert.equal(Buffer.compare(imported, second), 0, "native save changed the image")
+    await compareExports(resolve(Bun.argv[3]), join(out, "swept-plate.png"))
   }
   assert.deepEqual(errors, [])
 } finally {
