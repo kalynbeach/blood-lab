@@ -44,7 +44,7 @@ Portable Blood owns the domain model, library, queue, DSP, analysis, visualizers
 
 Five spikes tested the risky parts first. Their branches stay local. These findings still bind the code.
 
-- **Blood.** Version `0.0.19` on macOS 27.2, arm64, with command-line tools and no full Xcode. Web builds need `BLOOD_WASM_LD` to point at LLVM 22's `wasm-ld`. Never run two `blood` builds in one checkout at the same time.
+- **Blood.** Version `0.0.22` on macOS 27.2, arm64, with command-line tools and no full Xcode. Web builds need `BLOOD_WASM_LD` to point at LLVM 22's `wasm-ld`. Never run two `blood` builds in one checkout at the same time.
 - **Text.** Keep a single-line text box no taller than 2.2 times its font size, or set `text_trim: .Cap`. Taller boxes switch to multi-line layout, which aligns differently on each host.
 - **Painting.** Paint text and shapes into a box before you add children to it. Blood drops whatever is painted after a child, and no test sees it, so look at the picture.
 - **Light.** Metal blends translucent boxes in linear light and the browser blends them in sRGB, so every glass tint belongs in the shader. The shader's output is already encoded for the screen. Its source is close to the 64 KiB limit.

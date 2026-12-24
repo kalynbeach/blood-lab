@@ -365,7 +365,8 @@ priv fn Desk.run(mut d: Desk, cmd: player.Cmd, crew: Crew) needs { Hosts } {
 
 priv fn Desk.direct_film(mut d: Desk, cmd: player.Cmd) needs { Hosts } {
     if cmd is .Halt { d.drop_film(); return }
-    if d.film is .Some(f) {
+    if d.film is .Some(now) {
+        let f = now
         match cmd {
             .Play => f.play(true)
             .Pause => f.play(false)
@@ -377,8 +378,10 @@ priv fn Desk.direct_film(mut d: Desk, cmd: player.Cmd) needs { Hosts } {
 }
 
 priv fn Desk.drop_film(mut d: Desk) needs { Hosts } {
-    if d.film is .Some(f) { f.close() }
-    d.film = .None
+    if std.mem.replace(mut d.film, .None) is .Some(now) {
+        let f = now
+        f.close()
+    }
     if d.face.app.picture.is_some() {
         d.face.app.picture = .None
         d.window.clear_external(ui.ExternalSlot { raw: panel.VIDEO })
@@ -397,7 +400,8 @@ fn Desk.heard_ms(d: Desk) -> u64 {
 priv fn Desk.roll_film(mut d: Desk) -> bool needs { Paint } {
     let heard = d.heard_ms()
     let stalled = d.stalled()
-    if d.film is .Some(f) {
+    if d.film is .Some(now) {
+        let f = now
         f.follow(heard, stalled)
         let size = f.show(mut d.window)
         d.film = .Some(f)

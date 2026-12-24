@@ -22,10 +22,10 @@ fn run() -> u8 needs { Metal, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { s
     }
     let folder = args[0].clone()
     let samples = std.num.parse_u64(args[1]) ?? fail std.Malformed { at: 0 }
-    let sh = shader.load_source("light", std.sys.Fs.read_text("$folder/light.wgsl")?)?
-    let msl = sh.msl()?
+    let source = std.sys.Fs.read_text("$folder/light.wgsl")?
+    let msl = shader.load_source("light", source)?.msl()?
     std.sys.write_text("$folder/light.metal", msl)?
-    std.sys.write_text("$folder/module.wgsl", sh.wgsl)?
+    std.sys.write_text("$folder/module.wgsl", shader.bounded_module(source, true)?)?
     if Metal.compile(msl) != 1i32 { return 3u8 }
     for name in args.view_of()[2..args.len()] {
         let shot = std.json.decode<Shot>(std.sys.Fs.read_text("$folder/$name.json")?)?

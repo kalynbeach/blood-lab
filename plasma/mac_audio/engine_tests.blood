@@ -86,6 +86,14 @@ test "the open descriptor reads to EOF after deletion and a new open reports mis
     }
 }
 
+priv fn heard_by(e: Engine, end: u64) -> Option<player.Event> needs { std.sys.Clock } {
+    while std.sys.Clock.now() < end {
+        if e.poll() is .Some(event) { return .Some(event) }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    .None
+}
+
 test "the window posts a command storm and receives distinct missing and corrupt failures" {
     provide { Native, std.tasks.PoolTasks, std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
@@ -109,14 +117,12 @@ test "the window posts a command storm and receives distinct missing and corrupt
             e.send(load(501, true), bad)
             let missing = false
             let corrupt = false
-            let started = std.sys.Clock.now()
-            while !corrupt && std.sys.Clock.now() - started < 8000000000 {
-                if e.poll() is .Some(event) {
-                    if event is .Failed { track, fault } {
-                        if track.raw == 500 { missing = fault == .Missing }
-                        if track.raw == 501 { corrupt = fault == .Unsupported }
-                    }
-                } else { std.sys.Clock.sleep(std.time.millis(1)) }
+            let end = std.sys.Clock.now() + 8000000000
+            while !corrupt && heard_by(e, end) is .Some(event) {
+                if event is .Failed { track, fault } {
+                    if track.raw == 500 { missing = fault == .Missing }
+                    if track.raw == 501 { corrupt = fault == .Unsupported }
+                }
             }
             assert missing && corrupt
             assert !e.unplugged()
