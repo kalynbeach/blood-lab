@@ -222,7 +222,7 @@ priv fn show_lost(mut a: App, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) 
     a.source = .Music
     a.filter = player.Filter {}
     refresh(mut a)
-    pick_only(mut a, std.u64.MAX)
+    pick_none(mut a)
     let first: Option<u64> = .None
     for i in 0..a.rows.len() {
         if track(a, a.rows[i].track) is .Some(t) && t.fault != player.Fault.None {

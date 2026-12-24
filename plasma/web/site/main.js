@@ -14,15 +14,22 @@ const video = document.querySelector('video')
 const error = document.querySelector('#error')
 const surface = document.querySelector('#surface')
 
-function warning(text, retry) {
+let stopped = false
+function warning(text, label, run) {
+  if (stopped) return
   error.hidden = !text
   error.textContent = text
-  if (retry) {
+  if (run) {
     const button = document.createElement('button')
-    button.textContent = 'Retry Save'
-    button.onclick = retry
+    button.textContent = label
+    button.onclick = run
     error.append(button)
   }
+}
+
+function failed() {
+  warning('Plasma stopped responding. Reload the page to continue.', 'Reload', () => location.reload())
+  stopped = true
 }
 
 function keys(send) {
@@ -91,7 +98,7 @@ async function open({ wasm, handle }, send, resize) {
     })
   }
   function notify(event) {
-    if (closed) return
+    if (closed || stopped) return
     if (!wasm.plasma_event(handle, performance.now() / 1000, BigInt(Date.now()), ...write(JSON.stringify(event)))) {
       throw Error('Invalid player event ' + event.type)
     }
@@ -170,5 +177,5 @@ async function open({ wasm, handle }, send, resize) {
 }
 
 await document.fonts.load('11px "Departure Mono"').catch(() => {})
-start({ open, paint: (frame, scale) => paint(frame, scale), synced: () => synced() }).catch(err => warning(err.message))
+start({ open, paint: (frame, scale) => paint(frame, scale), synced: () => synced(), failed }).catch(err => warning(err.message))
 navigator.serviceWorker?.register('./offline.js').catch(() => warning('Offline playback will be available after a successful online visit.'))

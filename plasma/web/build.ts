@@ -50,6 +50,7 @@ try {
     ["send(type, 0, pt[0], pt[1])", "send(type, mods(e), pt[0], pt[1])"],
     ["send(ev.down, 0, pt[0], pt[1])", "send(ev.down, mods(e), pt[0], pt[1])"],
     ["function fail(err) {", "function fail(err) {\n  console.error(err)"],
+    ["else clearSchedule()\n    fail(err)", "else clearSchedule()\n    fail(err)\n    opts.failed()"],
   ])
   for (const file of ["abi.js", "editor.js", "trap.js"]) await Bun.write(resolve(out, file), Bun.file(resolve(ui, file)))
   const site = resolve(import.meta.dir, "site")

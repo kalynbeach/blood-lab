@@ -75,16 +75,21 @@ export async function storage({ restore, snapshot, notify, warning }) {
   function failed() {
     pending = retrying = true
     notify({ type: 'SaveFailed' })
-    warning('Browser storage could not save your library. Free space and try again.', save)
+    warning('Browser storage could not save your library. Free space and try again.', 'Retry Save', save)
   }
 
   function flush(leaving) {
     clearTimeout(timer)
     timer = null
-    let version = saved + 1
+    let version = saved + 1, text
     if (current) {
       if (!leaving || current.leaving) return
       if (current.newer) return refuse()
+      try {
+        text = snapshot()
+      } catch {
+        return
+      }
       try {
         current.tx.abort()
       } catch {
@@ -97,7 +102,7 @@ export async function storage({ restore, snapshot, notify, warning }) {
     pending = progressed = false
     last = performance.now()
     try {
-      const text = snapshot()
+      text ??= snapshot()
       const tx = db.transaction('library', 'readwrite')
       const store = tx.objectStore('library')
       const write = { tx, version, leaving, newer: false }

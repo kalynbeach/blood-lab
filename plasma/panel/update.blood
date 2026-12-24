@@ -136,14 +136,15 @@ fn picked_tracks(a: App) -> Vec<player.TrackId> {
     picks(a).map { i => a.rows[i].track }
 }
 
+fn pick_none(mut a: App) {
+    a.picked = Picked { marks: a.picked.marks.map { _ => false } }
+}
+
 fn pick_only(mut a: App, i: u64) {
-    for m in mut a.picked.marks { m = false }
-    if i < a.picked.marks.len() {
-        a.picked.marks[i] = true
-        a.picked.count = 1
-    } else {
-        a.picked.count = 0
-    }
+    pick_none(mut a)
+    if i >= a.picked.marks.len() { return }
+    a.picked.marks[i] = true
+    a.picked.count = 1
     a.picked.anchor = i
     a.picked.cursor = i
 }
@@ -298,7 +299,7 @@ fn grab(mut a: App, pane: Pane, x: f32, y: f32, clicks: u32, given: ui.Mods, mut
         return
     }
     match spot {
-        .None => { if pane is .Table { pick_only(mut a, std.u64.MAX) } }
+        .None => { if pane is .Table { pick_none(mut a) } }
         .Bar => {
             let .Some(thumb) = bar(a, l, pane) else { return }
             let grip = if y >= thumb.y && y <= thumb.y + thumb.h { y - thumb.y } else { thumb.h / 2.0 }

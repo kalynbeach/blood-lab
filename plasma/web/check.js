@@ -78,6 +78,10 @@ function instrument(film) {
         events.push(JSON.parse(new TextDecoder().decode(new Uint8Array(e.memory.buffer, ptr, len))))
         return e.plasma_event(handle, time, now, ptr, len)
       },
+      step_surface(...args) {
+        if (window.fault) throw new WebAssembly.RuntimeError('unreachable')
+        return e.step_surface(...args)
+      },
     }
     return { ...result, instance: { exports } }
   }
@@ -284,10 +288,13 @@ try {
     await click(400, 351)
     await key('a', 'KeyA', 2)
     await until('rows("Tracks").every(row => row.ariaSelected === "true")')
+    await click(400, 600)
+    await until('rows("Tracks").length === 5 && rows("Tracks").every(row => row.ariaSelected === "false")')
     const list = (await call('Accessibility.getFullAXTree')).nodes.filter(n => !n.ignored)
     assert(list.some(n => n.role?.value === 'listbox' && n.name?.value === 'Tracks'), 'track list in accessibility tree')
     assert(list.some(n => n.role?.value === 'option' && n.name?.value.startsWith('Ivory Orbit, Northern Glass')), 'track in accessibility tree')
     await click(400, 351)
+    await click(400, 351, { clickCount: 2 })
     await key('4', 'Digit4')
     await visit(isolated.url.href + '?still')
     await until('rows("Tracks").some(row => /4 of 5 stars/.test(row.ariaLabel))')
@@ -324,7 +331,7 @@ try {
     await idle()
     await key('e', 'KeyE')
     await run('document.activeElement.blur(); sessionStorage.ask = "yes"')
-    console.info('AX tree, keyboard import, nested OPFS scan, ID3 tags and cover, unreadable count, play, 0 hidden frames, Space pause, typing, right-click menu, film visible in Stage, same-named files, select all, named rows, rating kept across an instant reload, equalizer without WebGPU')
+    console.info('AX tree, keyboard import, nested OPFS scan, ID3 tags and cover, unreadable count, play, 0 hidden frames, Space pause, typing, right-click menu, film visible in Stage, same-named files, select all, click on empty space, named rows, rating kept across an instant reload, equalizer without WebGPU')
   }
   await call('Network.emulateNetworkConditions', {offline:true, latency:0, downloadThroughput:-1, uploadThroughput:-1})
   await visit(isolated.url.href + '?offline')
@@ -377,6 +384,12 @@ try {
   await mode(2)
   await until('document.querySelector("#still").getContext("2d").getImageData(1,1,1,1).data[3]===255')
   await idle()
+  assert.deepEqual(errors, [])
+  await run('window.fault = true')
+  await click(400, 351)
+  await run('window.dispatchEvent(new Event("pagehide"))')
+  assert.equal(await run('document.querySelector("#error").textContent'), 'Plasma stopped responding. Reload the page to continue.Reload')
+  errors.length = 0
   await call('Page.navigate', { url: mixed.url.href })
   await until(`location.origin === ${JSON.stringify(mixed.url.origin)} && document.body?.dataset.motion`)
   assert.deepEqual(await run(`(async () => {
@@ -395,7 +408,7 @@ try {
   })()`), 'refused', 'a cache miss while the host serves another build')
   assert.deepEqual([...external], [])
   assert.deepEqual(errors, [])
-  console.info('Offline reload, no isolation, no WebGPU, mixed release refused at install and on a cache miss, 0 idle frames, 0 off-origin requests')
+  console.info('Offline reload, no isolation, no WebGPU, notice when the interface stops, mixed release refused at install and on a cache miss, 0 idle frames, 0 off-origin requests')
 } finally {
   clearTimeout(timeout)
   browser.kill()

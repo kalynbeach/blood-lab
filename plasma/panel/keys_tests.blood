@@ -220,3 +220,21 @@ test "a question opens with its answer in focus, so Enter confirms it" {
     b.key(ENTER)
     assert b.rig.a.sheet is .None && b.rig.a.player.library.tracks.len() == 26 && now_playing(b.rig.a) == now
 }
+
+test "a click below the last row clears the selection and leaves every key safe" {
+    for key in [DOWN, UP, 63277, 63276, 63275, 63273, ENTER] {
+        for mods in [ui.Mods {}, ui.Mods { shift: true }] {
+            let a = demo.show("playlist")
+            a.pane = .Table
+            let b = bench(a)
+            let t = layout(b.rig.a).table ?? box(0.0, 0.0, 0.0, 0.0)
+            b.click(t.x + 60.0, t.y + HEAD + 12.0)
+            assert b.rig.a.picked.count == 1
+            b.click(t.x + 60.0, t.y + t.h - 12.0)
+            assert b.rig.a.picked.count == 0 && b.rig.a.picked.cursor < b.rig.a.rows.len()
+            b.keys("a", ui.Mods { cmd: true })
+            assert b.rig.a.picked.count == b.rig.a.rows.len()
+            b.key(key, mods)
+        }
+    }
+}
