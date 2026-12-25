@@ -1,0 +1,39 @@
+namespace panel
+
+@derive(Copy)
+struct Spring { from: f32 = 0.0, speed: f32 = 0.0, to: f32 = 0.0, at: f64 = -1000.0, rate: f32 = 14.0 }
+
+priv fn Spring.sample(s: Spring, now: f64) -> (f32, f32) {
+    let t = std.f64.max(now - s.at, 0.0).to_f32()
+    let left = std.f32.exp(-s.rate * t)
+    let away = s.from - s.to
+    let push = s.speed + s.rate * away
+    (s.to + (away + push * t) * left, (s.speed - s.rate * push * t) * left)
+}
+
+fn Spring.value(s: Spring, now: f64) -> f32 { if s.moving(now) { s.sample(now).0 } else { s.to } }
+
+fn Spring.moving(s: Spring, now: f64) -> bool {
+    if s.from == s.to && s.speed == 0.0 { return false }
+    let (value, speed) = s.sample(now)
+    (value - s.to).abs() > 0.002 || speed.abs() > 0.02
+}
+
+fn Spring.toward(mut s: Spring, now: f64, to: f32, rate: f32, instant: bool) {
+    if instant {
+        s = Spring { from: to, to, at: now, rate }
+        return
+    }
+    if s.to == to { return }
+    let (from, speed): (f32, f32) = if s.moving(now) { s.sample(now) } else { (s.to, 0.0) }
+    s = Spring { from, speed, to, at: now, rate }
+}
+
+fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+fn unit(x: f32) -> f32 { std.f32.clamp(x, 0.0, 1.0) }
+
+fn smooth(x: f32) -> f32 {
+    let t = unit(x)
+    t * t * (3.0 - 2.0 * t)
+}

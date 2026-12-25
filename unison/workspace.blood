@@ -1,1 +1,1 @@
-Workspace { members: ["pitch", "tuner", "panel", "mac", "web"] }
+Workspace { members: ["pitch", "tuner", "panel", "panel/tools/shoot", "mac", "web"] }

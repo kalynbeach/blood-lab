@@ -1,0 +1,75 @@
+namespace panel
+
+fn place(s: Spot) -> ui.Id {
+    let root = ui.key("unison")
+    let list = root.child("sheet").child("at").child("body").child("roll").child("list")
+    match s {
+        .String(i) => root.child("foot").child("strings").index(i).child("hold")
+        .Row(i) => list.index(i).child("pick")
+        .Bar(.Tunings) => root.child("bar").child("tunings").child("press")
+        .Bar(.Settings) => root.child("bar").child("settings").child("press")
+        .Reference => list.child("a4").child("keys").child("down").child("press")
+    }
+}
+
+pub fn on(mut a: App, move msg: Msg, mut out: Vec<tuner.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Tuner(m) => tuner.on(mut a.tuner, move m, mut out)
+        .Power => tuner.on(mut a.tuner, if a.tuner.mic is .Live | .Asking { .Rest } else { .Listen }, mut out)
+        .Hold(i) => if i < a.tuner.settings.strings.len() {
+            tuner.on(mut a.tuner, .Aim(if a.tuner.aim == tuner.Aim.String(i) { .Auto } else { .String(i) }), mut out)
+        }
+        .Any => tuner.on(mut a.tuner, .Aim(if a.tuner.aim == tuner.Aim.Chromatic { .Auto } else { .Chromatic }), mut out)
+        .Tune(i) => {
+            if a.tuner.aim == tuner.Aim.Chromatic { tuner.on(mut a.tuner, .Aim(.Auto), mut out) }
+            tuner.on(mut a.tuner, .Choose(i), mut out)
+        }
+        .Tone => if a.tuner.tone is .Some { tuner.on(mut a.tuner, .Hush, mut out) } else {
+            let note = current(a)
+            tuner.on(mut a.tuner, .Tone(note), mut out)
+        }
+        .Open(s) => {
+            a.sheet = if a.sheet == .Some(s) { .None } else { .Some(s) }
+            if a.sheet.is_some() { cmds.focus(place(if s == .Tunings { .Row(picked(a)) } else { .Reference })) }
+        }
+        .Close => if a.sheet is .Some(s) {
+            a.sheet = .None
+            cmds.focus(place(.Bar(s)))
+        }
+        .Reach(s) => cmds.focus(place(s))
+    }
+    settle(mut a)
+}
+
+priv fn letters(mut v: ui.View<Msg>, a: App) {
+    let none = ui.Mods {}
+    let shift = ui.Mods { shift: true }
+    v.key(.Space, none, .Power)
+    for i in 0..a.tuner.settings.strings.len() { if i < 7 { v.key(.Char { ch: '1' + i.to_u32() }, none, .Hold(i)) } }
+    v.key(.Char { ch: 'a' }, none, .Tuner(.Aim(.Auto)))
+    v.key(.Char { ch: 'n' }, none, .Any)
+    v.key(.Char { ch: 't' }, none, .Tone)
+    let hz = a.tuner.settings.a4
+    v.key(.Char { ch: '[' }, none, .Tuner(.A4(hz - 1.0)))
+    v.key(.Char { ch: ']' }, none, .Tuner(.A4(hz + 1.0)))
+    v.key(.Char { ch: '[' }, shift, .Tuner(.A4(hz - 0.1)))
+    v.key(.Char { ch: '{' }, shift, .Tuner(.A4(hz - 0.1)))
+    v.key(.Char { ch: ']' }, shift, .Tuner(.A4(hz + 0.1)))
+    v.key(.Char { ch: '}' }, shift, .Tuner(.A4(hz + 0.1)))
+    if a.tuner.tone is .Some { v.key(.Escape, none, .Tuner(.Hush)) }
+}
+
+pub fn draw(a: App, mut v: ui.View<Msg>) {
+    let k = look(a)
+    let l = layout(a)
+    if a.sheet.is_none() { letters(mut v, a) }
+    v.stack("unison", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.bg), transition: .Snap }) }) { mut v =>
+        paint(mut v, a, k, l.figure)
+        hub(mut v, a, k, l)
+        chip(mut v, a, k, l)
+        bar(mut v, a, k, l)
+        reading(mut v, a, k, l)
+        foot(mut v, a, k, l)
+        sheet(mut v, a, k, l)
+    }
+}
