@@ -7,7 +7,11 @@ import { serve } from "./serve.ts"
 const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell")
 if (!await Bun.file(shell).exists()) throw Error("Set CHROMIUM_HEADLESS_SHELL to chrome-headless-shell")
 
-const NAMES = { listen: /^listen/i, rest: /^stop listening/i, tone: /^play/i, hush: /^stop the tone/i, settings: /^settings/i, light: /^light/i }
+const NAMES = {
+  listen: /^listen$/i, rest: /^stop listening/i, tone: /^play/i, hush: /^stop the tone/i, fifth: /^String 5/,
+  tunings: /^Tuning,/, whole: /^Whole step/, any: /^Any note$/, settings: /^settings/i, light: /^light/i,
+  flats: /^Flats$/, input: /^Input 4$/, lastInput: /^Input 8$/,
+}
 const CENTS = 1
 const scratch = await mkdtemp(join(tmpdir(), "unison-check-"))
 const open = new Set<() => Promise<void>>()
@@ -106,6 +110,8 @@ function instrument() {
     document.dispatchEvent(new Event("visibilitychange"))
   }
 }
+
+type AXNode = { nodeId: string, parentId?: string, role: { value: string }, name?: { value: string }, description?: { value: string }, properties?: { name: string, value: { value: unknown } }[] }
 
 type Launch = { sound?: Buffer, flags?: string[], permission?: "granted" | "denied" | "prompt" }
 
@@ -214,7 +220,7 @@ async function browse({ sound, flags = [], permission }: Launch = {}) {
     assert(Math.abs(cents) < CENTS, `heard ${middle} Hz for ${hz} Hz, ${cents.toFixed(2)} cents: ${all.map(x => (1200 * Math.log2(x / hz)).toFixed(1)).join(" ")}`)
     return `${hz} Hz heard as ${middle.toFixed(2)}`
   }
-  return { call, run, until, click, tap, key, pace, shoot, drawn, visit, hear, errors, close }
+  return { call, run, until, middle, click, tap, key, pace, shoot, drawn, visit, hear, errors, close }
 }
 
 const site = serve(0)
@@ -224,6 +230,155 @@ const summary = (all: number[]) => { const s = all.toSorted((a, b) => a - b); re
 
 const only = Bun.argv[2]
 const cases: Record<string, () => Promise<string>> = {
+  async "accessibility tree, focus and choices"() {
+    const b = await browse({ sound: wav(110), permission: "granted" })
+    await b.call("Accessibility.enable")
+    const tree = async () => {
+      const { nodes }: { nodes: AXNode[] } = await b.call("Accessibility.getFullAXTree")
+      const find = (role: string, name: RegExp) => nodes.filter(n => n.role.value === role && name.test(n.name?.value ?? ""))
+      const property = (node: AXNode, key: string) => node.properties?.find(p => p.name === key)?.value.value
+      function pressed(name: RegExp, on: boolean) {
+        const [button] = find("button", name)
+        assert(button, String(name))
+        assert.equal(property(button, "pressed"), String(on), String(name))
+      }
+      function says(name: RegExp) {
+        const regions = nodes.filter(n => property(n, "live") === "polite")
+        assert.equal(regions.length, 1)
+        assert(find("StaticText", name).some(n => n.parentId === regions[0].nodeId), String(name))
+      }
+      return { find, pressed, says }
+    }
+    await b.visit(site.url.href)
+    const idle = await tree()
+    idle.says(/microphone off/i)
+    assert.equal(idle.find("button", /^Listen$/).length, 1)
+    idle.pressed(/^String 5/, false)
+    await b.key("Tab", 9)
+    assert(await b.run("document.activeElement === button('^Listen$')"))
+    await b.key("Enter", 13, "\r")
+    await b.until("mic === 'Live'")
+    assert(await b.run("document.activeElement === button('^Stop listening')"), "Listen lost focus")
+    await b.until("document.querySelector('[aria-live=polite]').textContent.includes('in tune')")
+    ;(await tree()).says(/A 2, in tune/i)
+    await b.shoot("listening")
+    await b.click("fifth")
+    const held = await tree()
+    held.pressed(/^String 5/, true)
+    assert.match(held.find("button", /^String 5/)[0].description?.value ?? "", /held/i)
+    await b.click("tunings")
+    const tunes = await tree()
+    assert.equal(tunes.find("dialog", /^Tunings$/).length, 1)
+    tunes.pressed(/^Standard,/, true)
+    tunes.pressed(/^Drop D,/, false)
+    await b.key("Escape", 27)
+    await b.click("settings")
+    const settings = await tree()
+    assert.equal(settings.find("dialog", /^Settings$/).length, 1)
+    settings.pressed(/^System default$/, true)
+    settings.pressed(/^System$/, true)
+    settings.pressed(/^Light$/, false)
+    settings.pressed(/^Sharps$/, true)
+    settings.pressed(/^Flats$/, false)
+    await b.click("light")
+    ;(await tree()).pressed(/^Light$/, true)
+    await b.key("Escape", 27)
+    for (let i = 0; i < 4; i++) await b.key("]", 221, "]")
+    await b.until("document.querySelector('[aria-live=polite]').textContent.includes('cents')")
+    ;(await tree()).says(/A 2, \d+ cents flat/i)
+    assert.deepEqual(b.errors, [])
+    await b.close()
+    return "one polite reading, microphone focus, pressed states and named dialogs"
+  },
+  async "touch scroll and tap on small phones"() {
+    const b = await browse({ permission: "granted" })
+    await b.call("Emulation.setTouchEmulationEnabled", { enabled: true })
+    await b.call("Page.addScriptToEvaluateOnNewDocument", { source: `navigator.mediaDevices.enumerateDevices = async () => Array.from({length: 9}, (_, i) => ({ kind: 'audioinput', label: 'Input ' + i, deviceId: String(i) }))` })
+    async function swipe(from: "whole" | "flats" | "input", direction = 1) {
+      const [x, y] = await b.middle(from)
+      const start = Date.now() / 1000 - 0.06
+      await b.call("Input.dispatchTouchEvent", { type: "touchStart", timestamp: start, touchPoints: [{ x, y }] })
+      for (let step = 1; step <= 5; step++) {
+        await b.call("Input.dispatchTouchEvent", { type: "touchMove", timestamp: start + step * 0.01, touchPoints: [{ x, y: y - direction * step * 22 }] })
+      }
+      await b.call("Input.dispatchTouchEvent", { type: "touchEnd", timestamp: start + 0.055, touchPoints: [] })
+    }
+    for (const [width, height] of [[844, 390], [667, 375], [360, 560]]) {
+      await b.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true })
+      await b.visit(site.url.href + "?size=" + width)
+      await b.tap("tunings")
+      await b.shoot("tunings-" + width)
+      const before = await b.run("localStorage.unison")
+      await swipe("whole")
+      await b.until("button('^Any note$')?.getBoundingClientRect().height >= 43", 2500)
+      assert.equal(await b.run("localStorage.unison"), before, "drag picked a tuning")
+      await b.shoot("end-" + width)
+      await b.tap("any")
+      await b.key("Escape", 27)
+      assert(await b.run("!!button('^Tuning, Any note')"))
+      await b.tap("settings")
+      await swipe("flats")
+      await b.until("button('^Input 8$')?.getBoundingClientRect().height >= 43", 2500)
+      await b.shoot("inputs-" + width)
+      await b.tap("lastInput")
+      await b.until("button('^Input 8$')?.ariaPressed === 'true'")
+      await swipe("input", -1)
+      await b.until("button('^Sharps$')?.ariaPressed === 'true'", 2500)
+      await b.key("Escape", 27)
+      await b.key("n", 78, "n")
+    }
+    assert.deepEqual(b.errors, [])
+    await b.close()
+    return "last tuning and input reached by momentum and tapped at all three sizes"
+  },
+  async "wrapping and device ellipsis"() {
+    const b = await browse({ permission: "granted" })
+    const device = "Scarlett audio interface " + "with multiple inputs ".repeat(4) + "USB"
+    await b.call("Page.addScriptToEvaluateOnNewDocument", { source: `
+      navigator.mediaDevices.enumerateDevices = async () => [{kind:'audioinput',deviceId:'test',label:${JSON.stringify(device)}}]
+      const canvas = CanvasRenderingContext2D.prototype, paint = canvas.fillText
+      window.lines = new Map()
+      canvas.fillText = function(text, x, y, max) {
+        if (this.font.includes('px system-ui') && !this.fillStyle.endsWith(', 0)')) lines.set(y, { text, width: this.measureText(text).width, max })
+        return paint.apply(this, arguments)
+      }` })
+    await b.visit(site.url.href + "#demo=denied")
+    await b.shoot("blocked")
+    const lines: { text: string, width: number, max?: number }[] = await b.run("[...lines.values()]")
+    const start = lines.findIndex(l => l.text.startsWith("Allow"))
+    assert(start >= 0)
+    const copy = lines.slice(start, lines.findIndex(l => l.text.endsWith("work.")) + 1)
+    assert.equal(copy.map(l => l.text).join(" "), "Allow it for this page in your browser, then listen again. Reference tones still work.")
+    assert(copy.length >= 3 && copy.every(l => l.width <= Math.min(l.max ?? Infinity, 264)), JSON.stringify(copy))
+    await b.click("settings")
+    await b.until("button('^Scarlett')")
+    assert.equal(await b.run("button('^Scarlett').ariaLabel"), device)
+    assert(await b.run("[...lines.values()].some(l => l.text.startsWith('Scarlett') && l.text.endsWith('…') && l.width <= 256)"))
+    await b.shoot("ellipsis")
+    assert.deepEqual(b.errors, [])
+    await b.close()
+    return "blocked instructions fit at natural width, full input name retained for speech"
+  },
+  async "Space after a mouse click and after Tab"() {
+    const b = await browse({ permission: "granted" })
+    await b.visit(site.url.href)
+    await b.click("fifth")
+    await b.key(" ", 32, " ")
+    assert(await b.run("asked.length === 1 && !!button('^Automatic$')"), "Space released the string")
+    await b.until("mic === 'Live'")
+    await b.shoot("mouse")
+    await b.key(" ", 32, " ")
+    await b.until(ended)
+    assert(await b.run("!!button('^Automatic$')"))
+    for (let i = 0; i < 12 && !await b.run("document.activeElement === button('^String 5')"); i++) await b.key("Tab", 9)
+    assert(await b.run("document.activeElement === button('^String 5')"))
+    await b.shoot("keyboard")
+    await b.key(" ", 32, " ")
+    assert(await b.run("asked.length === 1 && !button('^Automatic$')"), "keyboard Space skipped the focused string")
+    assert.deepEqual(b.errors, [])
+    await b.close()
+    return "mouse preserves the hold through start and stop, keyboard releases it"
+  },
   async "low E, a hidden page, Rest, saved settings, offline"() {
     const own = serve(0)
     const b = await browse({ sound: wav(82.41), permission: "granted" })

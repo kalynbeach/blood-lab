@@ -2,20 +2,23 @@ namespace panel
 
 fn place(s: Spot) -> ui.Id {
     let root = ui.key("unison")
-    let list = root.child("sheet").child("at").child("body").child("roll").child("list")
     match s {
         .String(i) => root.child("foot").child("strings").index(i).child("hold")
-        .Row(i) => list.index(i).child("pick")
+        .Row(which, i) => list_id(which).index(i).child("pick")
         .Bar(.Tunings) => root.child("bar").child("tunings").child("press")
         .Bar(.Settings) => root.child("bar").child("settings").child("press")
-        .Reference => list.child("a4").child("keys").child("down").child("press")
+        .Reference => list_id(.Settings).child("a4").child("keys").child("down").child("press")
     }
 }
 
 pub fn on(mut a: App, move msg: Msg, mut out: Vec<tuner.Cmd>, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Tuner(m) => tuner.on(mut a.tuner, move m, mut out)
-        .Power => tuner.on(mut a.tuner, if a.tuner.mic is .Live | .Asking { .Rest } else { .Listen }, mut out)
+        .Power => {
+            let stop = a.tuner.mic is .Live | .Asking
+            tuner.on(mut a.tuner, if stop { .Rest } else { .Listen }, mut out)
+            if !stop { cmds.focus(ui.key("unison").child("bar").child("mic").child("key").child("press")) }
+        }
         .Hold(i) => if i < a.tuner.settings.strings.len() {
             tuner.on(mut a.tuner, .Aim(if a.tuner.aim == tuner.Aim.String(i) { .Auto } else { .String(i) }), mut out)
         }
@@ -30,7 +33,7 @@ pub fn on(mut a: App, move msg: Msg, mut out: Vec<tuner.Cmd>, mut cmds: ui.Cmds<
         }
         .Open(s) => {
             a.sheet = if a.sheet == .Some(s) { .None } else { .Some(s) }
-            if a.sheet.is_some() { cmds.focus(place(if s == .Tunings { .Row(picked(a)) } else { .Reference })) }
+            if a.sheet.is_some() { cmds.focus(place(if s == .Tunings { .Row(.Tunings, picked(a)) } else { .Reference })) }
         }
         .Close => if a.sheet is .Some(s) {
             a.sheet = .None

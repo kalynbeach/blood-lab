@@ -50,6 +50,16 @@ priv fn event(move e: Event) -> tuner.Event {
     }
 }
 
+@export("unison_spoken")
+pub fn spoken(handle: u64) -> u64 {
+    std.hot.with_box_mut<State, u64>(handle) { mut s =>
+        let next = panel.spoken(s.model.app)
+        if next == s.spoken { return 0u64 }
+        s.spoken = next.clone()
+        std.hot.box_new<str>(move next)
+    }
+}
+
 @export("unison_commands")
 pub fn commands(handle: u64) -> u64 {
     std.hot.with_box_mut<State, u64>(handle) { mut s =>

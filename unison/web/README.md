@@ -15,7 +15,9 @@ From the repository root run `bun unison/web/build.ts`, then `bun unison/web/ser
 - `Cmd.Privacy` does nothing here, because a page cannot open browser settings. On `Platform.Web` the panel says it in words.
 - `build.ts` changes named lines of the toolchain's `ui.web` and stops if one is missing or appears twice.
 - `ui.web` paints boxes and text only. `site/vectors.js` adds lines, curves, arcs, dashes and flat triangles above the boxes and below the text of the same layer. It joins neighbouring curves with the same ink into one path, so a ring has no seams. It ignores the tail feather of a pulse and uses the first color of a shaded triangle. Icons, glyph atlases and images are not drawn and log an error.
-- A scrolling area moves with a wheel or trackpad but not with a finger, because `ui.web` does not turn a touch drag into a scroll.
+- The panel exports changes to its spoken reading to the polite live region already mounted by `ui.web`. The browser mirrors selected choices as pressed buttons.
+- Tunings and Settings each provide a surface the size of their list. A transparent browser scroller covers the visible part. The browser handles touch momentum and cancels a pending press on a drag. Scroll events move the panel through the same path as wheel input.
+- `site/text.js` uses the Blood text run’s cap trim and height to distinguish single lines from paragraphs. It wraps paragraphs at measured word boundaries and shortens overflowing labels with an ellipsis.
 - `#demo=NAME` shows one state from `panel.demo`. `#demo=play` runs a scripted session. Neither opens the microphone.
 
 ## Verification

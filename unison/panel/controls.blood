@@ -1,16 +1,25 @@
 namespace panel
 
 @derive(Copy, Eq)
-enum Face { Plain, Main, Down, Open, Off }
+enum Face { Plain, Main, Toggle(bool), Open, Off }
+
+fn selection(on: bool) -> u8 { if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE } }
+
+pub fn prepare_shortcuts(a: App, mut scene: ui.Scene<Msg>, ev: ui.engine.HostEvent) {
+    if !scene.eph.pointer_focus || a.sheet.is_some() { return }
+    if ev.input(0.0, 0.0) is .Some(.Key { key, mods }) && key is .Space && ui.engine.mac_mod_bits(mods) == 0 {
+        let _ = scene.eph.focus_to(ui.Id.none())
+    }
+}
 
 fn key(mut v: ui.View<Msg>, k: Look, id: str, text: str, name: str, w: ui.Sizing, h: f32, look: Face, move msg: Msg, inset: f32 = 12.0, font: ui.Font = face(14.0, ui.FACE_REGULAR, .Center), ringed: bool = true) {
-    let solid = look == .Main || look == .Down
+    let solid = look == .Main || look == .Toggle(true)
     let base = if solid { k.ink } else { k.key }
     let ink = if solid { k.bg } else if look == .Off { k.muted } else { k.ink }
     let shade = if solid {
         ui.Gradient { from: blend(k.ink, k.bg, 0.0), to: blend(k.ink, k.bg, if k.dark { 0.1 } else { 0.16 }), vertical: true }
     } else if look == .Open { ui.Gradient { from: k.wash_over(k.key, k.sunk, if k.dark { 0.55 } else { 0.12 }), to: k.key, vertical: true } } else if look == .Off { ui.Gradient { from: k.key, to: k.key, vertical: true } } else { ui.Gradient { from: k.top, to: k.low, vertical: true } }
-    let raised = look == .Plain || look == .Main
+    let raised = look == .Plain || look == .Main || look == .Toggle(false)
     let shell = v.style(ui.Style {
         gradient: .Some(shade), bg: .Some(base), transition: .Snap
         shadow_blur: if raised { 4.0 } else { 0.0 }, shadow_dy: if raised { 1.0 } else { 0.0 }, shadow_alpha: if !raised { 0.0 } else if k.dark { 0.6 } else { 0.14 }
@@ -29,7 +38,7 @@ fn key(mut v: ui.View<Msg>, k: Look, id: str, text: str, name: str, w: ui.Sizing
         })
         let same = msg.clone()
         v.button_box("press", name, w, .Fixed(h), st, move msg)
-        let state = match look { .Off => ui.DISABLED, .Down => ui.SELECTED, .Open => ui.EXPANDED, _ => 0u8 }
+        let state = match look { .Off => ui.DISABLED, .Toggle(on) => selection(on), .Open => ui.EXPANDED, _ => 0u8 }
         if state != 0u8 { v.describe(state, "") }
         if look != .Off { v.on_key(.Space, ui.Mods {}, move same) }
         if quiet is .Some(wide) && !text.is_empty() {
@@ -78,7 +87,7 @@ priv fn microphone(mut v: ui.View<Msg>, a: App, k: Look, h: f32) {
     let on = a.tuner.mic == .Live
     let busy = on || a.tuner.mic == .Asking
     v.stack("mic", ui.Box.fixed(h, h)) { mut v =>
-        key(mut v, k, "key", "", if busy { "Stop listening" } else { "Listen" }, .Fixed(h), h, .Plain, .Power, 0.0)
+        key(mut v, k, "key", "", if busy { "Stop listening" } else { "Start listening" }, .Fixed(h), h, .Plain, .Power, 0.0)
         v.col("mark", pad((h - 11.0) / 2.0, (h - 16.0) / 2.0)) { mut v =>
             v.stack("glyph", ui.Box.fixed(11.0, 16.0)) { mut v =>
                 let ink = if on { k.ink } else { k.muted }
@@ -129,6 +138,6 @@ fn aim(mut v: ui.View<Msg>, a: App, k: Look, l: Layout) {
         v.text_box("now", text, .Fill, .Fixed(l.press), v.style(ui.Style { color: .Some(if held { k.ink } else { k.muted }), font: face(14.0), text_trim: .Cap }))
         if held { key(mut v, k, "auto", if w < 300.0 { "Auto" } else { "Automatic" }, "Automatic", .Fixed(if w < 300.0 { 56.0 } else { 90.0 }), l.press, .Plain, .Tuner(.Aim(.Auto)), 6.0) }
         if a.tuner.aim == tuner.Aim.Chromatic { key(mut v, k, "strings", "Strings", "Tune the strings", .Fixed(72.0), l.press, .Plain, .Any) }
-        key(mut v, k, "tone", if tone { "Stop" } else { "Play ${spell(a, note)}" }, if tone { "Stop the tone" } else { "Play ${spelled(a, note)} ${note.octave()}" }, .Fixed(82.0), l.press, if tone { .Down } else { .Plain }, .Tone, 6.0)
+        key(mut v, k, "tone", if tone { "Stop" } else { "Play ${spell(a, note)}" }, if tone { "Stop the tone" } else { "Play ${spelled(a, note)} ${note.octave()}" }, .Fixed(82.0), l.press, .Toggle(tone), .Tone, 6.0)
     }
 }
