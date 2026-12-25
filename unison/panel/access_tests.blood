@@ -1,0 +1,16 @@
+namespace panel
+
+test "pointer focus leaves Space for the microphone and arrows still reach a string" {
+    let b = bench(demo.show("idle", .Mac))
+    assert b.press("String 5, A 2")
+    let space = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: ' ', b: 0, t_ns: 0 }
+    prepare_shortcuts(b.rig.a, mut b.scene, space)
+    b.key(' ')
+    assert b.rig.a.tuner.mic == .Asking && b.rig.a.tuner.aim == tuner.Aim.String(1)
+    assert b.focused() == "Stop listening"
+    assert b.press("String 5, A 2")
+    b.key(RIGHT)
+    prepare_shortcuts(b.rig.a, mut b.scene, space)
+    b.key(' ')
+    assert b.rig.a.tuner.mic == .Asking && b.rig.a.tuner.aim == tuner.Aim.String(2)
+}

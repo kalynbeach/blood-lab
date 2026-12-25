@@ -4,6 +4,7 @@ import { audio } from './audio.js'
 import { bridge } from './bridge.js'
 import { microphone } from './microphone.js'
 import { tone } from './tone.js'
+import { sheets } from './sheets.js'
 import { ground } from './vectors.js'
 
 const SETTINGS = 'unison'
@@ -46,7 +47,9 @@ function keys(send) {
   }, true)
 }
 
-function open({ wasm, handle }, send, resize) {
+function open({ wasm, handle }, send, resize, scroll) {
+  const updateSheets = sheets(scroll)
+  const live = document.querySelector('#blood-ui-live-polite')
   const { text, floats, readText, pluck } = bridge(wasm)
   const seconds = () => performance.now() / 1000
   let closed = false, pending = false, blocks = [], shade = ''
@@ -116,6 +119,9 @@ function open({ wasm, handle }, send, resize) {
     if (root.dataset.theme !== scheme) root.dataset.theme = scheme
     const next = ground(frame, surface.clientWidth, surface.clientHeight)
     if (next && next !== shade) root.style.background = themeColor.content = shade = next
+    updateSheets(frame)
+    const spoken = wasm.unison_spoken(handle)
+    if (spoken) live.textContent = readText(spoken)
     const batch = wasm.unison_commands(handle)
     if (batch) JSON.parse(readText(batch)).forEach(run)
   }

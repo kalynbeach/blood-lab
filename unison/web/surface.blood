@@ -11,6 +11,7 @@ priv struct State {
     moving: bool = true
     film: u32 = 0
     seen: f64 = 0.0
+    spoken: str = ""
 }
 
 priv fn draw(m: Host, mut v: ui.View<panel.Msg>) { panel.draw(m.app, mut v) }
@@ -51,6 +52,7 @@ pub fn step_surface(
     if kind == ui.engine.EV_RESIZE { s.model.app.w = a.to_f32() / 16.0; s.model.app.h = b.to_f32() / 16.0 }
     s.surface.shell.core.theme = if panel.is_dark(s.model.app) { .Dark } else { .Light }
     if s.moving { s.surface.win.invalidate() }
+    panel.prepare_shortcuts(s.model.app, mut s.surface.win, ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns })
     let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, draw, update)
     s.moving = s.film == 2 || panel.moving(s.model.app)
     if s.moving && !h.quit { h.wakeup = .Now }

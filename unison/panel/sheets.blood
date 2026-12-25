@@ -1,7 +1,13 @@
 namespace panel
 
 @derive(Copy, Eq)
-enum Spot { String(u64), Row(u64), Bar(Sheet), Reference }
+enum Spot { String(u64), Row(Sheet, u64), Bar(Sheet), Reference }
+
+fn Sheet.name(s: Sheet) -> str { match s { .Tunings => "Tunings", .Settings => "Settings" } }
+
+fn list_id(s: Sheet) -> ui.Id {
+    ui.key("unison").child("sheet").child("at").child("body").child(s.name()).child("content").child("list")
+}
 
 priv fn row_height(l: Layout) -> f32 { if l.press > 40.0 { 44.0 } else { 31.0 } }
 
@@ -32,9 +38,14 @@ fn sheet(mut v: ui.View<Msg>, a: App, k: Look, l: Layout) {
             let st = v.style(ui.Style { focus_for: away, overlay: true, blocks_input: true, bg: .Some(k.panel), border_w: 1.0, border: .Some(k.edge), pad: ui.Insets.all(4.0), shadow_blur: 40.0, shadow_dy: 16.0, shadow_alpha: if k.dark { 0.7 } else { 0.14 } })
             v.col("body", ui.Box { w: .Fixed(w), h: .Fixed(tall + 16.0 + tail), style: st }) { mut v =>
                 v.describe_dialog()
-                v.scroll("roll", ui.Box.fixed(w - 8.0, tall + 8.0)) { mut v =>
-                    v.col("list", ui.Box { w: .Fixed(w - 8.0), h: .Fixed(long + 8.0), pad: ui.Insets.all(4.0) }) { mut v =>
-                        match which { .Tunings => tunings(mut v, a, k, l, w - 16.0), .Settings => settings(mut v, a, k, l, w - 16.0) }
+                v.scroll(which.name(), ui.Box.fixed(w - 8.0, tall + 8.0)) { mut v =>
+                    v.stack("content", ui.Box.fixed(w - 8.0, long + 8.0)) { mut v =>
+                        if a.platform == .Web {
+                            v.surface("scroll", if which == .Tunings { 1 } else { 2 }, .Fill, .Fill)
+                        }
+                        v.col("list", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(4.0) }) { mut v =>
+                            match which { .Tunings => tunings(mut v, a, k, l, w - 16.0), .Settings => settings(mut v, a, k, l, w - 16.0) }
+                        }
                     }
                 }
                 if which == .Tunings { v.col("own", pad(4.0, 0.0)) { mut v => edit(mut v, a, k, l, w - 16.0) } }
@@ -43,18 +54,18 @@ fn sheet(mut v: ui.View<Msg>, a: App, k: Look, l: Layout) {
     }
 }
 
-priv fn choice(mut v: ui.View<Msg>, a: App, k: Look, i: u64, count: u64, name: str, note: str, w: f32, h: f32, on: bool, move msg: Msg) {
+priv fn choice(mut v: ui.View<Msg>, which: Sheet, k: Look, i: u64, count: u64, name: str, note: str, w: f32, h: f32, on: bool, move msg: Msg) {
     v.stack_ix(i, ui.Box.fixed(w, h)) { mut v =>
         if on { fill(mut v, ui.Rect.new(0.0, 0.0, w, h), k.ink) }
         let ink = if on { k.bg } else { k.ink }
         write(mut v, name, ui.Rect.new(8.0, 0.0, w - 16.0, h), face(14.0), ink)
         if !note.is_empty() { mono_right(mut v, note, w - 8.0, 0.0, h, 11.0, ink) }
         push(mut v, "pick", if note.is_empty() { name } else { "$name, ${note.replace("♯", " sharp").replace("♭", " flat")}" }, w, h, ghost(k), move msg)
-        v.describe(if on { ui.CHECKED } else { 0u8 }, "")
-        if i > 0 { v.on_key(.Up, ui.Mods {}, .Reach(.Row(i - 1))) }
-        if i + 1 < count { v.on_key(.Down, ui.Mods {}, .Reach(.Row(i + 1))) }
-        v.on_key(.Home, ui.Mods {}, .Reach(.Row(0)))
-        v.on_key(.End, ui.Mods {}, .Reach(.Row(count - 1)))
+        v.describe(selection(on), "")
+        if i > 0 { v.on_key(.Up, ui.Mods {}, .Reach(.Row(which, i - 1))) }
+        if i + 1 < count { v.on_key(.Down, ui.Mods {}, .Reach(.Row(which, i + 1))) }
+        v.on_key(.Home, ui.Mods {}, .Reach(.Row(which, 0)))
+        v.on_key(.End, ui.Mods {}, .Reach(.Row(which, count - 1)))
     }
 }
 
@@ -71,9 +82,9 @@ priv fn tunings(mut v: ui.View<Msg>, a: App, k: Look, l: Layout, w: f32) {
     let any = a.tuner.aim == tuner.Aim.Chromatic
     for i in 0..all.len() {
         let names = std.text.join([n.name(a.tuner.settings.spelling) for n in all[i].strings], " ")
-        choice(mut v, a, k, i, all.len() + 1, all[i].name, names, w, h, !any && all[i].strings == a.tuner.settings.strings, .Tune(i))
+        choice(mut v, .Tunings, k, i, all.len() + 1, all[i].name, names, w, h, !any && all[i].strings == a.tuner.settings.strings, .Tune(i))
     }
-    choice(mut v, a, k, all.len(), all.len() + 1, "Any note", "", w, h, any, .Any)
+    choice(mut v, .Tunings, k, all.len(), all.len() + 1, "Any note", "", w, h, any, .Any)
 }
 
 priv fn edit(mut v: ui.View<Msg>, a: App, k: Look, l: Layout, w: f32) {
@@ -109,7 +120,7 @@ priv fn segments(mut v: ui.View<Msg>, k: Look, id: str, all: Vec<(str, bool, Msg
         v.row("keys", ui.Box.fixed(w, h)) { mut v =>
             for i in 0..all.len() {
                 let (name, on, msg) = all[i]
-                key(mut v, k, name, name, name, .Fixed(each), h, if on { .Down } else { .Plain }, msg.clone(), 4.0, face(14.0, ui.FACE_REGULAR, .Center), false)
+                key(mut v, k, name, name, name, .Fixed(each), h, .Toggle(on), msg.clone(), 4.0, face(14.0, ui.FACE_REGULAR, .Center), false)
             }
         }
         let keys = v.scope_id().child("keys")
@@ -154,10 +165,10 @@ priv fn settings(mut v: ui.View<Msg>, a: App, k: Look, l: Layout, w: f32) {
     space(mut v, "s3")
     heading(mut v, k, "input", "Input", w)
     let count = a.tuner.devices.len() + 1
-    choice(mut v, a, k, 0, count, "System default", "", w, row, s.device.is_empty(), .Tuner(.Device("")))
+    choice(mut v, .Settings, k, 0, count, "System default", "", w, row, s.device.is_empty(), .Tuner(.Device("")))
     for i in 0..a.tuner.devices.len() {
         let d = a.tuner.devices[i]
-        choice(mut v, a, k, i + 1, count, d.name, "", w, row, s.device == d.id, .Tuner(.Device(d.id.clone())))
+        choice(mut v, .Settings, k, i + 1, count, d.name, "", w, row, s.device == d.id, .Tuner(.Device(d.id.clone())))
     }
     if a.tuner.fell_back {
         v.text_box("lost", "Your chosen input is not connected. Using the system default.", .Fixed(w), .Fixed(40.0), v.style(ui.Style { color: .Some(k.muted), font: face(13.0), pad: ui.Insets { top: 6.0 } }))

@@ -33,7 +33,8 @@ priv fn strings(mut v: ui.View<Msg>, a: App, k: Look, w: f32, h: f32) {
                 if pinned { outline(mut v, ui.Rect.new(0.0, 0.0, cell, h), k.ink) }
                 else if live { fill(mut v, ui.Rect.new(8.0, h - 2.0, cell - 16.0, 2.0), k.ink) }
                 push(mut v, "hold", "String ${count - i}, ${spelled(a, note)} ${note.octave()}", cell, h, ghost(k), .Hold(i))
-                v.describe(if pinned { ui.CHECKED } else { 0u8 }, if tuned { "In tune" } else { "Not tuned" })
+                let status = if tuned { "In tune" } else { "Not tuned" }
+                v.describe(selection(pinned), if pinned { "Held. $status" } else { status })
                 if i > 0 { v.on_key(.Left, ui.Mods {}, .Reach(.String(i - 1))) }
                 if i + 1 < count { v.on_key(.Right, ui.Mods {}, .Reach(.String(i + 1))) }
                 let size = std.f32.min(44.0, std.f32.min(cell - 2.0, h - 34.0))
