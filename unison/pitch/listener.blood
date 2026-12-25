@@ -2,6 +2,8 @@ namespace pitch
 
 priv const HISTORY: u64 = 32768
 priv const GATE: f64 = 0.0005
+priv const SETTLED: u64 = 10
+priv const CERTAIN: u64 = 3
 
 pub struct Listener {
     priv rate: f64
@@ -24,9 +26,13 @@ pub struct Listener {
     priv energy: f64 = 0.0
     priv spectrum: Spectrum = Spectrum.new()
     priv reading: Option<Reading> = .None
+    priv pitch: Option<Pitch> = .None
     priv candidate: f64 = 0.0
     priv tracked: f64 = 0.0
     priv ringing: f64 = 0.0
+    priv left: [f64; 8] = [0.0; 8]
+    priv struck: u64 = 0
+    priv again: u64 = 0
     priv stable: u64 = 0
     priv beat: Beat = Beat {}
     priv aim: Option<f64> = .None
@@ -45,11 +51,12 @@ pub fn Listener.new(rate: u32) -> Listener {
 }
 
 pub fn Listener.feed(mut l: Listener, interleaved: [f32], channels: u64) {
-    if channels == 0 || channels > 32 { return }
-    if l.channel >= channels { l.channel = 0 }
+    if channels == 0 { return }
+    let heard = std.num.min(channels, 32)
+    if l.channel >= heard { l.channel = 0 }
     let i: u64 = 0
     while i + channels <= interleaved.len() {
-        for c in 0..channels {
+        for c in 0..heard {
             let x = interleaved[i + c].to_f64() - l.mean[c]
             l.mean[c] += l.dc * x
             l.power[c] += x * x
@@ -66,7 +73,7 @@ pub fn Listener.feed(mut l: Listener, interleaved: [f32], channels: u64) {
             l.sum = 0.0
             l.count += 1
             if l.count % l.hop == 0 {
-                l.update(channels)
+                l.update(heard)
                 if l.aim is .Some(hz) { l.beat = l.demodulate(hz) }
             }
         }
@@ -80,9 +87,15 @@ priv fn Listener.update(mut l: Listener, channels: u64) {
         if l.power[c] > l.power[best] { best = c }
     }
     let power = l.filtered / l.hop.to_f64()
-    if power > l.energy * 2.0 && l.reading is .Some(old) { l.ringing = old.hz }
+    if power > l.energy * 2.0 && l.reading is .Some(old) {
+        l.ringing = old.hz
+        l.struck = l.count
+        l.again = 0
+        l.left = l.spectrum.powers(old.hz)
+    }
     if power < GATE * GATE { l.ringing = 0.0 }
     l.filtered = 0.0
+    l.pitch = .None
     if l.power[best] > 2.0 * l.power[l.channel] {
         l.channel = best
         l.active = 0
@@ -100,7 +113,15 @@ priv fn Listener.update(mut l: Listener, channels: u64) {
         l.reading = .None
         return
     }
-    let peak = l.spectrum.detect(l.history, l.count, l.rate, std.num.min(l.active, 8 * l.hop), l.tracked, l.ringing)
+    l.spectrum.measure(l.history, l.count, l.rate, std.num.min(l.active, 8 * l.hop))
+    let peak = l.spectrum.detect(l.tracked, l.ringing)
+    if l.ringing > 0.0 {
+        l.again = if l.spectrum.replucked(peak, l.ringing, l.left) { l.again + 1 } else { 0 }
+        if l.again == CERTAIN {
+            l.ringing = 0.0
+            peak = l.spectrum.detect(l.tracked, 0.0)
+        }
+    }
     let .Some(p) = peak else {
         l.reading = .None
         l.candidate = 0.0
@@ -109,6 +130,7 @@ priv fn Listener.update(mut l: Listener, channels: u64) {
     }
     let same = (l.candidate / p.hz - 1.0).abs() < 0.025
     l.candidate = p.hz
+    if same && l.count - l.struck >= SETTLED * l.hop && (p.hz / l.ringing - 1.0).abs() < 0.03 { l.ringing = 0.0 }
     let four_periods = (4.0 * l.rate / p.hz).to_u64()
     l.stable = if same { l.stable + l.hop } else { std.num.min(l.active, std.num.max(3 * l.hop, four_periods)) }
     if !same || (p.hz < 55.0 && l.stable < 4 * l.hop + four_periods) {
@@ -116,6 +138,7 @@ priv fn Listener.update(mut l: Listener, channels: u64) {
         return
     }
     if l.active >= 8 * l.hop { l.tracked = p.hz }
+    l.pitch = .Some(p)
     let hz = refine(l.history, l.count, l.rate, l.stable, p)
     l.reading = if hz >= LOWEST_HZ * 0.997 && hz <= HIGHEST_HZ * 1.003 {
         .Some(Reading { hz: hz.clamp(LOWEST_HZ, HIGHEST_HZ), clarity: p.clarity })

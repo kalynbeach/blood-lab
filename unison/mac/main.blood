@@ -9,7 +9,10 @@ pub fn main() -> u8 {
     provide { std.sys.Host, Mac, Live, ui.WindowHost } {
         let args = std.os.args()
         if args.is_empty() || args[0].starts_with("-psn_") {
-            let .Some(home) = std.sys.Env.var_non_empty("HOME") else { return 1 }
+            let .Some(home) = std.sys.Env.var_non_empty("HOME") else {
+                std.sys.Stdio.eprintln("Unison needs HOME to find its settings.")
+                return 1
+            }
             if serve("$home/Library/Application Support/Unison") { return 0 }
             std.sys.Stdio.eprintln("Unison couldn’t open the window.")
             return 1

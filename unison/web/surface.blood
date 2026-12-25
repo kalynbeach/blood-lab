@@ -42,7 +42,7 @@ pub fn step_surface(
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
     let clock = now_ns.to_f64() / 1000000000.0
-    if s.film == 0 { s.model.app.now = clock }
+    if s.film == 0 { panel.pass(mut s.model.app, clock, mut s.model.commands) }
     if s.film == 2 {
         if clock - s.seen > 0.0 { panel.demo.play(mut s.model.app, std.f64.min(clock - s.seen, 0.05)) }
         s.moving = true
@@ -63,7 +63,7 @@ pub fn edit_surface(
 ) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.app.now = time_ns.to_f64() / 1000000000.0
+    panel.pass(mut s.model.app, time_ns.to_f64() / 1000000000.0, mut s.model.commands)
     s.surface.edit_with(mut s.model, id, time_ns, basis, command, anchor, caret, data, draw, update)
 }
 

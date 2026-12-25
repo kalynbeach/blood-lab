@@ -160,6 +160,6 @@ priv fn settings(mut v: ui.View<Msg>, a: App, k: Look, l: Layout, w: f32) {
         choice(mut v, a, k, i + 1, count, d.name, "", w, row, s.device == d.id, .Tuner(.Device(d.id.clone())))
     }
     if a.tuner.fell_back {
-        v.text_box("lost", "The chosen input is not here. Using the system default.", .Fixed(w), .Fixed(40.0), v.style(ui.Style { color: .Some(k.muted), font: face(13.0), pad: ui.Insets { top: 6.0 } }))
+        v.text_box("lost", "Your chosen input is not connected. Using the system default.", .Fixed(w), .Fixed(40.0), v.style(ui.Style { color: .Some(k.muted), font: face(13.0), pad: ui.Insets { top: 6.0 } }))
     }
 }

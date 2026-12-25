@@ -219,3 +219,43 @@ test "tab shows where it is on every control" {
         assert seen.len() >= 4
     }
 }
+
+test "the figure returns when the same string is plucked after it fades" {
+    let a = open(.Mac)
+    let out: Vec<tuner.Cmd> = []
+    a.tuner.mic = .Live
+    let play = [(48u64, 0.4f32), (138, 0.0), (78, 0.4)]
+    let at: u64 = 0
+    for (blocks, loud) in play {
+        for _ in 0..blocks {
+            let wave: Vec<f32> = []
+            for i in 0..800u64 { wave.push(loud * std.f32.sin(((at + i) % 48000).to_f32() * 110.0 * std.f32.TAU / 48000.0)) }
+            at += 800
+            a.now = at.to_f64() / 48000.0
+            hear(mut a, wave, 1, mut out)
+        }
+    }
+    assert a.tuner.meter is .Live(_) && a.figure.gate.value(a.now) > 0.99
+}
+
+test "a failed microphone says why and a lost input says what replaced it" {
+    assert talk(demo.show("failed", .Web)).say.contains("Close other apps that use it")
+    assert talk(demo.show("fallback", .Mac)).say.contains("Using the system default")
+}
+
+test "the echo of a tone that ends while the microphone is off stays unheard" {
+    let a = open(.Web)
+    let out: Vec<tuner.Cmd> = []
+    tuner.on(mut a.tuner, .Tone(tuner.Note { midi: 45 }), mut out)
+    pass(mut a, 4.0, mut out)
+    tuner.on(mut a.tuner, .Host(.ToneEnded(1)), mut out)
+    a.tuner.mic = .Live
+    a.now = 4.2
+    report(mut a, .Some(pitch.Reading { hz: 110.0, clarity: 1.0 }), mut out)
+    assert a.tuner.meter is .Waiting
+    a.now = 4.35
+    report(mut a, .Some(pitch.Reading { hz: 110.0, clarity: 1.0 }), mut out)
+    assert a.tuner.meter is .Live(_)
+    pass(mut a, 7.0, mut out)
+    assert a.tuner.meter is .Waiting
+}

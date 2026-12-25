@@ -58,6 +58,12 @@ pub fn hear(mut a: App, interleaved: [f32], channels: u64, mut out: Vec<tuner.Cm
     follow(mut a, strobe, level)
 }
 
+pub fn pass(mut a: App, now: f64, mut out: Vec<tuner.Cmd>) {
+    a.now = now
+    tuner.on(mut a.tuner, .Host(.Clock((now * 1000.0).to_u64())), mut out)
+    settle(mut a)
+}
+
 fn report(mut a: App, reading: Option<pitch.Reading>, mut out: Vec<tuner.Cmd>) {
     tuner.on(mut a.tuner, .Host(.Clock((a.now * 1000.0).to_u64())), mut out)
     tuner.on(mut a.tuner, .Host(.Heard(reading)), mut out)

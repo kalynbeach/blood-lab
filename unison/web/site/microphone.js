@@ -69,7 +69,7 @@ export function microphone({ input, tap, tune, heard, report }) {
     if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
       const state = await allowed()
       if (turn === serial) say(state === 'prompt' && waited > HUMAN ? 'Off' : 'Denied')
-    } else if (error.name === 'NotFoundError') {
+    } else if (error.name === 'NotFoundError' || error.name === 'OverconstrainedError') {
       say('Missing')
     } else if (error.name === 'NotReadableError') {
       say('Failed', 'The microphone is busy. Close other apps that use it and try again.')
@@ -95,6 +95,7 @@ export function microphone({ input, tap, tune, heard, report }) {
       return say('Failed', window.isSecureContext ? 'This browser cannot use the microphone.' : 'The microphone needs a secure page. Open Unison over HTTPS.')
     }
     const turn = serial, asked = performance.now()
+    status = 'Asking'
     let stream
     try {
       const context = input.use('microphone')
@@ -103,7 +104,7 @@ export function microphone({ input, tap, tune, heard, report }) {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: false, noiseSuppression: false, autoGainControl: false,
-          channelCount: { ideal: 32 }, ...device && { deviceId: { ideal: device } },
+          channelCount: { ideal: 32 }, ...device && { deviceId: { exact: device } },
         },
       })
       await loaded
@@ -134,7 +135,7 @@ export function microphone({ input, tap, tune, heard, report }) {
     bright()
   })
   window.addEventListener('pagehide', () => {
-    if (!open) return
+    if (!open && status !== 'Asking') return
     release()
     say('Off')
   })

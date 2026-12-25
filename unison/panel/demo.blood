@@ -70,7 +70,7 @@ priv fn tuned(mut a: App, count: u64) {
 namespace panel.demo
 
 pub fn names() -> Vec<str> {
-    ["idle", "asking", "listening", "flat", "sharp", "near", "tuned", "fading", "tone", "denied", "missing", "tunings", "settings", "any-note", "held", "complete", "bass", "seven"]
+    ["idle", "asking", "listening", "flat", "sharp", "near", "tuned", "fading", "tone", "denied", "missing", "failed", "fallback", "tunings", "settings", "any-note", "held", "complete", "bass", "seven"]
 }
 
 pub fn show(name: str, platform: panel.Platform) -> panel.App {
@@ -79,10 +79,19 @@ pub fn show(name: str, platform: panel.Platform) -> panel.App {
     if name == "idle" { panel.settle(mut a); return a }
     panel.tell(mut a, .Tuner(.Listen))
     if name == "asking" { return a }
-    let mic: tuner.Mic = match name { "denied" => .Denied, "missing" => .Missing, _ => .Live }
+    if name == "fallback" {
+        a.tuner.settings.device = "gone"
+        panel.tell(mut a, .Tuner(.Host(.Mic(.Missing))))
+    }
+    let mic: tuner.Mic = match name {
+        "denied" => .Denied
+        "missing" => .Missing
+        "failed" => .Failed("The microphone is busy. Close other apps that use it and try again.")
+        _ => .Live
+    }
     panel.tell(mut a, .Tuner(.Host(.Mic(move mic))))
     match name {
-        "listening" => panel.hush(mut a, 0.5)
+        "listening" | "fallback" => panel.hush(mut a, 0.5)
         "flat" => panel.ring_out(mut a, 45, -12.4, 1.1)
         "sharp" => { panel.tuned(mut a, 2); panel.ring_out(mut a, 50, 8.7, 1.1) }
         "near" => { panel.tuned(mut a, 1); panel.ring_out(mut a, 45, -1.2, 0.46) }

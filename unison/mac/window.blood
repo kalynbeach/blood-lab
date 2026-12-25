@@ -37,7 +37,7 @@ fn Desk.report(mut d: Desk, move event: tuner.Event) {
 }
 
 priv fn Desk.time(mut d: Desk) needs { ui.WindowHost } {
-    d.face.app.now = (ui.WindowHost.now_ns() - d.born).to_f64() / 1000000000.0
+    panel.pass(mut d.face.app, (ui.WindowHost.now_ns() - d.born).to_f64() / 1000000000.0, mut d.face.out)
 }
 
 priv fn Desk.route(mut d: Desk, ev: ui.engine.HostEvent) needs { ui.WindowHost } {
@@ -78,7 +78,6 @@ priv fn Desk.frame(mut d: Desk) needs { Mac, ui.WindowHost } {
 
 priv fn Desk.advance(mut d: Desk) needs { Mac } {
     if d.face.drain() > 0 { d.scene.invalidate() }
-    else if panel.moving(d.face.app) { d.report(.Clock((d.face.app.now * 1000.0).to_u64())) }
 }
 
 priv extern service Live {

@@ -48,7 +48,7 @@ priv fn speech(m: tuner.Model, hold: Option<tuner.Hold>) -> str {
         .Asking => return "Waiting for the microphone"
         .Denied => return "Microphone blocked"
         .Missing => return "No microphone"
-        .Failed(_) => return "Microphone stopped"
+        .Failed(why) => return "Microphone failed. $why"
         .Live => {}
     }
     let .Some(h) = hold else { return if tuner.all_tuned(m) { "All in tune" } else { "Listening" } }
@@ -77,11 +77,14 @@ priv fn talk(a: App) -> Talk {
             Talk { word: "Microphone blocked", say: "Allow Unison in System Settings, under Privacy, then Microphone. Reference tones still work.", act: .Some(("Open System Settings", .Tuner(.Privacy))) }
         }
         .Missing => Talk { word: "No microphone", say: "Connect one, then listen again. Reference tones still work." }
-        .Failed(_) => Talk { word: "Microphone stopped", say: "Listen again to restart it. Reference tones still work." }
-        .Live => match a.tuner.aim {
-            .Auto => Talk { word: "Play a string", say: "Listening for the nearest one." }
-            .String(_) => Talk { word: "Play ${spell(a, current(a))}", say: "Listening for this string only." }
-            .Chromatic => Talk { word: "Play a note", say: "Listening for the nearest semitone." }
+        .Failed(why) => Talk { word: "Microphone failed", say: "$why Reference tones still work." }
+        .Live => {
+            let t = match a.tuner.aim {
+                .Auto => Talk { word: "Play a string", say: "Listening for the nearest one." }
+                .String(_) => Talk { word: "Play ${spell(a, current(a))}", say: "Listening for this string only." }
+                .Chromatic => Talk { word: "Play a note", say: "Listening for the nearest semitone." }
+            }
+            if a.tuner.fell_back { Talk { say: "Your chosen input is not connected. Using the system default.", ..t } } else { t }
         }
     }
 }

@@ -48,7 +48,7 @@ priv fn Desk.listen(mut d: Desk, move id: str, ask: bool) needs { Mac } {
         1 => .Asking
         2 => .Denied
         3 => .Missing
-        _ => .Failed("Couldn’t start the microphone.")
+        _ => .Failed("Unison couldn’t start the microphone.")
     }
     d.report(.Mic(move mic))
 }

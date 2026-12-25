@@ -25,12 +25,14 @@ priv struct Blend {
     weight: f64 = 0.0
 }
 
-priv fn Blend.add(mut b: Blend, partial: f64, power: f64, turns: f64) {
-    b.sum += power * partial * (turns - turns.round())
+priv fn Blend.add(mut b: Blend, partial: f64, power: f64, turns: f64, expected: f64) {
+    b.sum += power * partial * (turns - (turns - expected).round())
     b.weight += power * partial * partial
 }
 
 priv fn Blend.turns(b: Blend) -> f64 { if b.weight > 0.0 { b.sum / b.weight } else { 0.0 } }
+
+priv fn steady(lowest: u64) -> (u64, u64) { (if lowest > 1 { lowest } else { 0 }, std.num.max(lowest, 1)) }
 
 fn refine(history: [f64], count: u64, rate: f64, available: u64, p: Pitch) -> f64 {
     let seconds = std.f64.clamp(19.0 / p.hz, 0.16, 0.55)
@@ -40,14 +42,13 @@ fn refine(history: [f64], count: u64, rate: f64, available: u64, p: Pitch) -> f6
     let n = std.num.min(span - 1, (periods / cycles).round().to_u64())
     let gap = span - n
     let blend = Blend {}
-    let first = if p.partial > 2.0 { p.partial } else { 1.0 }
-    let last = std.f64.max(first, 2.0)
-    let k = first
-    while k <= last {
+    let (first, last) = steady(p.partial - 1)
+    for i in first..=last {
+        if p.partials[i] == 0.0 { continue }
+        let k = (i + 1).to_f64()
         let a = project(history, count - gap, n, cycles * k)
         let b = project(history, count, n, cycles * k)
-        blend.add(k, std.f64.min(a.power(), b.power()), b.angle() - a.angle() - cycles * k * gap.to_f64())
-        k += 1.0
+        blend.add(k, std.f64.min(a.power(), b.power()), b.angle() - a.angle() - cycles * k * gap.to_f64(), (p.partials[i] - p.hz * k) * gap.to_f64() / rate)
     }
     p.hz + blend.turns() * rate / gap.to_f64()
 }
@@ -89,15 +90,19 @@ fn Listener.demodulate(l: Listener, hz: f64) -> Beat {
         strongest = std.f64.max(strongest, levels[i])
     }
     if strongest < GATE * 0.2 { return Beat {} }
-    let source = for i in 0..PARTIALS {
-        if levels[i] >= strongest * 0.25 { break i }
-    } else { return Beat {} }
+    let heard: view Option<Pitch> = l.pitch
+    let lowest = if heard is .Some(p) && p.partial <= PARTIALS { p.partial - 1 } else {
+        for i in 0..PARTIALS { if levels[i] >= strongest * 0.18 { break i } } else { return Beat {} }
+    }
     if l.beat.time == 0 {
-        beat.turn = beat.phase[source] / (source + 1).to_f64()
+        beat.turn = beat.phase[lowest] / (lowest + 1).to_f64()
     } else {
         let blend = Blend {}
-        for i in (if source > 1 { source } else { 0 })..=std.num.max(source, 1) {
-            blend.add((i + 1).to_f64(), levels[i] * levels[i], beat.phase[i] - l.beat.phase[i])
+        let (first, last) = steady(lowest)
+        for i in first..=last {
+            let k = (i + 1).to_f64()
+            let drift = if heard is .Some(p) { (if p.partials[i] > 0.0 { p.partials[i] } else { p.hz * k }) - hz * k } else { 0.0 }
+            blend.add(k, levels[i] * levels[i], beat.phase[i] - l.beat.phase[i], drift * elapsed)
         }
         beat.turn = l.beat.turn + blend.turns()
     }

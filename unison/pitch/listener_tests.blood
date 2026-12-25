@@ -256,3 +256,65 @@ test "a missing fundamental keeps phase through a change of dominant partial" {
         }
     }
 }
+
+test "plucking the same string again keeps its octave" {
+    for hz in [82.407f64, 110.0] {
+        let first = signal(hz, 48000, 1.6, [0.2, 0.45, 0.2, 0.1], 0.0001, 0.0)
+        let again = signal(hz, 48000, 1.05, [0.2, 0.45, 0.2, 0.1], 0.0001, 0.0)
+        for i in 0..again.len() { first[26400 + i] += again[i] }
+        let l = Listener.new(48000)
+        listen(mut l, first.view_of()[0..14400], 1, 256)
+        for i in 15..80 {
+            l.feed(first.view_of()[(i * 960)..((i + 1) * 960)], 1)
+            if l.reading() is .Some(r) { assert cents(r.hz, hz).abs() < 50.0 }
+        }
+        expect_note(l, hz, 5.0)
+    }
+}
+
+priv fn turning(mut l: Listener, samples: [f32], hz: f64) -> f64 {
+    l.aim(.Some(hz))
+    listen(mut l, samples[0..14400], 1, 960)
+    let turns = 0.0
+    let .Some(last) = l.strobe() else { assert false; return 0.0 }
+    for i in 15..40 {
+        l.feed(samples[(i * 960)..((i + 1) * 960)], 1)
+        let .Some(s) = l.strobe() else { assert false; return 0.0 }
+        let step = (s.turn - last.turn).to_f64()
+        turns += step - step.round()
+        last = s
+    }
+    turns * 2.0
+}
+
+test "the strobe turns the way the reading leans when the partials disagree" {
+    let tone = signal(109.5, 48000, 0.8, [0.1, 0.0, 0.0, 0.0], 0.0, 0.0)
+    let third = signal(331.5, 48000, 0.8, [0.5, 0.0, 0.0, 0.0], 0.0, 0.0)
+    for i in 0..tone.len() { tone[i] += third[i] }
+    let l = Listener.new(48000)
+    let speed = turning(mut l, tone, 110.0)
+    let .Some(r) = l.reading() else { assert false; return }
+    assert r.hz < 110.0 && (speed - (r.hz - 110.0)).abs() < 0.1
+}
+
+test "a partial far from its harmonic or a string far from its target keeps the sign of the error" {
+    let tone = signal(987.7666, 48000, 0.8, [0.3, 0.0, 0.0, 0.0], 0.0, 0.0)
+    let sharp = signal(987.7666 * 2.0 + 8.0, 48000, 0.8, [0.276, 0.0, 0.0, 0.0], 0.0, 0.0)
+    for i in 0..tone.len() { tone[i] += sharp[i] }
+    let l = Listener.new(48000)
+    listen(mut l, tone, 1, 960)
+    let .Some(r) = l.reading() else { assert false; return }
+    assert r.hz > 987.7666 && r.hz < 991.7666
+    let string = signal(343.0, 48000, 0.8, [0.05, 0.5, 0.0, 0.0], 0.0, 0.0)
+    let l = Listener.new(48000)
+    assert (turning(mut l, string, 329.63) - 13.37).abs() < 0.1
+}
+
+test "an interface wider than the listener reads its first inputs" {
+    let data = signal(110.0, 48000, 0.4, [0.4, 0.1, 0.0, 0.0], 0.0, 0.0)
+    let wide = Vec.filled<f32>(data.len() * 40, 0.0)
+    for i in 0..data.len() { wide[i * 40 + 3] = data[i] }
+    let l = Listener.new(48000)
+    listen(mut l, wide, 40, 256)
+    expect_note(l, 110.0, 0.2)
+}

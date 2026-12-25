@@ -45,7 +45,7 @@ fn Figure.advance(mut f: Figure, m: tuner.Model, strobe: Option<pitch.Strobe>, l
         if f.note != .Some(h.target.note) {
             if f.note.is_none() || f.gate.value(now) < 0.08 || reduced { f.take(h.target.note, strobe, now, reduced) }
             else { f.gate.toward(now, 0.0, 60.0, false) }
-        }
+        } else if f.gate.to != 1.0 { f.gate.toward(now, 1.0, 40.0, reduced) }
         f.beats = if live { h.target.hz.to_f32() * ratio(h.cents) } else { f.beats * std.f32.exp(-dt / 0.4) }
     } else { f.beats *= std.f32.exp(-dt / 0.2) }
     f.turn += f.beats * dt
