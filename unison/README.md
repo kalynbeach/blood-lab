@@ -8,7 +8,7 @@ A guitar tuner for macOS and the browser, written in Blood. It draws the string 
 
 - **Shape.** The petals follow the measured strength of the string's first six harmonics, so each string looks different. Each tuned string keeps a small portrait.
 - **Motion.** The figure turns at the real difference between your string and the target. Half a hertz sharp turns it half a turn a second.
-- **In tune** means within 2 cents for half a second. A string loses its mark after half a second more than 3 cents out.
+- **In tune** means within 2 cents for half a second. A string loses its mark after half a second more than 3 cents out. In automatic, a note more than 100 cents from every string asks which one it is and leaves the marks alone.
 - **Tunings.** Ten are built in, with 4, 6 or 7 strings. Raise or lower any string by a semitone to make your own.
 - **Any note** follows the nearest semitone and shows it on a moving scale.
 - **Sound stays on the device.** Nothing is recorded or sent.

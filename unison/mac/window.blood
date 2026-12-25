@@ -19,6 +19,7 @@ struct Desk {
     scene: ui.Scene<panel.Msg>
     dir: str
     born: u64
+    said: str = ""
     quit: bool = false
 }
 
@@ -66,6 +67,11 @@ priv fn Desk.frame(mut d: Desk) needs { Mac, ui.WindowHost } {
     if panel.is_dark(d.face.app) != (d.window.core.theme is .Dark) {
         let _ = d.window.set_theme(if panel.is_dark(d.face.app) { .Dark } else { .Light })
         d.scene.invalidate()
+    }
+    let words = panel.spoken(d.face.app)
+    if words != d.said {
+        let _ = d.window.a11y_announce(words, true)
+        d.said = words
     }
     let moving = panel.moving(d.face.app)
     if moving { d.scene.invalidate() }

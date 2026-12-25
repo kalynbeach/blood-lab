@@ -4,11 +4,11 @@ Unison combines the first two partials, each weighted by its power and the squar
 
 ## Streaming
 
-Create one `Listener` per input rate. Feed complete interleaved frames at 16–192 kHz with 1–32 channels. The listener measures channel power after removing DC, switches when another input has twice the smoothed power, and reports a peak level with a falling envelope. All timing follows the sample count. The tests put a zero-allocation and zero-buffer-copy budget around streaming, including the first block.
+Create one `Listener` per input rate. Feed complete interleaved frames at 16–192 kHz with any number of channels. The listener hears the first 32, measures channel power after removing DC, switches when another input has twice the smoothed power, and reports a peak level with a falling envelope. All timing follows the sample count. The tests put a zero-allocation and zero-buffer-copy budget around streaming, including the first block.
 
-Every 20 ms, the listener searches a Hann-windowed spectrum for harmonic peaks. It uses up to 160 ms of history, discounts the preceding string after a new attack, and waits for consistent candidates. A 24 Hz high-pass filter reduces handling rumble. The gate closes below 0.0005 RMS. Clarity measures how much of the window's energy the matched peaks explain. Two overlapping projections measure the phase advance of each partial for fine tuning.
+Every 20 ms, the listener searches a Hann-windowed spectrum for harmonic peaks. It uses up to 160 ms of history, ignores the preceding string's first three partials after a new attack, and waits for consistent candidates. A 24 Hz high-pass filter reduces handling rumble. The gate closes below 0.0005 RMS. Clarity measures how much of the window's energy the matched peaks explain. Two overlapping projections measure the phase advance of each partial for fine tuning.
 
-`aim` starts the reference at the current sample. Repeating the target preserves phase. The strobe independently demodulates harmonics 1 through 6. It advances by the same weighted mix of the first two partials as the reading, or by the lowest strong partial when both are weak, so the figure and the number agree. Each partial keeps its own previous phase so changing sources preserves the rotation. A sharp note rotates forward. Amplitudes use an 80 ms exponential smoother and the strongest band reads 1. A partial above the input Nyquist frequency has no measurement and reads 0.
+`aim` starts the reference at the current sample. Repeating the target preserves phase. The strobe independently demodulates harmonics 1 through 6. It advances by the partials the reading chose, and unwraps each one around its measured frequency, so the figure and the number agree. Each partial keeps its own previous phase so changing sources preserves the rotation. A sharp note rotates forward. Amplitudes use an 80 ms exponential smoother and the strongest band reads 1. A partial above the input Nyquist frequency has no measurement and reads 0.
 
 ## Reproduce the measurements
 
@@ -32,13 +32,26 @@ Onset is the first left-channel sample above 8% of the clip peak. First reading 
 | Suffix | Reference Hz | First ms | Octave frames | Missing / 90 | 5th to 95th cents | SD cents |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | E.E2B2 | 80.298 | 66 | 0 | 0 | 1.09 to 2.51 | 0.36 |
-| A.A2B2 | 108.620 | 104 | 0 | 0 | −16.26 to −7.95 | 0.28 |
+| A.A2B2 | 108.620 | 104 | 0 | 0 | −9.00 to −7.83 | 0.28 |
 | D.D3B3 | 144.660 | 49 | 0 | 0 | 0.89 to 2.40 | 0.48 |
 | G.G3B3 | 192.978 | 67 | 0 | 0 | 5.18 to 8.19 | 0.48 |
 | B.B3 | 244.000 | 67 | 0 | 0 | −2.22 to 1.69 | 0.47 |
-| _E.E4B4 | 325.171 | 62 | 0 | 4 | −1.42 to 0.14 | 0.53 |
+| _E.E4B4 | 325.171 | 62 | 0 | 0 | −1.28 to 0.14 | 0.51 |
 
-The high E lost four consecutive readings at 1.86–1.92 s. The reference follows the first partial, so a constant offset in the range column shows how far that partial sits from the rest of the string. On the A string a separate 300 ms analysis put the second and fourth partials within 2.5 cents of steady from 0.35 to 1.8 s while the first fell 20 cents. A listener that followed the first partial alone had an SD of 5.29 cents on that clip. These six clips informed development and cover one dynamic and one recording setup.
+The reference follows the first partial, so a constant offset in the range column shows how far that partial sits from the rest of the string. On the A string a separate 300 ms analysis put the second and fourth partials within 2.5 cents of steady from 0.35 to 1.8 s while the first fell 20 cents. A listener that followed the first partial alone had an SD of 5.29 cents on that clip. These six clips informed development and cover one dynamic and one recording setup.
+
+### Plucking again while the string rings
+
+A new attack might be a new string or the same one. The listener first ignores the old string's low partials. It takes them back if the old string gains a fifth of the sound's power for 60 ms, or if it still reads as the old string after 200 ms.
+
+I mixed the six clips above, scaled to equal peaks, so that a second pluck lands 0.2 to 1.5 s into a string that is never muted. A clip counts as wrong if any reading more than 250 ms after the second pluck is over 60 cents from the string just plucked.
+
+| Second pluck | Clips | Wrong clips | Missing readings |
+| --- | ---: | ---: | ---: |
+| Same string, at half, equal and double level | 252 | 2 | 467 of about 14,500 |
+| Another string, at equal and double level | 840 | 63 | 2,138 of about 48,300 |
+
+The rule was chosen on these same mixes, so expect somewhat worse on other guitars. The errors that remain with another string mostly show the old one, still ringing about as loudly.
 
 ### Reference tone and cost
 

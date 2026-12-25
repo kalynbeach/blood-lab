@@ -320,3 +320,15 @@ test "thousands of random messages never break the model or stop a player tuning
         check_sound(r.m)
     }
 }
+
+test "a slack string nearest a tuned one questions it and leaves its mark" {
+    let r = live_rig()
+    r.play(59, 0.0, 1200)
+    assert r.m.tuned[4]
+    r.quiet(400)
+    r.play(57, 0.0, 1200)
+    assert r.string() == .Some(4) && doubtful(r.m, r.live()) && r.m.tuned[4]
+    r.send(.Aim(.String(4)))
+    r.play(57, 0.0, 1200)
+    assert !doubtful(r.m, r.live()) && !r.m.tuned[4]
+}

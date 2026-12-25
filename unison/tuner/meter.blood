@@ -5,6 +5,7 @@ pub const SLACK_CENTS: f64 = 3.0
 pub const TRUE_MS: u64 = 500
 pub const DROPOUT_MS: u64 = 150
 pub const FADE_MS: u64 = 2000
+pub const DOUBT_CENTS: f64 = 100.0
 priv const OFF_MS: u64 = 500
 priv const SWITCH_CENTS: f64 = 20.0
 priv const SWITCH_MS: u64 = 60
@@ -13,6 +14,8 @@ priv const CALM_MS: f64 = 250.0
 priv const CALM_CENTS: f64 = 0.5
 
 pub fn is_true(h: Hold) -> bool { true_ms(h) >= TRUE_MS }
+
+pub fn doubtful(m: Model, h: Hold) -> bool { m.aim == Aim.Auto && h.cents.abs() > DOUBT_CENTS }
 
 pub fn progress(h: Hold) -> f64 { std.f64.min(true_ms(h).to_f64() / TRUE_MS.to_f64(), 1.0) }
 
@@ -121,7 +124,7 @@ priv fn hear(mut m: Model, hz: f64) {
 priv fn mark(mut m: Model, h: Hold) {
     let .Some(i) = h.target.string else { return }
     if is_true(h) { m.tuned[i] = true }
-    if h.off_since_ms is .Some(t) && elapsed(t, h.heard_ms) >= OFF_MS { m.tuned[i] = false }
+    if !doubtful(m, h) && h.off_since_ms is .Some(t) && elapsed(t, h.heard_ms) >= OFF_MS { m.tuned[i] = false }
 }
 
 priv fn settle(mut m: Model) {

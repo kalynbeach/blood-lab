@@ -70,7 +70,7 @@ priv fn tuned(mut a: App, count: u64) {
 namespace panel.demo
 
 pub fn names() -> Vec<str> {
-    ["idle", "asking", "listening", "flat", "sharp", "near", "tuned", "fading", "tone", "denied", "missing", "failed", "fallback", "tunings", "settings", "any-note", "held", "complete", "bass", "seven"]
+    ["idle", "asking", "listening", "flat", "sharp", "near", "tuned", "fading", "tone", "denied", "missing", "failed", "fallback", "tunings", "settings", "any-note", "held", "doubt", "complete", "bass", "seven"]
 }
 
 pub fn show(name: str, platform: panel.Platform) -> panel.App {
@@ -107,6 +107,7 @@ pub fn show(name: str, platform: panel.Platform) -> panel.App {
         }
         "any-note" => { panel.tell(mut a, .Any); panel.ring_out(mut a, 54, -8.0, 1.3) }
         "held" => { panel.tell(mut a, .Tuner(.A4(432.0))); panel.tell(mut a, .Hold(5)); panel.ring_out(mut a, 52, 0.0, 1.1) }
+        "doubt" => { panel.tuned(mut a, 5); panel.ring_out(mut a, 57, 0.0, 1.1) }
         "complete" => { panel.tuned(mut a, 6); panel.hush(mut a, 4.5) }
         "bass" => { panel.restrung(mut a, "Bass"); panel.tuned(mut a, 1); panel.ring_out(mut a, 33, -9.0, 1.1) }
         "seven" => { panel.restrung(mut a, "7-string"); panel.tuned(mut a, 3); panel.ring_out(mut a, 50, 5.2, 1.1) }

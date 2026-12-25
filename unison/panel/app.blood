@@ -96,6 +96,8 @@ fn heard(m: tuner.Model) -> Option<tuner.Hold> {
 
 fn held(a: App) -> Option<tuner.Hold> { heard(a.tuner) }
 
+fn presence(a: App) -> f32 { if a.tuner.tone is .Some || held(a) is .Some { 1.0 } else { unit(a.figure.gate.value(a.now)) } }
+
 fn complete(a: App) -> bool {
     a.tuner.mic == .Live && a.tuner.meter is .Waiting && a.tuner.tone.is_none() && a.tuner.aim != tuner.Aim.Chromatic && tuner.all_tuned(a.tuner)
 }

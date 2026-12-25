@@ -7,6 +7,7 @@ priv const HOP: f64 = 0.0083333333
 
 struct Figure {
     note: Option<tuner.Note> = .None
+    hold: Option<tuner.Hold> = .None
     timbre: Timbre = STRUCK
     turn: f32 = 0.0
     beats: f32 = 0.0
@@ -70,8 +71,15 @@ priv fn Figure.keep(mut f: Figure, now: f64) {
     }
 }
 
+priv fn Figure.calm(mut f: Figure) {
+    f.color = Spring {}
+    f.lock = Spring {}
+    f.dim = Spring {}
+}
+
 priv fn Figure.take(mut f: Figure, note: tuner.Note, strobe: Option<pitch.Strobe>, now: f64, reduced: bool) {
     f.note = .Some(note)
+    f.calm()
     f.turn = if strobe is .Some(s) { s.turn } else { 0.0 }
     f.lean = Spring {}
     f.past = [0.0; 128]
@@ -83,6 +91,10 @@ priv fn Figure.take(mut f: Figure, note: tuner.Note, strobe: Option<pitch.Strobe
 
 fn Figure.aim(mut f: Figure, m: tuner.Model, now: f64, reduced: bool) {
     let hold = heard(m)
+    if hold is .Some(h) {
+        if f.hold is .Some(old) && old.target.note != h.target.note { f.calm() }
+        f.hold = hold
+    }
     let fits = hold is .Some(h) && f.note == .Some(h.target.note)
     let is_true = fits && hold is .Some(h) && tuner.is_true(h) && m.tone.is_none()
     let warm = if is_true { 1.0 } else if fits && m.tone.is_none() && hold is .Some(h) { 0.72 * tuner.progress(h).to_f32() } else { 0.0 }
@@ -90,10 +102,12 @@ fn Figure.aim(mut f: Figure, m: tuner.Model, now: f64, reduced: bool) {
         let to = f.lean.value(now)
         f.lean.toward(now, to - nearest_turn(f.turn + to), 9.0, reduced)
     }
-    f.color.toward(now, warm, if warm >= f.color.to { 16.0 } else { 7.0 }, reduced)
-    f.lock.toward(now, if is_true { 1.0 } else { 0.0 }, 14.0, reduced)
-    f.dim.toward(now, if m.meter is .Fading(_) && m.tone.is_none() { 1.0 } else { 0.0 }, 9.0, reduced)
-    let all = m.mic == .Live && m.meter is .Waiting && m.tone.is_none() && m.aim != tuner.Aim.Chromatic && tuner.all_tuned(m)
+    if hold is .Some {
+        f.color.toward(now, warm, if warm >= f.color.to { 16.0 } else { 7.0 }, reduced)
+        f.lock.toward(now, if is_true { 1.0 } else { 0.0 }, 14.0, reduced)
+        f.dim.toward(now, if m.meter is .Fading(_) { 1.0 } else { 0.0 }, 9.0, reduced)
+    }
+    let all = f.note.is_none() && m.mic == .Live && m.meter is .Waiting && m.tone.is_none() && m.aim != tuner.Aim.Chromatic && tuner.all_tuned(m)
     f.whole.toward(now, if all { 1.0 } else { 0.0 }, if all { 6.0 } else { 16.0 }, reduced)
     if hold is .Some(h) && m.aim == tuner.Aim.Chromatic {
         let to = (h.target.note.midi.to_f64() + h.cents / 100.0).to_f32()
@@ -102,6 +116,8 @@ fn Figure.aim(mut f: Figure, m: tuner.Model, now: f64, reduced: bool) {
     let id: Option<u64> = if m.tone is .Some(t) { .Some(t.id) } else { .None }
     if id != f.tone {
         f.tone = id
+        f.calm()
+        f.hold = .None
         f.struck = now
         if m.tone is .Some(t) {
             f.note = .Some(t.note)
@@ -114,7 +130,11 @@ fn Figure.aim(mut f: Figure, m: tuner.Model, now: f64, reduced: bool) {
     }
     if hold.is_none() && m.tone.is_none() {
         if f.gate.to != 0.0 { f.gate.toward(now, 0.0, 12.0, reduced) }
-        if f.gate.value(now) < 0.01 { f.note = .None }
+        if f.gate.value(now) < 0.01 {
+            f.note = .None
+            f.hold = .None
+            f.calm()
+        }
     }
 }
 
@@ -163,7 +183,7 @@ priv fn pose(a: App, cx: f32, cy: f32, r: f32) -> Pose {
     let n = petals(note)
     let hz = note.hz(a.tuner.settings.a4).to_f32()
     let tone = a.tuner.tone is .Some
-    let cents = if held(a) is .Some(h) && !tone { h.cents } else { 0.0 }
+    let cents = if f.hold is .Some(h) && !tone { h.cents } else { 0.0 }
     let gate = f.gate.value(a.now)
     let levels: [f32; 12] = [0.0; 12]
     let age = (a.now - f.struck).to_f32()
@@ -249,7 +269,7 @@ fn paint(mut v: ui.View<Msg>, a: App, k: Look, g: Place) {
     let f: view Figure = a.figure
     let p = pose(a, cx, cy, g.r)
     let tone = a.tuner.tone is .Some
-    let live = tone || held(a) is .Some
+    let live = tone || f.hold is .Some
     let whole = f.whole.value(a.now)
     let front = f.color.value(a.now)
     let dim = f.dim.value(a.now)
@@ -257,7 +277,7 @@ fn paint(mut v: ui.View<Msg>, a: App, k: Look, g: Place) {
         v.canvas("rim", size) { mut c, _ => rim(mut c, a, k, p, live, whole) }
         v.decorative()
         if p.lock > 0.01 {
-            let ink = blend(k.bg, k.signal, p.lock * mix(1.0, 0.55, dim))
+            let ink = blend(k.bg, k.signal, p.lock * mix(1.0, 0.55, dim) * presence(a))
             let petal = p.timbre.simplified().petal(std.num.min(MOST, 252 / p.n))
             for half in 0..2u64 {
                 v.canvas("core${half}", size) { mut c, _ => flood(mut c, cx, cy, p.n, half, 2, p.u * mix(60.0, 92.0, p.lock), p.u * 9.0, p.phase, petal, ink) }
@@ -270,11 +290,25 @@ fn paint(mut v: ui.View<Msg>, a: App, k: Look, g: Place) {
         }
         for i in 0..TURNS {
             let j = TURNS - 1 - i
+            if j < 3 && k.dark && front > 0.0 {
+                v.canvas("glow${j}", size) { mut c, _ => glow(mut c, k, p, j, front, dim) }
+                v.decorative()
+            }
             v.canvas("${j}", size) { mut c, _ => ring(mut c, a, k, p, j, front, dim, whole) }
             v.decorative()
         }
         if whole > 0.01 { assembly(mut v, a, k, size, p.u, whole) }
     }
+}
+
+priv fn warmth(front: f32, j: u64) -> f32 { smooth((front * (TURNS + 4).to_f32() - j.to_f32()) / 4.0) }
+
+priv fn glow(mut c: ui.canvas.Ctx, k: Look, p: Pose, j: u64, front: f32, dim: f32) {
+    let warm = warmth(front, j)
+    let reach = p.reach(j)
+    if warm <= 0.02 || dim >= 0.98 || reach < 0.2 * p.u { return }
+    let light = warm * (1.0 - dim) * (1.0 - j.to_f32() * 0.25)
+    bloom(mut c, p.cx, p.cy, p.n, p.base(j), reach, p.angle(j), p.timbre.petal(detail(j, p.u * 272.0), p.blur), plain(8.0 * p.u, k.glow(k.signal, 0.1 * light)))
 }
 
 priv fn ring(mut c: ui.canvas.Ctx, a: App, k: Look, p: Pose, j: u64, front: f32, dim: f32, whole: f32) {
@@ -293,7 +327,7 @@ priv fn ring(mut c: ui.canvas.Ctx, a: App, k: Look, p: Pose, j: u64, front: f32,
         } else { arc(mut c, p.cx, p.cy, p.base(j), 0.0, 1.0, plain(1.0, ink)) }
         return
     }
-    let warm = smooth((front * (TURNS + 4).to_f32() - j.to_f32()) / 4.0)
+    let warm = warmth(front, j)
     let lit = blend(k.ink, if j == 0 && k.dark { k.bright } else { k.signal }, warm)
     let depth = mix(0.32, 1.0, std.f32.pow(near, 1.1))
     let loud = mix(0.55, 1.0, std.f32.sqrt(unit(p.levels[j] * 1.6)))
@@ -301,10 +335,6 @@ priv fn ring(mut c: ui.canvas.Ctx, a: App, k: Look, p: Pose, j: u64, front: f32,
     let petal = p.timbre.petal(detail(j, p.u * 272.0), p.blur)
     let base = p.base(j)
     let turn = p.angle(j)
-    if k.dark && j < 3 && warm > 0.02 && dim < 0.98 {
-        let glow = warm * (1.0 - dim) * (1.0 - j.to_f32() * 0.25)
-        bloom(mut c, p.cx, p.cy, p.n, base, reach, turn, petal, plain(8.0 * p.u, k.glow(k.signal, 0.1 * glow)))
-    }
     bloom(mut c, p.cx, p.cy, p.n, base, reach, turn, petal, plain(mix(1.1, 2.3, near) * std.f32.max(p.u, 0.8), blend(k.bg, lit, shade)))
 }
 
@@ -357,16 +387,18 @@ priv fn rim(mut c: ui.canvas.Ctx, a: App, k: Look, p: Pose, live: bool, whole: f
         arc(mut c, cx, cy, r, 0.0, 1.0, plain(2.0, k.ink))
         return
     }
-    let .Some(h) = held(a) else { return }
+    let hold: view Option<tuner.Hold> = a.figure.hold
+    let .Some(h) = hold else { return }
+    let here = presence(a)
     let dim = a.figure.dim.value(a.now)
     let warm = smooth(a.figure.color.value(a.now) * 5.0)
-    let ink = blend(k.bg, blend(k.ink, k.signal, warm), mix(1.0, 0.5, dim))
+    let ink = blend(k.bg, blend(k.ink, k.signal, warm), mix(1.0, 0.5, dim) * here)
     let error = bend(h.cents) * (1.0 - p.lock)
     let width = mix(4.0, 7.0, p.lock) * heavy
     let end = if error < 0.0 { 1.0 + error } else { 1.0 }
     if k.dark && warm > 0.02 {
         for (extra, alpha) in [(14.0f32, 0.035f32), (8.0, 0.06), (3.0, 0.12)] {
-            arc(mut c, cx, cy, r, 0.0, end, plain(width + extra * p.u, k.glow(k.signal, alpha * warm * (1.0 - dim))))
+            arc(mut c, cx, cy, r, 0.0, end, plain(width + extra * p.u, k.glow(k.signal, alpha * warm * (1.0 - dim) * here)))
         }
     }
     arc(mut c, cx, cy, r, 0.0, end, plain(width, ink))

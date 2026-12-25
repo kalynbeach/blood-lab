@@ -81,15 +81,15 @@ test "a string stepped by a semitone makes a custom tuning" {
 }
 
 test "the word follows the sign and the distance of the error" {
-    for (cents, expected) in [(-12.0f64, "Flat"), (9.0, "Sharp"), (-1200.0, "Tune up"), (900.0, "Tune down"), (-599.0, "Flat")] {
+    for (cents, expected) in [(-12.0f64, "Flat, tighten"), (9.0, "Sharp, loosen"), (-1200.0, "Tune up"), (900.0, "Tune down"), (-599.0, "Flat, tighten")] {
         let a = demo.show("listening", .Mac)
         tell(mut a, .Hold(3))
         ring_out(mut a, 55, cents, 1.2)
         let .Some(h) = a.shown.hold else { assert false; return }
-        assert word(h) == expected
+        assert word(a.tuner, h) == expected
     }
     let a = demo.show("near", .Mac)
-    assert a.shown.hold is .Some(h) && word(h) == "Hold"
+    assert a.shown.hold is .Some(h) && word(a.tuner, h) == "Almost"
     assert spoken(demo.show("tuned", .Mac)) == "A 2, in tune"
 }
 
@@ -258,4 +258,45 @@ test "the echo of a tone that ends while the microphone is off stays unheard" {
     assert a.tuner.meter is .Live(_)
     pass(mut a, 7.0, mut out)
     assert a.tuner.meter is .Waiting
+}
+
+test "no string loses part of its picture when it is in tune" {
+    for (w, h) in [(960.0f32, 640.0f32), (1600.0, 1000.0)] {
+        for midi in 28i32..89 {
+            let a = open(.Mac)
+            a.w = w
+            a.h = h
+            tell(mut a, .Tuner(.Listen))
+            tell(mut a, .Tuner(.Host(.Mic(.Live))))
+            tell(mut a, .Any)
+            ring_out(mut a, midi, 0.0, 1.0)
+            assert a.figure.lock.value(a.now) > 0.9
+            let b = bench(move a)
+            for found in ui.lint_layout(b.scene, ui.LayoutLintConfig {}) { assert !(found.rule is .CanvasOverflow) }
+        }
+    }
+}
+
+test "a new string never borrows the color of the last one" {
+    let a = demo.show("tuned", .Mac)
+    hush(mut a, 0.4)
+    for _ in 0..12u64 {
+        ring_out(mut a, 50, -35.0, 0.05)
+        assert held(a) is .Some(h) && (h.target.note.midi == 45 || (a.figure.color.value(a.now) == 0.0 && a.figure.lock.value(a.now) == 0.0))
+    }
+}
+
+test "a tuned string leaves whole" {
+    let a = demo.show("tuned", .Mac)
+    let last: f32 = 1.0
+    hush(mut a, 2.0)
+    for _ in 0..200u64 {
+        hush(mut a, 0.01)
+        if held(a).is_none() && a.figure.note is .Some {
+            assert a.figure.hold is .Some && a.figure.lock.value(a.now) > 0.99 && a.figure.whole.to == 0.0
+            assert presence(a) <= last
+            last = presence(a)
+        }
+    }
+    assert last < 0.1 && a.figure.note.is_none() && a.figure.hold.is_none()
 }

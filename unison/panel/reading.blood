@@ -14,7 +14,7 @@ struct Shown {
 fn Shown.refresh(mut s: Shown, m: tuner.Model, now: f64) {
     let next = heard(m)
     let urgent = match (s.hold, next) {
-        (.Some(a), .Some(b)) => a.target != b.target || word(a) != word(b)
+        (.Some(a), .Some(b)) => a.target != b.target || word(m, a) != word(m, b)
         (.None, .None) => false
         _ => true
     }
@@ -31,12 +31,13 @@ fn Shown.refresh(mut s: Shown, m: tuner.Model, now: f64) {
     }
 }
 
-fn word(h: tuner.Hold) -> str {
+fn word(m: tuner.Model, h: tuner.Hold) -> str {
     if tuner.is_true(h) { "In tune" }
     else if h.cents <= -FAR_CENTS { "Tune up" }
     else if h.cents >= FAR_CENTS { "Tune down" }
-    else if h.true_since_ms is .Some { "Hold" }
-    else if h.cents < 0.0 { "Flat" } else { "Sharp" }
+    else if tuner.doubtful(m, h) { "Is this ${h.target.note.name(m.settings.spelling)}${h.target.note.octave()}?" }
+    else if h.true_since_ms is .Some { "Almost" }
+    else if h.cents < 0.0 { "Flat, tighten" } else { "Sharp, loosen" }
 }
 
 priv fn loud(n: tuner.Note, s: tuner.Spelling) -> str { "${n.name(s).replace("♯", " sharp").replace("♭", " flat")} ${n.octave()}" }
@@ -55,8 +56,9 @@ priv fn speech(m: tuner.Model, hold: Option<tuner.Hold>) -> str {
     let note = loud(h.target.note, m.settings.spelling)
     if tuner.is_true(h) { return "$note, in tune" }
     if h.cents.abs() >= FAR_CENTS { return "$note, a long way, ${if h.cents < 0.0 { "tune up" } else { "tune down" }}" }
-    if h.true_since_ms is .Some { return "$note, hold" }
-    "$note, ${h.cents.abs().round().to_u64()} cents ${if h.cents < 0.0 { "flat" } else { "sharp" }}"
+    if h.true_since_ms is .Some { return "$note, almost" }
+    let far = "${h.cents.abs().round().to_u64()} cents ${if h.cents < 0.0 { "flat" } else { "sharp" }}"
+    if tuner.doubtful(m, h) { "Is this $note? $far. Choose a string to hold it" } else { "$note, $far" }
 }
 
 priv struct Talk { word: str, say: str, act: Option<(str, Msg)> = .None }
@@ -80,7 +82,7 @@ priv fn talk(a: App) -> Talk {
         .Failed(why) => Talk { word: "Microphone failed", say: "$why Reference tones still work." }
         .Live => {
             let t = match a.tuner.aim {
-                .Auto => Talk { word: "Play a string", say: "Listening for the nearest one." }
+                .Auto => Talk { word: "Play a string", say: "Listening for the nearest one. Tap a string to hold it." }
                 .String(_) => Talk { word: "Play ${spell(a, current(a))}", say: "Listening for this string only." }
                 .Chromatic => Talk { word: "Play a note", say: "Listening for the nearest semitone." }
             }
@@ -95,7 +97,7 @@ fn reading(mut v: ui.View<Msg>, a: App, k: Look, l: Layout) {
         if a.tuner.tone is .Some(t) { meter(mut v, a, k, l, "Playing ${spell(a, t.note)}", .None, t.hz, k.ink); return }
         if a.shown.hold is .Some(h) && held(a) is .Some {
             let fading = a.tuner.meter is .Fading(_)
-            meter(mut v, a, k, l, word(h), .Some(h), h.target.hz, if fading { k.muted } else { k.ink })
+            meter(mut v, a, k, l, word(a.tuner, h), .Some(h), h.target.hz, if fading { k.muted } else { k.ink })
             return
         }
         let t = talk(a)
@@ -176,10 +178,11 @@ fn hub(mut v: ui.View<Msg>, a: App, k: Look, l: Layout) {
     let u = r / 272.0
     let tone = a.tuner.tone is .Some
     let lock = if tone { 0.0 } else { unit(a.figure.lock.value(a.now)) }
-    let shown: Option<tuner.Note> = if tone { .Some(current(a)) } else if held(a) is .Some(h) { .Some(h.target.note) } else { .None }
+    let last: view Option<tuner.Hold> = a.figure.hold
+    let shown: Option<tuner.Note> = if tone { .Some(current(a)) } else if last is .Some(h) && a.tuner.mic == .Live { .Some(h.target.note) } else { .None }
     if shown is .Some(n) {
         let dim = a.figure.dim.value(a.now)
-        letter(mut v, a, cx, cy, u, n, if lock > 0.5 { k.bg } else { blend(k.ink, k.muted, dim) })
+        letter(mut v, a, cx, cy, u, n, if lock > 0.5 { k.bg } else { blend(k.bg, blend(k.ink, k.muted, dim), presence(a)) })
         return
     }
     if a.tuner.mic == .Live {
