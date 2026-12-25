@@ -107,7 +107,8 @@ priv fn nudge_row(mut a: App, up: bool, mut out: Vec<player.Cmd>, mut cmds: ui.C
     let from = a.picked.cursor
     if !reorders(a) || a.picked.count != 1 || (up && from == 0) || (!up && from + 1 >= a.rows.len()) { return }
     let to = if up { from - 1 } else { from + 1 }
-    send(mut a, .MoveIn { list, from, to }, mut out, mut cmds)
+    let .Some(entry) = a.rows[from].entry else { return }
+    send(mut a, .MoveIn { list, entries: [entry], before: if up { to } else { to + 1 } }, mut out, mut cmds)
     reveal(mut a, .Table, to.to_f32() * ROW, ROW)
 }
 

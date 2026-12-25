@@ -43,6 +43,22 @@ priv fn append_entries(mut lib: Library, mut entries: Vec<Entry>, tracks: Vec<Tr
     }
 }
 
+priv fn entry_set(ids: Vec<EntryId>) -> Set<EntryId> {
+    let set = Set.new<EntryId>()
+    for id in ids { set.insert(id) }
+    set
+}
+
+priv fn move_entries(entries: Vec<Entry>, ids: Vec<EntryId>, before: u64) -> Vec<Entry> {
+    let moving = entry_set(ids)
+    let split = std.num.min(before, entries.len())
+    let result = Vec.with_capacity<Entry>(entries.len())
+    for i in 0..split { if !moving.contains(entries[i].id) { result.push(entries[i]) } }
+    for e in entries { if moving.contains(e.id) { result.push(e) } }
+    for i in split..entries.len() { if !moving.contains(entries[i].id) { result.push(entries[i]) } }
+    result
+}
+
 priv fn change_entries(mut lib: Library, list: ListId, move msg: Msg) -> bool {
     let .Some(i) = list_position(lib, list) else { return false }
     if lib.lists[i].body is .Smart(_) { return false }
@@ -51,17 +67,10 @@ priv fn change_entries(mut lib: Library, list: ListId, move msg: Msg) -> bool {
     match move msg {
         .AddTo { tracks, repeats, .. } => append_entries(mut lib, mut entries, tracks, repeats)
         .RemoveFrom { entries: ids, .. } => {
-            let removed: Set<EntryId> = Set.new()
-            for id in ids { let _ = removed.insert(id) }
+            let removed = entry_set(ids)
             entries.retain { e => !removed.contains(e.id) }
         }
-        .MoveIn { from, to, .. } => {
-            if from < entries.len() && to < entries.len() {
-                let i = from
-                while i < to { entries.swap(i, i + 1); i += 1 }
-                while i > to { entries.swap(i, i - 1); i -= 1 }
-            }
-        }
+        .MoveIn { entries: ids, before, .. } => entries = move_entries(entries, ids, before)
         .Unrepeat(_) => {
             let seen: Set<TrackId> = Set.new()
             entries.retain { e => seen.insert(e.track) }

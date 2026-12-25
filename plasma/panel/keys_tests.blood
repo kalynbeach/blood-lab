@@ -69,6 +69,8 @@ test "Option with an arrow moves a playlist row" {
     let from = b.rig.a.picked.cursor
     b.key(DOWN, ui.Mods { opt: true })
     assert entries(b.rig.a, "Sunday kitchen")[from + 1] == was[from] && b.rig.a.picked.cursor == from + 1
+    b.key(UP, ui.Mods { opt: true })
+    assert entries(b.rig.a, "Sunday kitchen") == was && b.rig.a.picked.cursor == from
 }
 
 test "Mac menu shortcuts work, and stay out of the browser" {
