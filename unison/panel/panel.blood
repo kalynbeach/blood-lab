@@ -1,0 +1,73 @@
+namespace panel
+
+@derive(Copy, Eq)
+pub enum Platform { Mac, Web }
+
+pub struct App {
+    pub tuner: tuner.Model
+    pub platform: Platform
+    pub now: f64 = 0.0
+    pub w: f32 = WIDTH
+    pub h: f32 = HEIGHT
+    pub dark: bool = true
+    pub reduced: bool = false
+    priv ear: pitch.Listener = pitch.Listener.new(48000)
+    priv strobe: Option<pitch.Strobe> = .None
+}
+
+pub const WIDTH: f32 = 960.0
+pub const HEIGHT: f32 = 640.0
+
+pub enum Msg { Tuner(tuner.Msg) }
+
+pub fn open(platform: Platform) -> App { App { platform, tuner: tuner.start() } }
+
+pub fn install(mut a: App, move settings: tuner.Settings) {
+    a.tuner = tuner.start()
+    a.tuner.tuned = Vec.filled(settings.strings.len(), false)
+    a.tuner.settings = move settings
+}
+
+pub fn tune_in(mut a: App, rate: u32) { a.ear = pitch.Listener.new(rate) }
+
+pub fn hear(mut a: App, interleaved: [f32], channels: u64, mut out: Vec<tuner.Cmd>) {
+    a.ear.feed(interleaved, channels)
+    tuner.on(mut a.tuner, .Host(.Clock((a.now * 1000.0).to_u64())), mut out)
+    tuner.on(mut a.tuner, .Host(.Heard(a.ear.reading())), mut out)
+    a.ear.aim(tuner.aim_hz(a.tuner))
+    a.strobe = a.ear.strobe()
+}
+
+pub fn moving(a: App) -> bool { a.tuner.mic == .Live || a.tuner.tone is .Some }
+
+pub fn is_dark(a: App) -> bool {
+    match a.tuner.settings.theme { .System => a.dark, .Dark => true, .Light => false }
+}
+
+pub fn on(mut a: App, move msg: Msg, mut out: Vec<tuner.Cmd>, mut _cmds: ui.Cmds<Msg>) {
+    match move msg { .Tuner(m) => tuner.on(mut a.tuner, move m, mut out) }
+}
+
+pub fn draw(a: App, mut v: ui.View<Msg>) {
+    let t = if is_dark(a) { ui.Theme.dark() } else { ui.Theme.light() }
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    let ink = v.style(ui.Style { color: .Some(t.text) })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        let mic = match a.tuner.mic {
+            .Off => "Off", .Asking => "Asking", .Live => "Live", .Denied => "Denied", .Missing => "Missing", .Failed(_) => "Failed"
+        }
+        v.text("mic", mic, ink)
+        let hz = if a.tuner.meter is .Live(h) { "${(h.hz * 10.0).round().to_u64()} dHz" } else { "—" }
+        v.text("hz", hz, ink)
+        v.text("level", "level ${(a.ear.level() * 1000.0).to_u64()}", ink)
+        v.button("listen", "Listen", .Tuner(.Listen))
+        v.button("rest", "Rest", .Tuner(.Rest))
+        v.button("tone", "Tone", .Tuner(.Tone(tuner.Note { midi: 45 })))
+        v.button("hush", "Hush", .Tuner(.Hush))
+        v.button("light", "Light", .Tuner(.Theme(.Light)))
+        v.button("dark", "Dark", .Tuner(.Theme(.Dark)))
+        for i in 0..a.tuner.devices.len() {
+            v.row_ix(i, ui.Box {}) { mut v => v.button("device", a.tuner.devices[i].name, .Tuner(.Device(a.tuner.devices[i].id.clone()))) }
+        }
+    }
+}

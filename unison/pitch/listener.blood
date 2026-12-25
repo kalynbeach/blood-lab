@@ -1,0 +1,36 @@
+namespace pitch
+
+pub struct Listener {
+    priv rate: f64
+    priv last: f32 = 0.0
+    priv run: u64 = 0
+    priv reading: Option<Reading> = .None
+    priv level: f32 = 0.0
+}
+
+pub fn Listener.new(rate: u32) -> Listener { Listener { rate: rate.to_f64() } }
+
+pub fn Listener.feed(mut l: Listener, interleaved: [f32], channels: u64) {
+    let i: u64 = 0
+    while i < interleaved.len() {
+        let x = interleaved[i]
+        l.run += 1
+        if l.last < 0.0 && x >= 0.0 {
+            let hz = l.rate / l.run.to_f64()
+            l.reading = if hz > LOWEST_HZ && hz < HIGHEST_HZ { .Some(Reading { hz, clarity: 1.0 }) } else { .None }
+            l.run = 0
+        }
+        l.level = std.f32.max(l.level * 0.9995, x.abs())
+        l.last = x
+        i += channels
+    }
+    if l.run.to_f64() > l.rate * 0.1 { l.reading = .None }
+}
+
+pub fn Listener.aim(mut l: Listener, hz: Option<f64>) { let _ = (l.rate, hz) }
+
+pub fn Listener.reading(l: Listener) -> Option<Reading> { l.reading }
+
+pub fn Listener.strobe(l: Listener) -> Option<Strobe> { if l.reading is .Some { .Some(Strobe {}) } else { .None } }
+
+pub fn Listener.level(l: Listener) -> f32 { l.level }

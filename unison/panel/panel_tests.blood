@@ -1,0 +1,12 @@
+namespace panel
+
+test "a heard string reaches the meter" {
+    let a = open(.Mac)
+    let out: Vec<tuner.Cmd> = []
+    let wave: Vec<f32> = []
+    for i in 0..9600u64 { wave.push(std.f32.sin(i.to_f32() * 110.0 * std.f32.TAU / 48000.0)) }
+    a.tuner.mic = .Live
+    hear(mut a, wave, 1, mut out)
+    let .Live(h) = a.tuner.meter else { assert false; return }
+    assert (h.hz - 110.0).abs() < 1.0
+}

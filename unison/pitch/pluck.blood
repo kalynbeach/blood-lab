@@ -1,0 +1,13 @@
+namespace pitch
+
+pub const PLUCK_SECONDS: f64 = 4.0
+
+pub fn pluck(hz: f64, rate: u32) -> Vec<f32> {
+    let n = (rate.to_f64() * PLUCK_SECONDS).to_u64()
+    let out = Vec.with_capacity<f32>(n)
+    for i in 0..n {
+        let t = i.to_f64() / rate.to_f64()
+        out.push((std.f64.sin(t * hz * std.f64.TAU) * std.f64.exp(-t) * 0.3).to_f32())
+    }
+    out
+}

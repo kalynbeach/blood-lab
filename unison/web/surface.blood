@@ -1,0 +1,4 @@
+namespace web
+
+@export("unison_ready")
+pub fn ready() -> u32 { 1 }
