@@ -4,7 +4,7 @@ fn foot(mut v: ui.View<Msg>, a: App, k: Look, l: Layout) {
     let tall = l.foot.h - l.press - (if l.small { 8.0 } else { 16.0 })
     v.col("foot", ui.Box { w: .Hug, h: .Hug, gap: if l.small { 8.0 } else { 16.0 }, pad: ui.Insets { left: l.foot.x - 6.0, top: l.foot.y } }) { mut v =>
         if a.tuner.aim == tuner.Aim.Chromatic { tape(mut v, a, k, l.foot.w + 12.0, tall) } else { strings(mut v, a, k, l.foot.w + 12.0, tall) }
-        v.row("under", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 6.0 } }) { mut v => aim(mut v, a, k, l, 0.0) }
+        v.row("under", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 6.0 } }) { mut v => aim(mut v, a, k, l) }
     }
 }
 

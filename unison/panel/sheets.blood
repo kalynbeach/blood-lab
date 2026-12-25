@@ -3,8 +3,6 @@ namespace panel
 @derive(Copy, Eq)
 enum Spot { String(u64), Row(u64), Bar(Sheet), Reference }
 
-priv const EDIT: f32 = 104.0
-
 priv fn row_height(l: Layout) -> f32 { if l.press > 40.0 { 44.0 } else { 31.0 } }
 
 priv fn body_height(a: App, l: Layout) -> f32 {
@@ -90,7 +88,6 @@ priv fn edit(mut v: ui.View<Msg>, a: App, k: Look, l: Layout, w: f32) {
             let n = strings[i]
             v.col_ix(i, ui.Box { w: .Fixed(cell), h: .Hug }) { mut v =>
                 let name = "string ${count - i}, ${spelled(a, n)} ${n.octave()}"
-                let step = face(14.0, PIXEL, .Center)
                 key(mut v, k, "up", "+", "Raise $name", .Fixed(cell), l.press, if n.midi >= tuner.HIGHEST.midi { .Off } else { .Plain }, .Tuner(.Retune { string: i, by: 1 }), 0.0, face(11.0, PIXEL, .Center))
                 v.stack("name", ui.Box.fixed(cell, 28.0)) { mut v => mono_center(mut v, spell(a, n), cell / 2.0, 0.0, 28.0, 11.0, k.ink) }
                 key(mut v, k, "down", "−", "Lower $name", .Fixed(cell), l.press, if n.midi <= tuner.LOWEST.midi { .Off } else { .Plain }, .Tuner(.Retune { string: i, by: -1 }), 0.0, face(11.0, PIXEL, .Center))

@@ -96,7 +96,6 @@ fn reading(mut v: ui.View<Msg>, a: App, k: Look, l: Layout) {
             return
         }
         let t = talk(a)
-        let line = l.word * 1.25
         v.col("talk", ui.Box { w: .Fixed(r.w), h: .Hug, gap: if l.small { 4.0 } else { 8.0 } }) { mut v =>
             v.text_box("word", t.word, .Fixed(r.w), .Hug, v.style(ui.Style { color: .Some(k.ink), font: face(std.f32.min(l.word, r.w / 10.0), ui.FACE_SEMIBOLD) }))
             v.text_box("say", t.say, .Fixed(std.f32.min(r.w, if l.small { r.w } else { 264.0 })), .Hug, v.style(ui.Style { color: .Some(k.muted), font: face(if l.small { 14.0 } else { 15.0 }) }))
@@ -106,6 +105,10 @@ fn reading(mut v: ui.View<Msg>, a: App, k: Look, l: Layout) {
         }
     }
 }
+
+fn cents_size(l: Layout) -> f32 { if l.small && l.read.w < 372.0 { 44.0 } else { l.big } }
+
+fn hz_left(l: Layout, cells: u64) -> f32 { if l.small { l.read.w - cells.to_f32() * 14.0 - 79.0 } else { 0.0 } }
 
 priv fn hz_text(hz: f64, cells: u64) -> (str, u64) {
     let text = fixed(hz, 2)
@@ -118,7 +121,7 @@ priv fn hz_text(hz: f64, cells: u64) -> (str, u64) {
 
 priv fn meter(mut v: ui.View<Msg>, a: App, k: Look, l: Layout, title: str, hold: Option<tuner.Hold>, target: f64, ink: ui.Color) {
     let r = l.read
-    let narrow = l.small && r.w < 340.0
+    let narrow = l.small && r.w < 372.0
     let faint = blend(k.bg, k.faint, 0.6)
     let line = l.word * 1.25
     let top = line + 4.0
@@ -130,10 +133,10 @@ priv fn meter(mut v: ui.View<Msg>, a: App, k: Look, l: Layout, title: str, hold:
         let (goal, goal_lead) = hz_text(target, cells)
         let step: f32 = 14.0
         let label = cells.to_f32() * step + 16.0
-        let (hx, hy, ty): (f32, f32, f32) = if l.small { (r.w - label - 63.0, top + l.big / 2.0 - 28.0, top + l.big / 2.0) } else { (0.0, low, low + 32.0) }
+        let (hx, hy, ty): (f32, f32, f32) = if l.small { (hz_left(l, cells), top + l.big / 2.0 - 28.0, top + l.big / 2.0) } else { (0.0, low, low + 32.0) }
         if hold is .Some(h) {
             if h.cents.abs() < FAR_CENTS {
-                let size: f32 = if narrow { 44.0 } else { l.big }
+                let size = cents_size(l)
                 let cell = size * 7.0 / 11.0
                 let (text, lead) = cents_text(h.cents)
                 digits(mut v, text, lead, -size / 16.0, top + (l.big - size) / 2.0, size, size, ink, faint)

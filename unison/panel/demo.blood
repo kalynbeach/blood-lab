@@ -1,6 +1,6 @@
 namespace panel
 
-struct Session { on: bool = false, at: f64 = 0.0, began: f64 = 0.0 }
+struct Session { on: bool = false, at: f64 = 0.0, began: f64 = 0.0, due: f64 = 0.0 }
 
 priv struct Sound { midi: i32, cents: f64, level: f32, age: f64 }
 
@@ -107,8 +107,9 @@ pub fn show(name: str, platform: panel.Platform) -> panel.App {
 
 pub fn play(mut a: panel.App, seconds: f64) {
     if !a.session.on { a.session = panel.Session { on: true, began: a.now } }
-    let until = a.now + seconds
-    while a.now + panel.STEP <= until + 0.000001 {
+    a.session.due += seconds
+    while a.session.due + 0.000001 >= panel.STEP {
+        a.session.due -= panel.STEP
         let t = a.now - a.session.began
         if t < 0.8 { panel.tick(mut a, .None); continue }
         if a.tuner.mic == .Off { panel.tell(mut a, .Tuner(.Listen)) }

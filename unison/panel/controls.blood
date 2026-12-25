@@ -19,15 +19,18 @@ fn key(mut v: ui.View<Msg>, k: Look, id: str, text: str, name: str, w: ui.Sizing
         let wash = k.wash_over(base, if solid { k.bg } else { k.wash }, 0.08)
         let press = k.wash_over(base, if solid { k.bg } else { k.sunk }, if k.dark && !solid { 0.5 } else { 0.18 })
         let edge = if solid { k.ink } else if look == .Open { k.muted } else { k.edge }
+        let quiet: Option<f32> = if w is .Fixed { pt } && name != text { .Some(pt) } else { Option<f32>.None }
+        if quiet is .Some(wide) && !text.is_empty() { write(mut v, text, ui.Rect.new(0.0, 0.0, wide, h), font, ink) }
+        let words = if quiet.is_some() { ui.Color.clear() } else { ink }
         let st = v.style(ui.Style {
-            color: .Some(ink), hover_color: .Some(ink), pressed_color: .Some(ink), font, text_trim: .Cap, pad: ui.Insets.xy(inset, 0.0)
+            color: .Some(words), hover_color: .Some(words), pressed_color: .Some(words), skip_text_measure: quiet.is_some(), font: if quiet.is_some() { face(1.0) } else { font }, text_trim: .Cap, pad: ui.Insets.xy(inset, 0.0)
             bg: .Some(ui.Color.clear()), hover_bg: .Some(if look == .Off { ui.Color.clear() } else { wash }), pressed_bg: .Some(if look == .Off { ui.Color.clear() } else { press })
             border_w: 1.0, border: .Some(edge), hover_border: .Some(edge), pressed_border: .Some(edge)
         })
         let same = msg.clone()
-        v.button_box("press", text, w, .Fixed(h), st, move msg)
-        if name != text { v.describe(if look == .Off { ui.DISABLED } else { 0u8 }, name) }
-        else if look == .Off { v.describe(ui.DISABLED, "") }
+        v.button_box("press", name, w, .Fixed(h), st, move msg)
+        let state = match look { .Off => ui.DISABLED, .Down => ui.SELECTED, .Open => ui.EXPANDED, _ => 0u8 }
+        if state != 0u8 { v.describe(state, "") }
         if look != .Off { v.on_key(.Space, ui.Mods {}, move same) }
         if raised {
             let lip = v.style(ui.Style { bg: .Some(k.wash_over(base, oklch(1.0, 0.0, 0.0), if solid && !k.dark { 0.22 } else if k.dark { 0.14 } else { 0.7 })), transition: .Snap })
@@ -41,7 +44,7 @@ fn key(mut v: ui.View<Msg>, k: Look, id: str, text: str, name: str, w: ui.Sizing
 
 fn ghost(k: Look) -> ui.Style {
     let clear = ui.Color.clear()
-    ui.Style { color: .Some(clear), hover_color: .Some(clear), pressed_color: .Some(clear), bg: .Some(clear), hover_bg: .Some(k.glow(k.wash, 0.05)), pressed_bg: .Some(k.glow(k.wash, 0.1)), text_trim: .Cap, skip_text_measure: true }
+    ui.Style { color: .Some(clear), hover_color: .Some(clear), pressed_color: .Some(clear), bg: .Some(clear), hover_bg: .Some(k.glow(k.wash, 0.05)), pressed_bg: .Some(k.glow(k.wash, 0.1)), text_trim: .Cap, skip_text_measure: true, font: face(1.0) }
 }
 
 fn push(mut v: ui.View<Msg>, id: str, name: str, w: f32, h: f32, style: ui.Style, move msg: Msg) {
@@ -50,16 +53,14 @@ fn push(mut v: ui.View<Msg>, id: str, name: str, w: f32, h: f32, style: ui.Style
     v.on_key(.Space, ui.Mods {}, move same)
 }
 
-fn flex(share: f32) -> ui.Sizing { .Fixed(share) }
-
 fn bar(mut v: ui.View<Msg>, a: App, k: Look, l: Layout) {
     let h = l.press
     let settings: f32 = 82.0
     v.row("bar", ui.Box { w: .Hug, h: .Hug, gap: 8.0, pad: ui.Insets { left: l.bar.x, top: l.bar.y } }) { mut v =>
         microphone(mut v, a, k, h)
         let name = if a.tuner.aim == tuner.Aim.Chromatic { "Any note" } else { tuner.tuning_name(a.tuner.settings.strings) }
-        key(mut v, k, "tunings", name, "Tuning, $name", flex(l.bar.w - h - settings - 16.0), h, if a.sheet == .Some(.Tunings) { .Open } else { .Plain }, .Open(.Tunings), 8.0)
-        key(mut v, k, "settings", "Settings", "Settings", flex(settings), h, if a.sheet == .Some(.Settings) { .Open } else { .Plain }, .Open(.Settings), 8.0)
+        key(mut v, k, "tunings", name, "Tuning, $name", .Fixed(l.bar.w - h - settings - 16.0), h, if a.sheet == .Some(.Tunings) { .Open } else { .Plain }, .Open(.Tunings), 8.0)
+        key(mut v, k, "settings", "Settings", "Settings", .Fixed(settings), h, if a.sheet == .Some(.Settings) { .Open } else { .Plain }, .Open(.Settings), 8.0)
     }
 }
 
@@ -105,7 +106,7 @@ fn chip(mut v: ui.View<Msg>, a: App, k: Look, l: Layout) {
     }
 }
 
-fn aim(mut v: ui.View<Msg>, a: App, k: Look, l: Layout, y: f32) {
+fn aim(mut v: ui.View<Msg>, a: App, k: Look, l: Layout) {
     let w = l.foot.w
     let note = current(a)
     let tone = a.tuner.tone is .Some
@@ -116,8 +117,8 @@ fn aim(mut v: ui.View<Msg>, a: App, k: Look, l: Layout, y: f32) {
             .Chromatic => ("Any note", false)
         }
         v.text_box("now", text, .Fill, .Fixed(l.press), v.style(ui.Style { color: .Some(if held { k.ink } else { k.muted }), font: face(14.0), text_trim: .Cap }))
-        if held { key(mut v, k, "auto", if w < 280.0 { "Auto" } else { "Automatic" }, "Automatic", .Hug, l.press, .Plain, .Tuner(.Aim(.Auto))) }
-        if a.tuner.aim == tuner.Aim.Chromatic { key(mut v, k, "strings", "Strings", "Tune the strings", .Hug, l.press, .Plain, .Any) }
+        if held { key(mut v, k, "auto", if w < 300.0 { "Auto" } else { "Automatic" }, "Automatic", .Fixed(if w < 300.0 { 56.0 } else { 90.0 }), l.press, .Plain, .Tuner(.Aim(.Auto)), 6.0) }
+        if a.tuner.aim == tuner.Aim.Chromatic { key(mut v, k, "strings", "Strings", "Tune the strings", .Fixed(72.0), l.press, .Plain, .Any) }
         key(mut v, k, "tone", if tone { "Stop" } else { "Play ${spell(a, note)}" }, if tone { "Stop the tone" } else { "Play ${spelled(a, note)} ${note.octave()}" }, .Fixed(82.0), l.press, if tone { .Down } else { .Plain }, .Tone, 6.0)
     }
 }

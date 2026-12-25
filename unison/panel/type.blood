@@ -17,7 +17,7 @@ fn outline(mut v: ui.View<Msg>, r: ui.Rect, color: ui.Color, width: f32 = 1.0) {
 }
 
 fn hidden(mut v: ui.View<Msg>, key: str, text: str, w: f32, h: f32) {
-    v.text_box(key, text, .Fixed(w), .Fixed(h), v.style(ui.Style { color: .Some(ui.Color.clear()), text_trim: .Cap, skip_text_measure: true }))
+    v.text_box(key, text, .Fixed(w), .Fixed(h), v.style(ui.Style { color: .Some(ui.Color.clear()), text_trim: .Cap, skip_text_measure: true, font: face(1.0) }))
 }
 
 fn mono_width(text: str, size: f32) -> f32 {
