@@ -174,7 +174,8 @@ test "no part overlaps another, leaves the safe area or is too small to touch at
                 let b = bench(move a)
                 for found in ui.lint_layout(b.scene, ui.LayoutLintConfig {}) {
                     let grave = found.rule is .ContentOverflow | .ZeroSizeInteractive | .SiblingOverlap | .DuplicateSiblingKey | .CanvasOverflow
-                    if grave { wrong.push("$name ${w}x${h} ${found.rule.slug()} ${found.detail} ${found.rect.x} ${found.rect.y} ${found.rect.w} ${found.rect.h}") }
+                    let backdrop = found.rule is .SiblingOverlap && b.scene.slab.shown.id[found.node.to_u64()] == ui.key("unison").child("sheet").child("away")
+                    if grave && !backdrop { wrong.push("$name ${w}x${h} ${found.rule.slug()} ${found.detail} ${found.rect.x} ${found.rect.y} ${found.rect.w} ${found.rect.h}") }
                 }
                 if l.shape != .Desk {
                     for n in b.named() {
@@ -188,4 +189,33 @@ test "no part overlaps another, leaves the safe area or is too small to touch at
     }
     if !wrong.is_empty() { assert wrong[0] == "" }
     assert wrong.is_empty()
+}
+
+test "a click beside an open sheet closes it and a click on its edge does not" {
+    let b = bench(demo.show("tunings", .Mac))
+    let first = b.find("Standard, E A D G B E") ?? ui.Rect.zero()
+    b.click(first.x - 4.0, first.y + 10.0)
+    assert b.has("Any note")
+    b.click(20.0, 300.0)
+    assert !b.has("Any note") && b.focused() == "Tuning, Standard"
+    b.key(ENTER)
+    for _ in 0..60u64 { if b.focused() != "Close" { b.key(9) } }
+    b.key(' ')
+    assert !b.has("Any note")
+}
+
+test "tab shows where it is on every control" {
+    for state in ["listening", "held", "any-note", "denied", "tunings", "settings", "complete"] {
+        let b = bench(demo.show(state, .Web))
+        let seen: std.Set<str> = []
+        for _ in 0..60u64 {
+            b.key(9)
+            let name = b.focused()
+            assert "$state: focused $name" != "$state: focused "
+            let ringed = if b.scene.slab.shown.focus_anchor != ui.NO_NODE { "ringed" } else { "bare" }
+            assert "$state, $name: $ringed" == "$state, $name: ringed"
+            let _ = seen.insert(name)
+        }
+        assert seen.len() >= 4
+    }
 }

@@ -3,7 +3,7 @@ namespace panel
 @derive(Copy, Eq)
 enum Face { Plain, Main, Down, Open, Off }
 
-fn key(mut v: ui.View<Msg>, k: Look, id: str, text: str, name: str, w: ui.Sizing, h: f32, look: Face, move msg: Msg, inset: f32 = 12.0, font: ui.Font = face(14.0, ui.FACE_REGULAR, .Center)) {
+fn key(mut v: ui.View<Msg>, k: Look, id: str, text: str, name: str, w: ui.Sizing, h: f32, look: Face, move msg: Msg, inset: f32 = 12.0, font: ui.Font = face(14.0, ui.FACE_REGULAR, .Center), ringed: bool = true) {
     let solid = look == .Main || look == .Down
     let base = if solid { k.ink } else { k.key }
     let ink = if solid { k.bg } else if look == .Off { k.muted } else { k.ink }
@@ -20,18 +20,22 @@ fn key(mut v: ui.View<Msg>, k: Look, id: str, text: str, name: str, w: ui.Sizing
         let press = k.wash_over(base, if solid { k.bg } else { k.sunk }, if k.dark && !solid { 0.5 } else { 0.18 })
         let edge = if solid { k.ink } else if look == .Open { k.muted } else { k.edge }
         let quiet: Option<f32> = if w is .Fixed { pt } && name != text { .Some(pt) } else { Option<f32>.None }
-        if quiet is .Some(wide) && !text.is_empty() { write(mut v, text, ui.Rect.new(0.0, 0.0, wide, h), font, ink) }
         let words = if quiet.is_some() { ui.Color.clear() } else { ink }
         let st = v.style(ui.Style {
             color: .Some(words), hover_color: .Some(words), pressed_color: .Some(words), skip_text_measure: quiet.is_some(), font: if quiet.is_some() { face(1.0) } else { font }, text_trim: .Cap, pad: ui.Insets.xy(inset, 0.0)
             bg: .Some(ui.Color.clear()), hover_bg: .Some(if look == .Off { ui.Color.clear() } else { wash }), pressed_bg: .Some(if look == .Off { ui.Color.clear() } else { press })
             border_w: 1.0, border: .Some(edge), hover_border: .Some(edge), pressed_border: .Some(edge)
+            focus_for: if ringed { v.scope_id().child("press") } else { ui.NO_KEY }
         })
         let same = msg.clone()
         v.button_box("press", name, w, .Fixed(h), st, move msg)
         let state = match look { .Off => ui.DISABLED, .Down => ui.SELECTED, .Open => ui.EXPANDED, _ => 0u8 }
         if state != 0u8 { v.describe(state, "") }
         if look != .Off { v.on_key(.Space, ui.Mods {}, move same) }
+        if quiet is .Some(wide) && !text.is_empty() {
+            v.stack("words", ui.Box.fixed(wide, h)) { mut v => write(mut v, text, ui.Rect.new(0.0, 0.0, wide, h), font, ink) }
+            v.decorative()
+        }
         if raised {
             let lip = v.style(ui.Style { bg: .Some(k.wash_over(base, oklch(1.0, 0.0, 0.0), if solid && !k.dark { 0.22 } else if k.dark { 0.14 } else { 0.7 })), transition: .Snap })
             v.col("lip", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 1.0, top: 1.0, right: 1.0 } }) { mut v =>
@@ -47,10 +51,16 @@ fn ghost(k: Look) -> ui.Style {
     ui.Style { color: .Some(clear), hover_color: .Some(clear), pressed_color: .Some(clear), bg: .Some(clear), hover_bg: .Some(k.glow(k.wash, 0.05)), pressed_bg: .Some(k.glow(k.wash, 0.1)), text_trim: .Cap, skip_text_measure: true, font: face(1.0) }
 }
 
-fn push(mut v: ui.View<Msg>, id: str, name: str, w: f32, h: f32, style: ui.Style, move msg: Msg) {
+fn push(mut v: ui.View<Msg>, id: str, name: str, w: f32, h: f32, style: ui.Style, move msg: Msg, ringed: bool = true) {
     let same = msg.clone()
-    v.button_box(id, name, .Fixed(w), .Fixed(h), v.style(style), move msg)
+    let focus_for = if ringed { v.scope_id().child(id) } else { ui.NO_KEY }
+    v.button_box(id, name, .Fixed(w), .Fixed(h), v.style(ui.Style { focus_for, ..style }), move msg)
     v.on_key(.Space, ui.Mods {}, move same)
+}
+
+fn halo(mut v: ui.View<Msg>, i: u64, id: ui.Id, x: f32, w: f32, h: f32) {
+    v.col_ix(i, pad(x, 0.0)) { mut v => v.rect("at", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { focus_for: id, transition: .Snap }) }) }
+    v.decorative()
 }
 
 fn bar(mut v: ui.View<Msg>, a: App, k: Look, l: Layout) {

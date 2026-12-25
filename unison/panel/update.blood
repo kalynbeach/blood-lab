@@ -8,7 +8,7 @@ fn place(s: Spot) -> ui.Id {
         .Row(i) => list.index(i).child("pick")
         .Bar(.Tunings) => root.child("bar").child("tunings").child("press")
         .Bar(.Settings) => root.child("bar").child("settings").child("press")
-        .Reference => list.child("a4").child("down").child("press")
+        .Reference => list.child("a4").child("keys").child("down").child("press")
     }
 }
 
