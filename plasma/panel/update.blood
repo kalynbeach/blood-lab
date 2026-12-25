@@ -6,31 +6,48 @@ const READING: f64 = 6.0
 fn send(mut a: App, move msg: player.Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
     let effect = reach(a, msg)
     let was = mode(a)
-    let tallies = a.player.live.tallies
     player.on(mut a.player, move msg, mut out)
     a.lit.toward(a.now, if a.player.transport is .Playing { 1.0 } else { 0.0 }, 4.3, a.reduced)
     if mode(a) != was {
         enter(mut a)
         cmds.focus(home(a))
     }
-    match if a.player.live.tallies != tallies { Reach.Library } else { effect } {
+    if effect == .None && !(a.player.live.stats is .None) { effect = .Stats }
+    match effect {
         .None => ()
         .Rows => refresh(mut a)
+        .Stats => update_stats(mut a, mut cmds)
         .Library => catch_up(mut a, mut cmds)
     }
 }
 
 @derive(Copy, Eq)
-enum Reach { None, Rows, Library }
+enum Reach { None, Rows, Stats, Library }
 
 priv fn reach(a: App, msg: player.Msg) -> Reach {
     match msg {
         .Edit { .. } | .Remove(_) | .NewList { .. } | .NewSmart { .. } | .EditSmart { .. } | .Delete(_) | .Rename { .. }
-        | .AddTo { .. } | .RemoveFrom { .. } | .MoveIn { .. } | .Unrepeat(_) | .Rate { .. } => .Library
-        .Host(.Scanned { .. }) | .Host(.ScanDone { .. }) | .Host(.Failed { .. }) | .Host(.Advanced { .. }) | .Host(.Ended { .. }) => .Library
+        | .AddTo { .. } | .RemoveFrom { .. } | .MoveIn { .. } | .Unrepeat(_) => .Library
+        .Host(.Scanned { .. }) | .Host(.ScanDone { .. }) | .Host(.Failed { .. }) => .Library
+        .Rate { .. } | .Host(.Advanced { .. }) | .Host(.Ended { .. }) => .Stats
         .Settings(s) => if s.sort == a.player.settings.sort { .None } else { .Rows }
         _ => .None
     }
+}
+
+priv fn update_stats(mut a: App, mut cmds: ui.Cmds<Msg>) {
+    if a.waiting || a.player.scan.is_some() || a.counts.len() != a.player.library.lists.len() {
+        catch_up(mut a, mut cmds)
+        return
+    }
+    for i in 0..a.counts.len() {
+        if a.player.library.lists[i].body is .Smart(s) {
+            a.counts[i] = player.recount(a.player, s, a.counts[i])
+        }
+    }
+    if a.source != .Music || sort_of(a).column is .Rating | .Plays | .Played { refresh(mut a) }
+    else { settle_scroll(mut a) }
+    a.refreshed = a.now
 }
 
 fn enter(mut a: App) {

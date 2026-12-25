@@ -1,6 +1,7 @@
 namespace player
 
 pub fn on(mut m: Model, move msg: Msg, mut out: Vec<Cmd>) {
+    m.live.stats = .None
     match msg {
         .NewList { .. } | .NewSmart { .. } | .EditSmart { .. } | .Rename { .. } | .Delete(_) | .AddTo { .. }
         | .RemoveFrom { .. } | .MoveIn { .. } | .Unrepeat(_) | .Rate { .. } | .Edit { .. } | .Remove(_)
@@ -9,4 +10,9 @@ pub fn on(mut m: Model, move msg: Msg, mut out: Vec<Cmd>) {
         | .Host(.Scanned { .. }) | .Host(.ScanDone { .. }) => library_on(mut m, move msg, mut out)
         _ => play_on(mut m, move msg, mut out)
     }
+}
+
+fn changing_stats(mut m: Model, at: u64) {
+    if m.live.stats is .None { m.live.stats = .One(m.library.tracks[at].clone()) }
+    else { m.live.stats = .Many }
 }

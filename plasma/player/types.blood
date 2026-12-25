@@ -256,6 +256,8 @@ pub struct Held {
 
 pub enum Origin { Forward, Back, Picked(Held) }
 
+pub enum StatsChange { None, One(Track), Many }
+
 pub struct Live {
     pub loaded: Loaded = .Nothing
     pub heard_before_ms: u64 = 0
@@ -263,7 +265,7 @@ pub struct Live {
     pub cued: Option<Cue> = .None
     pub promised: Set<TrackId> = Set.new()
     pub failed: Vec<TrackId> = []
-    pub tallies: u64 = 0
+    pub stats: StatsChange = .None
 }
 
 impl bind.Pack for Live {

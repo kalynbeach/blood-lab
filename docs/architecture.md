@@ -99,4 +99,6 @@ Glass tint belongs in the shader. Metal blends in linear light and the browser i
 
 After a change that could affect what plays next, the library half calls `queue_changed`. It compares the queue with the library and playlists, applies section 1.6 of the experience spec, and cues again. Counting a play or skip refreshes the queue the same way, so smart playlists that depend on counts stay right.
 
+`Live.stats` describes rating, play and skip changes from one call to `player.on`. When one track changed, it holds the previous track so the panel can adjust simple smart counts. Relative dates and playlist references need a fresh count. Item counts can stop at the limit, but a time budget depends on which tracks come first. A pending scan refresh invalidates the previous counts.
+
 A smart playlist limited at random keeps its own seed, so its choice holds still until the matching tracks change.
