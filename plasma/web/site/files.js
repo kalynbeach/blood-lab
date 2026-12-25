@@ -1,4 +1,5 @@
 const read = { mode: 'read' }
+const directoryKey = () => 'directory:' + crypto.randomUUID()
 
 async function* children(entry, prefix = '') {
   if (entry.isFile) {
@@ -15,7 +16,6 @@ async function* children(entry, prefix = '') {
 
 export function library({ roots, handles, lookup, notify, warning }) {
   const folders = new Map(roots.map(folder => [folder.root, folder]))
-  const scanned = new Map(roots.filter(folder => folder.key.startsWith('folder:')).map(folder => [folder.root, folder.key]))
   const session = new Map()
   const queue = []
   const permission = new Map()
@@ -48,20 +48,23 @@ export function library({ roots, handles, lookup, notify, warning }) {
   }
   function start() {
     if (worker || !queue.length) return
-    const { folder, entries, handle } = queue.shift()
-    const { root, key } = folder
+    const { folder, entries, handle, rescan } = queue.shift()
+    const { root } = folder
     const active = worker = new Worker('./scan.js', { type: 'module' })
     worker.onmessage = ({ data }) => {
       if (worker !== active) return
       if (data.type === 'Interrupted') return worker.onerror()
       if (data.type === 'Lookup') {
-        worker.postMessage(data.files.map(file => file && lookup(root, file)))
+        try {
+          worker.postMessage(data.files.map(file => file && lookup(root, file)))
+        } catch {
+          worker.postMessage([])
+        }
         return
       }
       if (folder === loose()) for (const { path } of data.files ?? []) indexed.add(path)
       notify({ ...data, root })
       if (data.type === 'Done') {
-        if (handle) scanned.set(root, key)
         worker.terminate()
         worker = null
         start()
@@ -74,7 +77,7 @@ export function library({ roots, handles, lookup, notify, warning }) {
       warning('The folder scan stopped. Reopen the folder to try again.')
     }
     notify({ type: 'Opened', ...folder })
-    worker.postMessage({ handle, entries, loose: folder === loose(), rescan: !!handle && scanned.get(root) === key })
+    worker.postMessage({ handle, entries, loose: folder === loose(), rescan })
   }
 
   async function add(name, entries, handle, known) {
@@ -84,7 +87,9 @@ export function library({ roots, handles, lookup, notify, warning }) {
         if (other && await other.isSameEntry(handle).catch(() => false)) { known = folder; break }
       }
     }
-    scan(known ? { ...known, name } : { name, root: next++, key: 'folder:' + crypto.randomUUID() }, entries, handle)
+    const rescan = !!handle && !!known?.key?.startsWith('directory:')
+    const folder = { name, root: known?.root ?? next++, key: rescan ? known.key : directoryKey() }
+    scan(folder, entries, handle, rescan)
   }
   function addFiles(files) {
     const folder = loose() ?? { name: 'Files', root: next++, key: 'files:' + crypto.randomUUID() }
@@ -92,7 +97,7 @@ export function library({ roots, handles, lookup, notify, warning }) {
     for (const file of files) entries.set(file.size + '-' + file.lastModified + '/' + file.name, file)
     scan(folder, entries, null)
   }
-  function scan(folder, entries, handle) {
+  function scan(folder, entries, handle, rescan = false) {
     const { root, key } = folder
     folders.set(root, folder)
     permission.set(root, 'granted')
@@ -100,7 +105,7 @@ export function library({ roots, handles, lookup, notify, warning }) {
     else handles.delete(key)
     if (entries) session.set(root, entries)
     else session.delete(root)
-    queue.push({ folder, entries, handle })
+    queue.push({ folder, entries, handle, rescan })
     start()
   }
   function input(directory, known) {
@@ -121,7 +126,7 @@ export function library({ roots, handles, lookup, notify, warning }) {
     if (!window.showDirectoryPicker) return input(true, known)
     try {
       const handle = await window.showDirectoryPicker(read)
-      await add(handle.name, null, handle, known && { ...known, key: 'reopen:' + crypto.randomUUID() })
+      await add(handle.name, null, handle, known && { root: known.root })
     } catch (error) {
       if (error.name !== 'AbortError') input(true, known)
     }

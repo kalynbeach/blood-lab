@@ -407,27 +407,32 @@ try {
     await until('events.some(e => e.type === "Position" && e.ms > 0)')
     await key('c','KeyC')
     await until('navigator.mediaSession.playbackState === "paused"')
-    assert.equal(await run(`(async () => {
+    assert.deepEqual(await run(`(async () => {
       const { library } = await import('./files.js')
-      const handles = new Map()
       const roots = [{ root: 1, name: 'Observatory', key: 'folder:previous' }]
-      let opened
-      const first = library({ roots, handles, notify: event => { opened = event } })
-      await first.reconnect(1)
-      first.cancel()
+      const handles = new Map([[roots[0].key, await showDirectoryPicker()]])
       return new Promise((resolve, reject) => {
-        let title
-        const restored = library({
-          roots: [opened], handles, warning: reject,
-          lookup: () => ({ title: 'Previous folder' }),
+        let opened, title, attempts = 0
+        const first = library({
+          roots, handles, warning: reject,
+          lookup() { reject(Error('legacy metadata reused')) },
           notify(event) {
-            for (const file of event.files ?? []) if (file.path === 'Satellite/Ivory Orbit.wav') title = file.facts.title
-            if (event.type === 'Done') resolve(title)
+            if (event.type === 'Opened') opened = event
+            if (event.type !== 'Done') return
+            const restored = library({
+              roots: [opened], handles, warning: reject,
+              lookup() { attempts++; throw Error('lookup unavailable') },
+              notify(event) {
+                for (const file of event.files ?? []) if (file.path === 'Satellite/Ivory Orbit.wav') title = file.facts.title
+                if (event.type === 'Done') resolve([title, attempts > 0])
+              },
+            })
+            restored.reconnect(1).catch(reject)
           },
         })
-        restored.reconnect(1).catch(reject)
+        first.reconnect(1).catch(reject)
       })
-    })()`), 'Ivory Orbit', 'a cancelled replacement cannot reuse metadata from the old folder after restore')
+    })()`), ['Ivory Orbit', true], 'legacy folders probe once and lookup failures fall back to probing')
   }
   await mode(2)
   await until('document.querySelector("#still").getContext("2d").getImageData(1,1,1,1).data[3]===255')

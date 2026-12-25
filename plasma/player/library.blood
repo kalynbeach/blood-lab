@@ -156,8 +156,10 @@ priv fn access_notice(m: Model) -> Option<Notice> {
 
 priv fn open_root(mut m: Model, move root: Root) {
     let id = root.id
+    let changed = false
     let found = for i in 0..m.library.roots.len() {
         if m.library.roots[i].id == id {
+            changed = m.library.roots[i].key != root.key
             m.library.roots[i] = root.clone()
             break true
         }
@@ -165,8 +167,10 @@ priv fn open_root(mut m: Model, move root: Root) {
 
     if !found { m.library.roots.push(root) }
     m.library.pending.clear()
-    for t in m.library.tracks {
-        if t.file.place.root == id { let _ = m.library.pending.insert(t.id) }
+    for t in mut m.library.tracks {
+        if t.file.place.root != id { continue }
+        if changed { t.file.modified_ms = 0 }
+        let _ = m.library.pending.insert(t.id)
     }
     m.scan = .Some(Scan { root: id })
     m.notice = access_notice(m)
@@ -197,7 +201,10 @@ priv fn scan_event(mut m: Model, move event: Event) -> bool {
             let .Some(s) = m.scan else { return false }
             if s.root != root { return false }
             for t in mut m.library.tracks {
-                if m.library.pending.contains(t.id) { t.fault = .Missing }
+                if m.library.pending.contains(t.id) {
+                    t.fault = .Missing
+                    t.file.modified_ms = 0
+                }
             }
             index_order(mut m.library)
             if s.added > 0 || unread > 0 { m.notice = .Some(.Added { tracks: s.added, unread }) }

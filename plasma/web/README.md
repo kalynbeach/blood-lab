@@ -10,7 +10,7 @@ Each save adds a new numbered copy of the library to IndexedDB and removes the c
 
 Files dropped or picked on their own share one folder entry and are told apart by size, modification time and name. Browsers keep no handle to them, so after a reload they need to be added again. Cancelling keeps only the files that were already listed.
 
-Rescanning a directory opens each file and reuses its original tags and duration when the folder handle, relative path, size and nonzero modification time still match. Edits that preserve both size and modification time can go undetected. Missing and failed tracks are probed again. A replacement directory gets a fresh `reopen:` key because a cancelled scan can leave the previous directory's tracks under that key. After each page load, a replacement needs one complete scan before its metadata can be reused.
+Rescanning a directory opens each file and reuses its original tags and duration when the folder handle, relative path, size and nonzero modification time still match. Edits that preserve both size and modification time can go undetected. Missing and failed tracks are probed again. A replacement directory or one saved by an older build gets a new `directory:` key. Changing the key clears the old timestamps before scanning, so cancellation and reload cannot carry over tags from another directory.
 
 `site/rows.js` gives screen readers the visible rows of each list, never the whole library.
 
