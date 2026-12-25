@@ -35,7 +35,8 @@ fn Render.read(args: Vec<str>) -> Option<Render> {
 }
 
 fn render(r: Render) -> bool needs { Mac, ui.WindowHost } {
-    let app = panel.open(.Mac)
+    if !panel.demo.names().contains(r.state) { return false }
+    let app = panel.demo.show(r.state, .Mac)
     app.w = r.w
     app.h = r.h
     app.dark = !r.light

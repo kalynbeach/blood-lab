@@ -4,7 +4,7 @@ import { audio } from './audio.js'
 import { bridge } from './bridge.js'
 import { microphone } from './microphone.js'
 import { tone } from './tone.js'
-import { ground, vectors } from './vectors.js'
+import { ground } from './vectors.js'
 
 const SETTINGS = 'unison'
 const BACKLOG = 48
@@ -111,9 +111,7 @@ function open({ wasm, handle }, send, resize) {
     wasm.unison_hear(handle, now / 1000, channels, ...floats(heard, heard.reduce((n, b) => n + b.length, 0)))
   }
 
-  const draw = vectors(document.querySelector('#back').getContext('2d'), document.querySelector('#overlay').getContext('2d'))
-  painted = (frame, scale) => {
-    draw(frame, scale)
+  painted = frame => {
     const scheme = wasm.unison_dark(handle) ? 'dark' : 'light'
     if (root.dataset.theme !== scheme) root.dataset.theme = scheme
     const next = ground(frame, surface.clientWidth, surface.clientHeight)

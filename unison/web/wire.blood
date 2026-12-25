@@ -106,7 +106,18 @@ pub fn hz(handle: u64) -> f64 {
 }
 
 @export("unison_demo")
-pub fn demo(_handle: u64, _name: [u8]) -> bool { false }
+pub fn demo(handle: u64, data: [u8]) -> bool {
+    let name = try { std.text.from_utf8_slice(data)? } catch { std.Malformed => return false }
+    let s = std.hot.box_take<State>(handle)
+    defer { std.hot.box_put<State>(handle, move s) }
+    let (w, h) = (s.model.app.w, s.model.app.h)
+    if name == "play" { s.film = 2; s.model.app = panel.open(.Web) } else { s.film = 1; s.model.app = panel.demo.show(name, .Web) }
+    s.model.app.w = w
+    s.model.app.h = h
+    s.moving = true
+    s.surface.win.invalidate()
+    true
+}
 
 @export("unison_save")
 pub fn save(handle: u64) -> u64 {

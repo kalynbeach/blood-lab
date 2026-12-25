@@ -7,7 +7,7 @@ import { serve } from "./serve.ts"
 const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell")
 if (!await Bun.file(shell).exists()) throw Error("Set CHROMIUM_HEADLESS_SHELL to chrome-headless-shell")
 
-const NAMES = { listen: /^(listen|start)/i, rest: /^(rest|stop)/i, tone: /^tone/i, hush: /^hush/i, light: /^light/i }
+const NAMES = { listen: /^listen/i, rest: /^stop listening/i, tone: /^play/i, hush: /^stop the tone/i, settings: /^settings/i, light: /^light/i }
 const CENTS = 1
 const scratch = await mkdtemp(join(tmpdir(), "unison-check-"))
 const open = new Set<() => Promise<void>>()
@@ -189,6 +189,18 @@ async function browse({ sound, flags = [], permission }: Launch = {}) {
     const { data } = await call("Page.captureScreenshot", { format: "png" })
     await Bun.write(join(Bun.env.UNISON_SHOTS, name + ".png"), Buffer.from(data, "base64"))
   }
+  async function drawn() {
+    const { data } = await call("Page.captureScreenshot", { format: "png" })
+    return await run(`(async () => {
+      const image = await createImageBitmap(await (await fetch("data:image/png;base64,${data}")).blob())
+      const { width, height } = image, flat = new OffscreenCanvas(width, height).getContext("2d")
+      flat.drawImage(image, 0, 0)
+      const { data: p } = flat.getImageData(0, 0, width, height)
+      let colored = 0
+      for (let i = 0; i < p.length; i += 4) if (Math.max(p[i], p[i + 1], p[i + 2]) - Math.min(p[i], p[i + 1], p[i + 2]) > 60) colored++
+      return colored / (width * height)
+    })()`) as number
+  }
   async function visit(url: string) {
     await call("Page.navigate", { url })
     await until("window.handle && document.documentElement.dataset.theme && document.querySelector('#surface button')")
@@ -202,7 +214,7 @@ async function browse({ sound, flags = [], permission }: Launch = {}) {
     assert(Math.abs(cents) < CENTS, `heard ${mean} Hz for ${hz} Hz, ${cents.toFixed(2)} cents: ${all.map(x => (1200 * Math.log2(x / hz)).toFixed(1)).join(" ")}`)
     return `${hz} Hz heard as ${mean.toFixed(2)}`
   }
-  return { call, run, until, click, tap, key, pace, shoot, visit, hear, errors, close }
+  return { call, run, until, click, tap, key, pace, shoot, drawn, visit, hear, errors, close }
 }
 
 const site = serve(0)
@@ -231,11 +243,13 @@ const cases: Record<string, () => Promise<string>> = {
     assert.equal(await b.run("tuned.length"), 2)
     await b.click("rest")
     await b.until(`${ended} && !locks[0].open && contexts[0].state === 'suspended'`)
-    await Bun.sleep(500)
+    await Bun.sleep(2000)
     const drawn = await b.run("frames.length")
     await Bun.sleep(300)
     assert.equal(await b.run("frames.length"), drawn, "the page kept drawing at rest")
+    await b.click("settings")
     await b.click("light")
+    await b.key("Escape", 27)
     await b.until("document.documentElement.dataset.theme === 'light'")
     await b.until("navigator.serviceWorker.controller")
     await b.visit(own.url.href + "?again")
@@ -317,7 +331,9 @@ const cases: Record<string, () => Promise<string>> = {
   async "an insecure page and blocked storage"() {
     const b = await browse({ flags: ["--host-resolver-rules=MAP unison.test 127.0.0.1"] })
     await b.visit(`http://unison.test:${site.port}/?blocked`)
+    await b.click("settings")
     await b.click("light")
+    await b.key("Escape", 27)
     await b.until("document.documentElement.dataset.theme === 'light'")
     await b.click("listen")
     await b.until("mic === 'Failed' && /HTTPS/.test(events.at(-1).why)")
@@ -330,7 +346,7 @@ const cases: Record<string, () => Promise<string>> = {
     await b.visit(site.url.href)
     await b.click("tone")
     await b.until("events.some(e => e.type === 'ToneEnded' && e.id === 1) && contexts[0].state === 'suspended'")
-    assert.deepEqual(await b.run("tones"), [110])
+    assert(await b.run("tones.length === 1 && Math.abs(tones[0] - 82.41) < 1"), "the tone is not a low E")
     await b.click("tone")
     await b.until("tones.length === 2 && contexts[0].state === 'running'")
     await b.click("hush")
@@ -338,7 +354,7 @@ const cases: Record<string, () => Promise<string>> = {
     assert.equal(await b.run("events.filter(e => e.type === 'ToneEnded').length"), 1)
     assert.deepEqual(b.errors, [])
     await b.close()
-    return "110 Hz rendered, ended once, hushed"
+    return "82.41 Hz rendered, ended once, hushed"
   },
   async "a laptop: keyboard, appearance, frame time"() {
     const b = await browse({ sound: wav(246.94), permission: "granted" })
@@ -356,6 +372,7 @@ const cases: Record<string, () => Promise<string>> = {
     await b.key("Enter", 13, "\r")
     await b.hear(246.94, 0.4)
     const pace = await b.pace(3)
+    assert(await b.drawn() > 0.02, "the tuned figure is missing")
     await b.shoot("laptop")
     assert.deepEqual(b.errors, [])
     await b.close()
@@ -371,9 +388,12 @@ const cases: Record<string, () => Promise<string>> = {
     await b.hear(196, 0.4)
     await b.until("document.querySelector('#labels').width === 1170")
     const pace = await b.pace(3)
+    assert(await b.drawn() > 0.02, "the tuned figure is missing")
     await b.shoot("phone")
+    await b.tap("settings")
     await b.tap("light")
-    await b.tap("light")
+    await b.until("document.documentElement.dataset.theme === 'light'")
+    await b.key("Escape", 27)
     assert.deepEqual(await b.run("[visualViewport.scale, scrollX, scrollY, document.documentElement.scrollHeight <= innerHeight]"), [1, 0, 0, true])
     await size(844, 390, 1)
     await b.until("document.querySelector('#labels').width === 844 && document.querySelector('#labels').height === 390")

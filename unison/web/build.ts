@@ -19,6 +19,11 @@ const ADAPTED: Record<string, [string, string][]> = {
   "window.js": [["get dead()", "wasm: e, handle, get dead()"]],
   "render.js": [
     ["typeof navigator !== 'undefined' && navigator.gpu", "false"],
+    ["const decoder =", "import { paintVectors, topBand } from './vectors.js'\n\nconst decoder ="],
+    ["const top = Math.max(maxQ, runsInfo.maxBand)", "const over = inkCtx === overlayInk\n      const top = Math.max(maxQ, runsInfo.maxBand, topBand(frame, over))"],
+    ["if (hasRunBand(runsInfo, b)) paintRunBand(inkCtx, runBuckets?.[b], scale)", "paintVectors(inkCtx, frame, b, over, scale)\n        if (hasRunBand(runsInfo, b)) paintRunBand(inkCtx, runBuckets?.[b], scale)"],
+    ["if (showShapes && showLabels && baseInterleave) {", "if (showShapes && showLabels && baseInk) {"],
+    ["if (showShapes && showLabels && ovInterleave) {", "if (showShapes && showLabels && overlayInk) {"],
     ["[FACE.tabularMono]:", "[FACE.user]: '400 {s}px \"Departure Mono\",ui-monospace,monospace',\n  [FACE.tabularMono]:"],
   ],
   "host.js": [
