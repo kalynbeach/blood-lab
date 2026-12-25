@@ -1,0 +1,8 @@
+Package {
+    name: "probe"
+    entry: "probe.main"
+    deps: [
+        Dep { name: "pitch", source: .Path { path: ".." } }
+        Dep { name: "audio", source: .Blood, caps: [.Fs] }
+    ]
+}
