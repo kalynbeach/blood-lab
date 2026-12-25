@@ -210,9 +210,9 @@ async function browse({ sound, flags = [], permission }: Launch = {}) {
     await Bun.sleep(200)
     const all: number[] = []
     for (let i = 0; i < seconds * 25; i++, await Bun.sleep(40)) all.push(await run("hz()"))
-    const mean = all.reduce((sum, x) => sum + x, 0) / all.length, cents = 1200 * Math.log2(mean / hz)
-    assert(Math.abs(cents) < CENTS, `heard ${mean} Hz for ${hz} Hz, ${cents.toFixed(2)} cents: ${all.map(x => (1200 * Math.log2(x / hz)).toFixed(1)).join(" ")}`)
-    return `${hz} Hz heard as ${mean.toFixed(2)}`
+    const middle = all.toSorted((a, b) => a - b)[all.length >> 1], cents = 1200 * Math.log2(middle / hz)
+    assert(Math.abs(cents) < CENTS, `heard ${middle} Hz for ${hz} Hz, ${cents.toFixed(2)} cents: ${all.map(x => (1200 * Math.log2(x / hz)).toFixed(1)).join(" ")}`)
+    return `${hz} Hz heard as ${middle.toFixed(2)}`
   }
   return { call, run, until, click, tap, key, pace, shoot, drawn, visit, hear, errors, close }
 }

@@ -12,11 +12,11 @@ From the repository root run `bun unison/web/build.ts`, then `bun unison/web/ser
 - Audio is resampled by the browser, so the pitch reader always gets the rate of the `AudioContext`.
 - Rest stops the tracks, lets the screen sleep and suspends audio. When nothing moves, nothing is drawn.
 - A refusal that takes longer than 400 ms while the browser would still ask counts as a dismissal and returns to Off. Any other refusal is Denied. Denied returns to Off when the person allows the microphone in the browser.
-- `Cmd.Privacy` does nothing here, because a page cannot open browser settings. On `Platform.Web` the panel has to say it in words.
+- `Cmd.Privacy` does nothing here, because a page cannot open browser settings. On `Platform.Web` the panel says it in words.
 - `build.ts` changes named lines of the toolchain's `ui.web` and stops if one is missing or appears twice.
-- `ui.web` paints boxes and text only. `site/vectors.js` adds lines, curves, arcs, dashes and flat triangles above the boxes and below the text. It ignores the tail feather of a pulse and uses the first color of a shaded triangle. Icons, glyph atlases and images are not drawn and log an error.
+- `ui.web` paints boxes and text only. `site/vectors.js` adds lines, curves, arcs, dashes and flat triangles above the boxes and below the text of the same layer. It joins neighbouring curves with the same ink into one path, so a ring has no seams. It ignores the tail feather of a pulse and uses the first color of a shaded triangle. Icons, glyph atlases and images are not drawn and log an error.
 - A scrolling area moves with a wheel or trackpad but not with a finger, because `ui.web` does not turn a touch drag into a scroll.
-- `#demo=NAME` reaches `unison_demo` in `wire.blood`, which returns false until `panel.demo` exists.
+- `#demo=NAME` shows one state from `panel.demo`. `#demo=play` runs a scripted session. Neither opens the microphone.
 
 ## Verification
 

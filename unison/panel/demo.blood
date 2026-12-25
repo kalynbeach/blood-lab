@@ -2,6 +2,7 @@ namespace panel
 
 struct Session { on: bool = false, at: f64 = 0.0, began: f64 = 0.0, due: f64 = 0.0 }
 
+@derive(Copy)
 priv struct Sound { midi: i32, cents: f64, level: f32, age: f64 }
 
 priv const STEP: f64 = 0.01

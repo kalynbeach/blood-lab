@@ -19,6 +19,7 @@ priv fn project(history: [f64], end: u64, n: u64, cycles: f64) -> Complex {
 
 fn Complex.angle(z: Complex) -> f64 { std.f64.atan2(z.im, z.re) / std.f64.TAU }
 
+@derive(Copy)
 priv struct Blend {
     sum: f64 = 0.0
     weight: f64 = 0.0
