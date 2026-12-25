@@ -204,8 +204,7 @@ priv fn unlist(mut a: App, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
         return
     }
     let .List(list) = a.source else { return }
-    let entries: Vec<player.EntryId> = []
-    for i in picks(a) { if a.rows[i].entry is .Some(e) { entries.push(e) } }
+    let entries = picked_entries(a)
     if !entries.is_empty() { send(mut a, .RemoveFrom { list, entries }, mut out, mut cmds) }
 }
 

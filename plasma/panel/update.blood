@@ -129,6 +129,12 @@ fn picks(a: App) -> Vec<u64> {
     out
 }
 
+fn picked_entries(a: App) -> Vec<player.EntryId> {
+    let entries: Vec<player.EntryId> = []
+    for i in picks(a) { if a.rows[i].entry is .Some(e) { entries.push(e) } }
+    entries
+}
+
 fn picked_tracks(a: App) -> Vec<player.TrackId> {
     if a.pane is .Queue {
         if a.queued is .Some(i) && queue_item(a, queue_line(a, i)) is .Some(item) { return [item.track] }
@@ -424,19 +430,8 @@ fn release(mut a: App, x: f32, y: f32, mut out: Vec<player.Cmd>, mut cmds: ui.Cm
     }
     let .Some(table) = layout(a).table else { return }
     if a.source is .List(list) && reorders(a) && inside(table, x, y) && drop_row(a, .Table, y) is .Some(to) {
-        let moved = picks(a)
-        let above: u64 = 0
-        let below: u64 = 0
-        for i in moved {
-            if i < to {
-                player.on(mut a.player, .MoveIn { list, from: i - above, to: std.num.min(to, a.rows.len()) - 1 }, mut out)
-                above += 1
-            } else {
-                player.on(mut a.player, .MoveIn { list, from: i, to: to + below }, mut out)
-                below += 1
-            }
-        }
-        catch_up(mut a, mut cmds)
+        let entries = picked_entries(a)
+        if !entries.is_empty() { send(mut a, .MoveIn { list, entries, before: to }, mut out, mut cmds) }
     }
 }
 

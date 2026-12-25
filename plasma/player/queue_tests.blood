@@ -289,6 +289,25 @@ test "a playing playlist follows reorders and additions" {
     assert d.broken == []
 }
 
+test "moving several entries cues only the final successor and saves once" {
+    let d = listed_deck(0)
+    d.m.dirty = false
+    d.send(.MoveIn { list: ListId { raw: 1 }, entries: [EntryId { raw: 102 }, EntryId { raw: 103 }], before: 8 })
+    assert raws(d.m.queue.order) == [1, 4, 5, 2, 3] && d.m.queue.cursor == .Some(0)
+    assert d.now() == 1 && d.cued() == 4 && d.m.dirty && d.broken == []
+    assert d.out.len() == 2 && d.out[0] is .Cue(.Some(c)) && c.item.track.raw == 4 && d.out[1] is .Save
+}
+
+test "moving entries under shuffle changes the base and keeps the deal" {
+    let d = listed_deck(1)
+    d.send(.Shuffle)
+    let order = d.m.queue.order.clone()
+    d.send(.MoveIn { list: ListId { raw: 1 }, entries: [EntryId { raw: 102 }, EntryId { raw: 105 }], before: 0 })
+    assert raws(d.m.queue.base) == [2, 5, 1, 3, 4] && d.m.queue.order == order
+    assert d.now() == 2 && d.m.queue.cursor == .Some(0) && d.broken == []
+    assert d.out.len() == 1 && d.out[0] is .Save
+}
+
 test "additions to a shuffled playlist land after the current track" (seed: u64) {
     let d = listed_deck(1)
     d.m.queue.seed = seed + 11
@@ -333,6 +352,8 @@ test "a filtered playlist view only loses entries" {
     let d = listed_deck(0)
     let rows: Vec<Item> = [Item { track: TrackId { raw: 2 }, entry: .Some(EntryId { raw: 102 }) }, Item { track: TrackId { raw: 4 }, entry: .Some(EntryId { raw: 104 }) }]
     d.send(.Start { source: .List(ListId { raw: 1 }), rows, at: 0 })
+    d.send(.MoveIn { list: ListId { raw: 1 }, entries: [EntryId { raw: 104 }, EntryId { raw: 105 }], before: 0 })
+    assert raws(d.m.queue.order) == [2, 4] && d.now() == 2 && d.cued() == 4
     d.set_entries([(104, 4), (102, 2), (109, 8)])
     assert raws(d.m.queue.order) == [2, 4]
     d.set_entries([(102, 2)])

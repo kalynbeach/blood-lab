@@ -36,7 +36,7 @@ fn some_library_change(d: Deck, mut rng: std.rand.Rng) -> Msg {
     match rng.below(7) {
         0 => .AddTo { list, tracks: some_ids(d, mut rng), repeats: true }
         1 => .RemoveFrom { list, entries: [x for x in entries if rng.below(5) == 0] }
-        2 | 3 => .MoveIn { list, from: rng.below(8), to: rng.below(8) }
+        2 | 3 => .MoveIn { list, entries: [x for x in entries if rng.below(3) == 0], before: rng.below(entries.len() + 1) }
         4 => .Remove([if rng.below(2) == 0 { some_track(d, mut rng) } else { current_track(d.m) ?? TrackId { raw: 1 } }])
         5 => .Rate { tracks: some_ids(d, mut rng), stars: 3 }
         _ => {
