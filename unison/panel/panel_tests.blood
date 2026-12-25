@@ -248,6 +248,14 @@ test "a failed microphone says why and a lost input says what replaced it" {
     let b = bench(move a)
     assert talk(b.rig.a).say.contains("Using the system default") && spoken(b.rig.a).contains("system default")
     assert b.press("Settings") && b.press("System default, In use")
+    let a = demo.show("fallback", .Mac)
+    tell(mut a, .Power)
+    let b = bench(move a)
+    assert b.press("Settings") && b.find("System default, In use").is_none() && b.find("System default").is_some()
+    let a = demo.show("complete", .Mac)
+    a.tuner.fell_back = true
+    hush(mut a, 2.5)
+    assert spoken(a).starts_with("All in tune") && spoken(a).contains("system default")
 }
 
 test "the echo of a tone that ends while the microphone is off stays unheard" {

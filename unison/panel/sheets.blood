@@ -15,7 +15,7 @@ priv fn body_height(a: App, l: Layout) -> f32 {
     let row = row_height(l)
     match a.sheet {
         .Some(.Tunings) => (tuner.tunings().len() + 1).to_f32() * row
-        .Some(.Settings) => 3.0 * (22.0 + l.press + 14.0) + 22.0 + (a.tuner.devices.len() + 1).to_f32() * row + (if a.tuner.fell_back { 40.0 } else { 0.0 }) + 8.0
+        .Some(.Settings) => 3.0 * (22.0 + l.press + 14.0) + 22.0 + (a.tuner.devices.len() + 1).to_f32() * row + (if substituted(a.tuner) { 40.0 } else { 0.0 }) + 8.0
         .None => 0.0
     }
 }
@@ -165,12 +165,12 @@ priv fn settings(mut v: ui.View<Msg>, a: App, k: Look, l: Layout, w: f32) {
     space(mut v, "s3")
     heading(mut v, k, "input", "Input", w)
     let count = a.tuner.devices.len() + 1
-    choice(mut v, .Settings, k, 0, count, "System default", if a.tuner.fell_back { "In use" } else { "" }, w, row, s.device.is_empty(), .Tuner(.Device("")))
+    choice(mut v, .Settings, k, 0, count, "System default", if substituted(a.tuner) { "In use" } else { "" }, w, row, s.device.is_empty(), .Tuner(.Device("")))
     for i in 0..a.tuner.devices.len() {
         let d = a.tuner.devices[i]
         choice(mut v, .Settings, k, i + 1, count, d.name, "", w, row, s.device == d.id, .Tuner(.Device(d.id.clone())))
     }
-    if a.tuner.fell_back {
+    if substituted(a.tuner) {
         v.text_box("lost", "Your chosen input is not connected. Using the system default.", .Fixed(w), .Fixed(40.0), v.style(ui.Style { color: .Some(k.muted), font: face(13.0), pad: ui.Insets { top: 6.0 } }))
     }
 }

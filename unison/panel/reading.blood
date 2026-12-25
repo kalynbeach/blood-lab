@@ -42,6 +42,8 @@ fn word(m: tuner.Model, h: tuner.Hold) -> str {
 
 priv fn loud(n: tuner.Note, s: tuner.Spelling) -> str { "${n.name(s).replace("♯", " sharp").replace("♭", " flat")} ${n.octave()}" }
 
+fn substituted(m: tuner.Model) -> bool { m.fell_back && m.mic == .Live }
+
 priv fn speech(m: tuner.Model, hold: Option<tuner.Hold>) -> str {
     if m.tone is .Some(t) { return "Playing ${loud(t.note, m.settings.spelling)}" }
     match m.mic {
@@ -53,7 +55,8 @@ priv fn speech(m: tuner.Model, hold: Option<tuner.Hold>) -> str {
         .Live => {}
     }
     let .Some(h) = hold else {
-        return if tuner.all_tuned(m) { "All in tune" } else if m.fell_back { "Listening on the system default. Your chosen input is not connected" } else { "Listening" }
+        let state = if tuner.all_tuned(m) { "All in tune" } else { "Listening" }
+        return if substituted(m) { "$state. Your chosen input is not connected. Using the system default" } else { state }
     }
     let note = loud(h.target.note, m.settings.spelling)
     if tuner.is_true(h) { return "$note, in tune" }
@@ -88,7 +91,7 @@ priv fn talk(a: App) -> Talk {
                 .String(_) => Talk { word: "Play ${spell(a, current(a))}", say: "Listening for this string only." }
                 .Chromatic => Talk { word: "Play a note", say: "Listening for the nearest semitone." }
             }
-            if a.tuner.fell_back { Talk { say: "Your chosen input is not connected. Using the system default.", ..t } } else { t }
+            if substituted(a.tuner) { Talk { say: "Your chosen input is not connected. Using the system default.", ..t } } else { t }
         }
     }
 }

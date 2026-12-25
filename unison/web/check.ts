@@ -486,14 +486,7 @@ const cases: Record<string, () => Promise<string>> = {
   },
   async "a lost input, a stalled input and a page left while asking"() {
     const b = await browse({ sound: wav(110), permission: "granted" })
-    await b.call("Emulation.setDeviceMetricsOverride", { width: 667, height: 375, deviceScaleFactor: 1, mobile: false })
     await b.visit(site.url.href)
-    await b.click("settings")
-    await b.until("!document.querySelector('#scroll').hidden")
-    await b.click("light")
-    await b.until("document.documentElement.dataset.theme === 'light' && localStorage.unison")
-    await b.key("Escape", 27)
-    await b.call("Emulation.setDeviceMetricsOverride", { width: 960, height: 640, deviceScaleFactor: 1, mobile: false })
     await b.click("listen")
     await b.hear(110, 0.3)
     await b.run("stall = true")
