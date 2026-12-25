@@ -228,7 +228,8 @@ fn flood(mut c: ui.canvas.Ctx, cx: f32, cy: f32, n: u64, part: u64, parts: u64, 
     let count = n * petal.per
     let middle = ui.canvas.Pt { x: cx, y: cy }
     if part == 0 { c.line(ui.canvas.Pt { x: cx - 1.0, y: cy }, ui.canvas.Pt { x: cx + 1.0, y: cy }, ui.canvas.StrokeStyle { width: base * 0.4, ink, caps: ui.CAP_ROUND }) }
-    let (first, last) = (count * part / parts, count * (part + 1) / parts)
+    let lap: u64 = if part > 0 { 1 } else { 0 }
+    let (first, last) = (count * part / parts - lap, count * (part + 1) / parts + lap)
     let from = spot(cx, cy, base + reach * petal.at[first % petal.per], phase + first.to_f32() / count.to_f32())
     for i in first..last {
         let to = spot(cx, cy, base + reach * petal.at[(i + 1) % petal.per], phase + (i + 1).to_f32() / count.to_f32())
