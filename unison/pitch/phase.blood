@@ -19,6 +19,18 @@ priv fn project(history: [f64], end: u64, n: u64, cycles: f64) -> Complex {
 
 fn Complex.angle(z: Complex) -> f64 { std.f64.atan2(z.im, z.re) / std.f64.TAU }
 
+priv struct Blend {
+    sum: f64 = 0.0
+    weight: f64 = 0.0
+}
+
+priv fn Blend.add(mut b: Blend, partial: f64, power: f64, turns: f64) {
+    b.sum += power * partial * (turns - turns.round())
+    b.weight += power * partial * partial
+}
+
+priv fn Blend.turns(b: Blend) -> f64 { if b.weight > 0.0 { b.sum / b.weight } else { 0.0 } }
+
 fn refine(history: [f64], count: u64, rate: f64, available: u64, p: Pitch) -> f64 {
     let seconds = std.f64.clamp(19.0 / p.hz, 0.16, 0.55)
     let span = std.num.min(available, (seconds * rate).to_u64())
@@ -26,10 +38,17 @@ fn refine(history: [f64], count: u64, rate: f64, available: u64, p: Pitch) -> f6
     let periods = (span.to_f64() * cycles * 0.58).round()
     let n = std.num.min(span - 1, (periods / cycles).round().to_u64())
     let gap = span - n
-    let a = project(history, count - gap, n, cycles * p.partial)
-    let b = project(history, count, n, cycles * p.partial)
-    let drift = b.angle() - a.angle() - cycles * p.partial * gap.to_f64()
-    p.hz + (drift - drift.round()) * rate / (gap.to_f64() * p.partial)
+    let blend = Blend {}
+    let first = if p.partial > 2.0 { p.partial } else { 1.0 }
+    let last = std.f64.max(first, 2.0)
+    let k = first
+    while k <= last {
+        let a = project(history, count - gap, n, cycles * k)
+        let b = project(history, count, n, cycles * k)
+        blend.add(k, std.f64.min(a.power(), b.power()), b.angle() - a.angle() - cycles * k * gap.to_f64())
+        k += 1.0
+    }
+    p.hz + blend.turns() * rate / gap.to_f64()
 }
 
 priv fn HighPass.phase(h: HighPass, freq: f64) -> f64 {
@@ -72,13 +91,14 @@ fn Listener.demodulate(l: Listener, hz: f64) -> Beat {
     let source = for i in 0..PARTIALS {
         if levels[i] >= strongest * 0.25 { break i }
     } else { return Beat {} }
-    let harmonic = (source + 1).to_f64()
-    let phase = beat.phase[source]
     if l.beat.time == 0 {
-        beat.turn = phase / harmonic
+        beat.turn = beat.phase[source] / (source + 1).to_f64()
     } else {
-        let delta = phase - l.beat.phase[source]
-        beat.turn = l.beat.turn + (delta - delta.round()) / harmonic
+        let blend = Blend {}
+        for i in (if source > 1 { source } else { 0 })..=std.num.max(source, 1) {
+            blend.add((i + 1).to_f64(), levels[i] * levels[i], beat.phase[i] - l.beat.phase[i])
+        }
+        beat.turn = l.beat.turn + blend.turns()
     }
     beat.turn -= beat.turn.floor()
     beat

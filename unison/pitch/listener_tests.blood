@@ -65,14 +65,32 @@ test "a loud second or third partial and a missing fundamental preserve the play
 }
 
 
-test "a decaying stiff string follows the first partial" {
+test "a decaying stiff string reads between its first two partials" {
     for hz in [41.2f64, 82.407, 110.0, 330.0] {
         for stiffness in [0.00005f64, 0.0003] {
             let l = Listener.new(44100)
             let tone = signal(hz, 44100, 0.45, [0.12, 0.45, 0.2, 0.1], stiffness, 0.001)
             listen(mut l, tone, 1, 127)
-            expect_note(l, hz, 0.5)
+            let spread = cents(((1.0 + 4.0 * stiffness) / (1.0 + stiffness)).sqrt(), 1.0)
+            expect_note(l, hz * std.f64.exp2(spread / 2400.0), spread / 2.0 + 0.1)
         }
+    }
+}
+
+test "a bent fundamental over steady partials moves neither the reading nor the strobe" {
+    for bend in [-20.0f64, 20.0] {
+        let tone = signal(110.0 * std.f64.exp2(bend / 1200.0), 48000, 1.2, [0.1, 0.0, 0.0, 0.0], 0.0, 0.0)
+        let steady = signal(110.0, 48000, 1.2, [0.0, 0.4, 0.15, 0.05], 0.0, 0.0)
+        for i in 0..tone.len() { tone[i] += steady[i] }
+        let l = Listener.new(48000)
+        l.aim(.Some(110.0))
+        listen(mut l, tone.view_of()[0..9600], 1, 128)
+        let .Some(a) = l.strobe() else { assert false; return }
+        listen(mut l, tone.view_of()[9600..57600], 1, 128)
+        let .Some(b) = l.strobe() else { assert false; return }
+        expect_note(l, 110.0, 1.0)
+        let turned = b.turn - a.turn
+        assert (turned - turned.round()).abs() < 0.06
     }
 }
 
