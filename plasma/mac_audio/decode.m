@@ -3,9 +3,11 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include "flac.h"
 
 @interface PlasmaSource : NSObject
 @property(nonatomic) ExtAudioFileRef file;
+@property(nonatomic) FlacStream *flac;
 @property(nonatomic) float *discrete;
 @property(nonatomic) UInt32 channels;
 @property(nonatomic) double rate;
@@ -23,6 +25,7 @@
 @implementation PlasmaSource
 - (void)dealloc {
     if (_file) ExtAudioFileDispose(_file);
+    flac_close(_flac);
     free(_discrete);
     if (_pending) CFRelease(_pending);
     [_reader cancelReading];
@@ -73,7 +76,7 @@ static BOOL has_layout(ExtAudioFileRef file) {
     return layout.mChannelLayoutTag || layout.mNumberChannelDescriptions;
 }
 
-static BOOL open_audio(PlasmaSource *s, NSURL *url) {
+static BOOL open_audio(PlasmaSource *s, NSURL *url, const struct stat *info) {
     ExtAudioFileRef file;
     if (ExtAudioFileOpenURL((__bridge CFURLRef)url, &file)) return NO;
     s.file = file;
@@ -112,6 +115,12 @@ static BOOL open_audio(PlasmaSource *s, NSURL *url) {
     s.length = llround(frames * 48000.0 / s.rate);
     s.remaining = -1;
     if (src.mFormatID == kAudioFormatMPEGLayer3) trim_mp3(s, url, frames, src.mFramesPerPacket);
+    if (s.start && s.start < s.length) {
+        SInt64 target = llround(s.start * s.rate / 48000.0);
+        if (ExtAudioFileSeek(file, target)) return NO;
+        if (src.mFormatID == kAudioFormatFLAC && src.mChannelsPerFrame <= 2)
+            s.flac = flac_open(url.fileSystemRepresentation, info, src, frames, target, format);
+    }
     return s.length >= 0;
 }
 
@@ -169,8 +178,7 @@ uint64_t plasma_audio_open(const uint8_t *path, size_t bytes, uint64_t start, bo
         if (video || [ext isEqual:@"mp4"] || [ext isEqual:@"mov"] || [ext isEqual:@"m4v"]) {
             if (!open_video(s, url)) return 1;
         } else {
-            if (!open_audio(s, url)) return 1;
-            if (start && start < (uint64_t)s.length && ExtAudioFileSeek(s.file, llround(start * s.rate / 48000.0))) return 1;
+            if (!open_audio(s, url, &info)) return 1;
         }
         return (uint64_t)CFBridgingRetain(s);
     }
@@ -190,6 +198,20 @@ int64_t plasma_audio_read(uint64_t handle, float *out, size_t out_len) {
     if (handle <= 1 || out_len % 2 || out_len > UINT32_MAX / sizeof(float)) return -1;
     @autoreleasepool {
         PlasmaSource *a = (__bridge PlasmaSource *)(void *)handle;
+        if (a.flac) {
+            if (!out_len) return 0;
+            UInt32 frames = (UInt32)(out_len / 2);
+            AudioBufferList list = {1, {{2, frames * 8, out}}};
+            OSStatus status = ExtAudioFileRead(a.flac->decoder, &frames, &list);
+            if (!a.file) return status ? -1 : (int64_t)frames;
+            if (!status && frames && (frames == out_len / 2 || a.length - a.start <= (int64_t)frames + 1)) {
+                ExtAudioFileDispose(a.file);
+                a.file = NULL;
+                return frames;
+            }
+            flac_close(a.flac);
+            a.flac = NULL;
+        }
         if (a.discrete) {
             UInt32 channels = a.channels;
             UInt32 frames = (UInt32)MIN(out_len / 2, 65536 / channels);
