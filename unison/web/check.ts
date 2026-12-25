@@ -51,6 +51,7 @@ function instrument() {
       ...e,
       open_surface: (...a: unknown[]) => w.handle = e.open_surface(...a),
       unison_hear(handle: bigint, seconds: number, channels: number, at: number, length: number) {
+        if (w.stall) return
         w.channels = channels
         w.peak = new Float32Array(e.memory.buffer, at, length).reduce((most, x) => Math.max(most, Math.abs(x)), 0)
         w.heard = (w.heard ?? 0) + length / channels
@@ -482,6 +483,42 @@ const cases: Record<string, () => Promise<string>> = {
     assert(b.errors.length > 0 && b.errors.every(e => /unreachable/.test(e)), b.errors.join("\n"))
     await b.close()
     return "missing, busy, dismissed, refused again, unplugged, rested while asking, microphone closed after a crash"
+  },
+  async "a lost input, a stalled input and a page left while asking"() {
+    const b = await browse({ sound: wav(110), permission: "granted" })
+    await b.call("Emulation.setDeviceMetricsOverride", { width: 667, height: 375, deviceScaleFactor: 1, mobile: false })
+    await b.visit(site.url.href)
+    await b.click("settings")
+    await b.until("!document.querySelector('#scroll').hidden")
+    await b.click("light")
+    await b.until("document.documentElement.dataset.theme === 'light' && localStorage.unison")
+    await b.key("Escape", 27)
+    await b.call("Emulation.setDeviceMetricsOverride", { width: 960, height: 640, deviceScaleFactor: 1, mobile: false })
+    await b.click("listen")
+    await b.hear(110, 0.3)
+    await b.run("stall = true")
+    await b.until("hz() === 0", 1000)
+    await b.run("stall = false")
+    await b.hear(110, 0.3)
+    const settings = "40 45 50 55 59 64\n4400\nsharps\nsystem\ngone"
+    await b.run(`void localStorage.setItem("unison", ${JSON.stringify(`Unison/1\n${Bun.hash.crc32(settings).toString(16).padStart(8, "0")}\n${settings}`)})`)
+    await b.visit(site.url.href + "?gone")
+    await b.click("listen")
+    await b.hear(110, 0.3)
+    assert.deepEqual(await b.run("asked.map(a => a.audio.deviceId?.exact ?? '')"), ["gone", ""])
+    assert.deepEqual(await b.run("events.filter(e => e.type === 'Mic').map(e => e.status)"), ["Missing", "Live"])
+    await b.click("rest")
+    await b.until(ended)
+    await b.run("wait = 500")
+    await b.click("listen")
+    await b.until("asked.length === 3")
+    await b.run("void dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))")
+    await Bun.sleep(800)
+    assert(await b.run(ended), "a page left while asking opened the microphone")
+    assert.equal(await b.run("mic"), "Off")
+    assert.deepEqual(b.errors, [])
+    await b.close()
+    return "the reading fades without sound, the default input takes over, nothing opens after leaving"
   },
   async "an insecure page and blocked storage"() {
     const b = await browse({ flags: ["--host-resolver-rules=MAP unison.test 127.0.0.1"] })
