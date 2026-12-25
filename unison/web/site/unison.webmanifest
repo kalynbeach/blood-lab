@@ -1,0 +1,12 @@
+{
+  "name": "Unison",
+  "short_name": "Unison",
+  "description": "A guitar tuner.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#101112",
+  "theme_color": "#101112",
+  "icons": []
+}
