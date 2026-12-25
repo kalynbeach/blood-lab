@@ -1,0 +1,95 @@
+namespace panel
+
+priv struct Rig {
+    a: App
+    out: Vec<tuner.Cmd> = []
+}
+
+struct Bench {
+    rig: Rig
+    scene: ui.Scene<Msg>
+    shell: ui.Window
+}
+
+const LEFT: i32 = 63234
+const RIGHT: i32 = 63235
+const DOWN: i32 = 63233
+const ENTER: i32 = 13
+const ESCAPE: i32 = 27
+
+priv fn paint_rig(r: Rig, mut v: ui.View<Msg>) { draw(r.a, mut v) }
+
+priv fn react(mut r: Rig, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    on(mut r.a, move msg, mut r.out, mut cmds)
+    cmds
+}
+
+fn bench(move a: App) -> Bench {
+    let scene = ui.Scene.open<Msg>(4096, a.w, a.h)
+    let b = Bench { rig: Rig { a }, scene, shell: ui.Window.headless(.Dark) }
+    b.wait(0.02)
+    b
+}
+
+priv fn Bench.post(mut b: Bench, kind: u32, x: i32, y: i32) {
+    let ev = ui.engine.HostEvent { kind, mods: ui.engine.mac_mod_bits(ui.Mods {}), a: x, b: y, t_ns: (b.rig.a.now * 1000000000.0).to_u64() }
+    if ui.engine.route_event_tick_with(ev, mut b.scene, mut b.rig, paint_rig, react) && ev.input(b.scene.eph.pointer_x, b.scene.eph.pointer_y) is .Some(input) {
+        b.scene.input_with(mut b.rig, input, paint_rig, react)
+    }
+    let _ = b.scene.step_with(b.rig, mut b.shell, ui.OutlineText {}, paint_rig)
+}
+
+fn Bench.wait(mut b: Bench, seconds: f64) {
+    b.rig.a.now += seconds
+    b.post(ui.engine.EV_TICK, 0, 0)
+}
+
+fn Bench.key(mut b: Bench, code: i32) {
+    b.wait(0.02)
+    b.post(ui.engine.EV_KEY, code, 0)
+    b.wait(0.02)
+}
+
+fn Bench.click(mut b: Bench, px: f32, py: f32) {
+    b.wait(1.0)
+    let (x, y) = ((px * 16.0).to_i32(), (py * 16.0).to_i32())
+    b.post(ui.engine.EV_MOVE, x, y)
+    b.post(ui.engine.EV_DOWN, x, y)
+    b.post(ui.engine.EV_UP, x, y)
+}
+
+struct Named { id: ui.Id, name: str, role: ui.engine.Role, flags: u8 }
+
+fn Bench.named(b: Bench) -> Vec<Named> {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let gone: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = b.scene.a11y.pack_full(mut nodes, mut gone, mut bytes)
+    let out: Vec<Named> = []
+    for n in nodes {
+        let id = ui.Id { bits: n.id }
+        let .Some(sem) = b.scene.a11y.node(id) else { continue }
+        let from = n.label_at.to_u64()
+        let name = try { std.text.from_utf8_slice(bytes.view_of()[from..from + n.label_len.to_u64()])? } catch { std.Malformed => continue }
+        out.push(Named { id, name, role: sem.role, flags: n.flags })
+    }
+    out
+}
+
+fn Bench.find(b: Bench, name: str) -> Option<ui.Rect> {
+    for n in b.named() { if n.name == name { return b.scene.rect_of(n.id) } }
+    .None
+}
+
+fn Bench.has(b: Bench, name: str) -> bool { b.find(name).is_some() }
+
+fn Bench.press(mut b: Bench, name: str) -> bool {
+    let .Some(r) = b.find(name) else { return false }
+    b.click(r.x + r.w / 2.0, r.y + r.h / 2.0)
+    true
+}
+
+fn Bench.focused(b: Bench) -> str {
+    for n in b.named() { if n.id == b.scene.focused() { return n.name.clone() } }
+    ""
+}

@@ -1,0 +1,113 @@
+namespace mac
+
+struct Render {
+    state: str
+    path: str
+    w: f32 = panel.WIDTH
+    h: f32 = panel.HEIGHT
+    light: bool = false
+    scale: ui.BackingScale = .Scale1x
+}
+
+fn Render.read(args: Vec<str>) -> Option<Render> {
+    if args.len() < 3 { return .None }
+    let r = Render { state: args[1].clone(), path: args[2].clone() }
+    let i = 3u64
+    while i < args.len() {
+        if args[i] == "--light" { r.light = true; i += 1; continue }
+        if i + 1 >= args.len() { return .None }
+        match args[i] {
+            "--size" => {
+                let pair = args[i + 1].split("x")
+                if pair.len() != 2 { return .None }
+                let w = std.num.parse_u64(pair[0]) ?? 0
+                let h = std.num.parse_u64(pair[1]) ?? 0
+                if w == 0 || h == 0 || w > 4096 || h > 4096 { return .None }
+                r.w = w.to_f32()
+                r.h = h.to_f32()
+            }
+            "--scale" => r.scale = match args[i + 1] { "1" => .Scale1x, "2" => .Retina2x, _ => return .None }
+            _ => return .None
+        }
+        i += 2
+    }
+    .Some(move r)
+}
+
+fn render(r: Render) -> bool needs { Mac, ui.WindowHost } {
+    if !panel.demo.names().contains(r.state) { return false }
+    let app = panel.demo.show(r.state, .Mac)
+    app.w = r.w
+    app.h = r.h
+    app.dark = !r.light
+    let .Some(d) = Desk.open(move app, .Headless { scale: r.scale }, "") else { return false }
+    defer d.window.close()
+    let kind = d.scene.step_host(d.face, mut d.window)
+    let _ = d.window.present_offscreen(mut d.scene, kind, false)
+    d.window.screenshot(r.path)
+}
+
+@derive(std.Json)
+struct Point {
+    ms: u64
+    state: str
+    hz: Option<f64> = .None
+    cents: Option<f64> = .None
+    midi: Option<i32> = .None
+    target: Option<f64> = .None
+    string: Option<u64> = .None
+    in_tune: bool = false
+}
+
+priv fn point(m: tuner.Model) -> Point {
+    let state = match m.meter { .Waiting => "waiting", .Live(_) => "live", .Fading(_) => "fading" }
+    let h = match m.meter {
+        .Waiting => return Point { ms: m.now_ms, state }
+        .Live(hold) | .Fading(hold) => hold
+    }
+    Point {
+        ms: m.now_ms, state, hz: .Some(h.hz), cents: .Some(h.cents)
+        midi: .Some(h.target.note.midi), target: .Some(h.target.hz)
+        string: h.target.string, in_tune: tuner.is_true(h)
+    }
+}
+
+@derive(std.Json)
+struct Report {
+    rate: u32
+    channels: u32
+    frames: u64 = 0
+    readings: Vec<Point> = []
+}
+
+fn hear(path: str, trace: bool) -> bool needs { Mac, std.sys.Stdio } {
+    let info: [u32; 3] = [0; 3]
+    defer Mac.rest()
+    if !Mac.wav(std.bytes.of_str(path), mut info) { return false }
+    let f = Face { app: panel.open(.Mac) }
+    f.tune_in(info)
+    let scene = ui.Scene.open<panel.Msg>(16, panel.WIDTH, panel.HEIGHT)
+    ui.dispatch(mut scene, mut f, panel.Msg.Tuner(.Listen))
+    f.out.clear()
+    ui.dispatch(mut scene, mut f, panel.Msg.Tuner(.Host(.Mic(.Live))))
+    let report = Report { rate: info[0], channels: info[1] }
+    let last = 0u64
+    loop {
+        let n = Mac.feed()
+        if n < 0 { return false }
+        if n == 0 { break }
+        report.frames += n.to_u64()
+        f.app.now = report.frames.to_f64() / report.rate.to_f64()
+        if f.drain() != n.to_u64() { return false }
+        let p = point(f.app.tuner)
+        if trace || report.readings.is_empty() || p.ms >= last + 100 || changed(p, report.readings[report.readings.len() - 1]) {
+            last = p.ms
+            report.readings.push(move p)
+        }
+    }
+    if last < f.app.tuner.now_ms { report.readings.push(point(f.app.tuner)) }
+    std.sys.Stdio.write_out(std.bytes.of_str("${std.json.encode(report)}\n")) catch { std.sys.IoError { .. } => return false }
+    true
+}
+
+priv fn changed(a: Point, b: Point) -> bool { a.state != b.state || a.in_tune != b.in_tune || a.midi != b.midi }

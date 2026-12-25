@@ -1,0 +1,195 @@
+namespace pitch
+
+priv const SIZE: u64 = 4096
+priv const SHARE: f64 = 0.2
+priv const GROWTH: f64 = 1.5
+
+@derive(Copy)
+struct Complex {
+    re: f64 = 0.0
+    im: f64 = 0.0
+}
+
+fn Complex.unit(turns: f64) -> Complex {
+    let (im, re) = std.f64.sin_cos(std.f64.TAU * turns)
+    Complex { re, im }
+}
+
+@inline
+fn Complex.times(a: Complex, b: Complex) -> Complex {
+    Complex { re: a.re * b.re - a.im * b.im, im: a.re * b.im + a.im * b.re }
+}
+
+fn Complex.power(a: Complex) -> f64 { a.re * a.re + a.im * a.im }
+
+struct Spectrum {
+    peaks: [Peak; 24] = [Peak {}; 24]
+    len: u64 = 0
+    power: f64 = 0.0
+    resolution: f64 = 0.0
+    bins: Vec<Complex> = Vec.filled(SIZE, Complex {})
+    roots: Vec<Complex>
+    reverse: Vec<u64> = Vec.filled(SIZE, 0)
+}
+
+fn Spectrum.new() -> Spectrum {
+    let s = Spectrum { roots: Vec.with_capacity<Complex>(SIZE / 2) }
+    for i in 0..(SIZE / 2) { s.roots.push(Complex.unit(-i.to_f64() / SIZE.to_f64())) }
+    for i in 1..SIZE { s.reverse[i] = (s.reverse[i / 2] / 2) + (i % 2) * (SIZE / 2) }
+    s
+}
+
+fn Spectrum.transform(mut s: Spectrum, history: [f64], count: u64, n: u64, step_size: u64) -> f64 {
+    let step = Complex.unit(1.0 / n.to_f64())
+    let window = Complex { re: 1.0 }
+    let total = 0.0
+    for i in 0..n {
+        let j = count + HISTORY - (n - i) * step_size
+        let sample = if step_size == 1 { history[j % HISTORY] } else { 0.5 * (history[j % HISTORY] + history[(j + 1) % HISTORY]) }
+        let x = sample * (1.0 - window.re)
+        total += x * x
+        s.bins[s.reverse[i]] = Complex { re: x }
+        window = window.times(step)
+    }
+    for i in n..SIZE { s.bins[s.reverse[i]] = Complex {} }
+    let half: u64 = 1
+    while half < SIZE {
+        let stride = SIZE / (2 * half)
+        let base: u64 = 0
+        while base < SIZE {
+            for k in 0..half {
+                let a = s.bins[base + k]
+                let b = s.bins[base + k + half].times(s.roots[k * stride])
+                s.bins[base + k] = Complex { re: a.re + b.re, im: a.im + b.im }
+                s.bins[base + k + half] = Complex { re: a.re - b.re, im: a.im - b.im }
+            }
+            base += half * 2
+        }
+        half *= 2
+    }
+    total * n.to_f64() / 3.0
+}
+
+@derive(Copy)
+priv struct Peak {
+    hz: f64 = 0.0
+    amplitude: f64 = 0.0
+}
+
+@derive(Copy)
+struct Pitch {
+    hz: f64
+    partial: u64
+    partials: [f64; 8]
+    clarity: f32
+}
+
+fn Spectrum.measure(mut s: Spectrum, history: [f64], count: u64, rate: f64, span: u64) {
+    s.len = 0
+    let step_size: u64 = if rate > 25000.0 { 2 } else { 1 }
+    let n = span / step_size
+    let total = s.transform(history, count, n, step_size)
+    if total <= 0.0 { return }
+    s.power = 2.0 * total / (n * n).to_f64()
+    let width = rate / (SIZE * step_size).to_f64()
+    s.resolution = rate / span.to_f64()
+    for i in 2..(SIZE / 2 - 1) {
+        let b = s.bins[i].power()
+        if b < total * 0.0006 { continue }
+        let a = s.bins[i - 1].power()
+        let c = s.bins[i + 1].power()
+        if b <= a || b < c { continue }
+        let shift = 0.5 * std.f64.ln(c / a) / std.f64.ln(b * b / (a * c))
+        let hz = (i.to_f64() + shift) * width
+        if hz < 25.0 { continue }
+        let p = Peak { hz, amplitude: (b / total).sqrt() }
+        let j = std.num.min(s.len, s.peaks.len() - 1)
+        if s.len == s.peaks.len() && p.amplitude < s.peaks[j].amplitude { continue }
+        while j > 0 && p.amplitude > s.peaks[j - 1].amplitude {
+            s.peaks[j] = s.peaks[j - 1]
+            j -= 1
+        }
+        s.peaks[j] = p
+        s.len = std.num.min(s.len + 1, s.peaks.len())
+    }
+}
+
+priv fn Spectrum.partial_of(s: Spectrum, p: Peak, root: f64) -> f64 {
+    let k = (p.hz / root).round()
+    let tolerance = 0.18 * s.resolution + p.hz * (0.003 + k * k * 0.00015)
+    if (p.hz - root * k).abs() > std.f64.min(0.2 * root, tolerance) { 0.0 } else { k }
+}
+
+fn Spectrum.powers(s: Spectrum, hz: f64) -> [f64; 8] {
+    let powers: [f64; 8] = [0.0; 8]
+    for j in 0..s.len {
+        let p = s.peaks[j]
+        let k = s.partial_of(p, hz)
+        if k < 1.0 || k > 8.0 { continue }
+        let i = k.to_u64() - 1
+        powers[i] = std.f64.max(powers[i], p.amplitude * p.amplitude * s.power)
+    }
+    powers
+}
+
+fn Spectrum.replucked(s: Spectrum, rival: Option<Pitch>, ringing: f64, left: [f64; 8]) -> bool {
+    let ratio = if rival is .Some(p) { p.hz / ringing } else { 99.0 }
+    let step = ratio.round().to_u64()
+    if rival is .Some(_) && (step < 2 || (ratio - ratio.round()).abs() > 0.06) { return false }
+    let now = s.powers(ringing)
+    let gained = 0.0f64
+    let total = 0.0f64
+    for j in 0..s.len { total += s.peaks[j].amplitude * s.peaks[j].amplitude * s.power }
+    for i in 0..8 {
+        if (i + 1) % step != 0 { gained += std.f64.max(0.0, now[i] - GROWTH * left[i]) }
+    }
+    gained > SHARE * total
+}
+
+fn Spectrum.detect(s: Spectrum, previous: f64, ringing: f64) -> Option<Pitch> {
+    let peaks: view [Peak; 24] = s.peaks
+    let len = s.len
+    if len == 0 || peaks[0].amplitude < 0.32 { return .None }
+    let best = 0.0
+    let found: Option<Pitch> = .None
+    for index in 0..std.num.min(3, len) {
+        let anchor = peaks[index]
+        for d in 1..=8 {
+            let root = anchor.hz / d.to_f64()
+            if root < 26.0 || root < s.resolution * 3.6 || root > HIGHEST_HZ * 1.02 { continue }
+            let residual = (ringing / root - 1.0).abs() < 0.03
+            let tracked = (previous / root - 1.0).abs() < 0.02
+            if index > 0 && !tracked { continue }
+            let score = 0.0
+            let power = 0.0
+            let partial: u64 = d
+            let partials: [f64; 8] = [0.0; 8]
+            partials[d - 1] = anchor.hz
+            let low = false
+            for j in 0..len {
+                let p = peaks[j]
+                if j > 0 && ringing > 0.0 {
+                    let old = p.hz / ringing
+                    if old < 3.1 && (old - old.round()).abs() < 0.06 { continue }
+                }
+                let k = s.partial_of(p, root)
+                if k < 1.0 || k > 16.0 { continue }
+                power += p.amplitude * p.amplitude
+                score += p.amplitude / (1.0 + 0.035 * k)
+                if k <= 2.0 && (d <= 3 || p.amplitude > anchor.amplitude * 0.15) { low = true }
+                if k <= 8.0 {
+                    let i = k.to_u64() - 1
+                    if partials[i] == 0.0 { partials[i] = p.hz }
+                    if i + 1 < partial && p.amplitude > anchor.amplitude * 0.18 { partial = i + 1 }
+                }
+            }
+            if tracked { score += 0.35 }
+            if !low && (!tracked || residual) { continue }
+            if score > best && (power > 0.52 || (tracked && power > 0.15)) {
+                best = score
+                found = .Some(Pitch { hz: root, partial, partials, clarity: std.f64.min(1.0, power.sqrt()).to_f32() })
+            }
+        }
+    }
+    found
+}

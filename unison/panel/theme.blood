@@ -1,0 +1,87 @@
+namespace panel
+
+@derive(Copy)
+struct Look {
+    dark: bool
+    linear: bool
+    bg: ui.Color
+    panel: ui.Color
+    key: ui.Color
+    top: ui.Color
+    low: ui.Color
+    wash: ui.Color
+    sunk: ui.Color
+    line: ui.Color
+    edge: ui.Color
+    faint: ui.Color
+    muted: ui.Color
+    ink: ui.Color
+    signal: ui.Color
+    bright: ui.Color
+}
+
+fn oklch(l: f32, c: f32, h: f32) -> ui.Color {
+    let turn = h * std.f32.PI / 180.0
+    let a = c * std.f32.cos(turn)
+    let b = c * std.f32.sin(turn)
+    let x = l + 0.3963377774 * a + 0.2158037573 * b
+    let y = l - 0.1055613458 * a - 0.0638541728 * b
+    let z = l - 0.0894841775 * a - 1.2914855480 * b
+    let (x, y, z) = (x * x * x, y * y * y, z * z * z)
+    ui.Color {
+        r: std.f32.clamp(4.0767416621 * x - 3.3077115913 * y + 0.2309699292 * z, 0.0, 1.0)
+        g: std.f32.clamp(-1.2684380046 * x + 2.6097574011 * y - 0.3413193965 * z, 0.0, 1.0)
+        b: std.f32.clamp(-0.0041960863 * x - 0.7034186147 * y + 1.7076147010 * z, 0.0, 1.0)
+        a: 1.0
+    }
+}
+
+priv fn steel(l: f32, c: f32) -> ui.Color { oklch(l, c, 240.0) }
+
+priv fn luma(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+
+fn blend(from: ui.Color, to: ui.Color, k: f32) -> ui.Color {
+    if k <= 0.0 { return from }
+    if k >= 1.0 { return to }
+    ui.Color.over_srgb(from, to, k)
+}
+
+fn Look.glow(k: Look, ink: ui.Color, alpha: f32) -> ui.Color {
+    if !k.linear { return ink.with_alpha(alpha) }
+    let room = luma(ink) - luma(k.bg)
+    if room.abs() < 0.0001 { return ink.with_alpha(alpha) }
+    let mixed = blend(k.bg, ink, alpha)
+    ink.with_alpha(std.f32.clamp((luma(mixed) - luma(k.bg)) / room, 0.0, 1.0))
+}
+
+fn Look.wash_over(k: Look, base: ui.Color, tint: ui.Color, alpha: f32) -> ui.Color {
+    Look { bg: base, ..k }.glow(tint, alpha)
+}
+
+pub fn is_dark(a: App) -> bool {
+    match a.tuner.settings.theme { .System => a.dark, .Dark => true, .Light => false }
+}
+
+fn look(a: App) -> Look {
+    let linear = a.platform == .Mac
+    let white = oklch(1.0, 0.0, 0.0)
+    let black = oklch(0.0, 0.0, 0.0)
+    if is_dark(a) {
+        let key = steel(0.189, 0.003)
+        Look {
+            dark: true, linear, bg: oklch(0.097, 0.0, 0.0), panel: steel(0.142, 0.001)
+            key, top: blend(key, white, 0.08), low: blend(key, black, 0.08), wash: white, sunk: black
+            line: steel(0.266, 0.004), edge: steel(0.378, 0.005), faint: steel(0.55, 0.006), muted: steel(0.71, 0.005)
+            ink: oklch(0.985, 0.0, 0.0), signal: oklch(0.88, 0.15, 146.0), bright: oklch(0.94, 0.1, 150.0)
+        }
+    } else {
+        let key = steel(0.954, 0.002)
+        let ink = oklch(0.097, 0.0, 0.0)
+        Look {
+            dark: false, linear, bg: white, panel: white
+            key, top: blend(key, white, 0.15), low: blend(key, black, 0.03), wash: ink, sunk: ink
+            line: steel(0.904, 0.003), edge: steel(0.79, 0.005), faint: steel(0.603, 0.006), muted: steel(0.449, 0.005)
+            ink, signal: oklch(0.45, 0.31, 264.1), bright: oklch(0.375, 0.223, 264.1)
+        }
+    }
+}

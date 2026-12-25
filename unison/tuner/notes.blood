@@ -1,0 +1,35 @@
+namespace tuner
+
+pub const LOWEST: Note = Note { midi: 23 }
+pub const HIGHEST: Note = Note { midi: 87 }
+
+pub fn Note.hz(n: Note, a4: f64) -> f64 { a4 * std.f64.exp2((n.midi.to_f64() - 69.0) / 12.0) }
+
+pub fn Note.octave(n: Note) -> i32 { (n.midi.to_f64() / 12.0).floor().to_i32() - 1 }
+
+pub fn Note.name(n: Note, spelling: Spelling) -> str {
+    let flat = spelling == .Flats
+    match n.pitch_class() {
+        0 => "C"
+        1 => if flat { "D♭" } else { "C♯" }
+        2 => "D"
+        3 => if flat { "E♭" } else { "D♯" }
+        4 => "E"
+        5 => "F"
+        6 => if flat { "G♭" } else { "F♯" }
+        7 => "G"
+        8 => if flat { "A♭" } else { "G♯" }
+        9 => "A"
+        10 => if flat { "B♭" } else { "A♯" }
+        _ => "B"
+    }
+}
+
+priv fn Note.pitch_class(n: Note) -> i32 {
+    let r = n.midi % 12
+    if r < 0 { r + 12 } else { r }
+}
+
+pub fn nearest(hz: f64, a4: f64) -> Note { Note { midi: (69.0 + cents(hz, a4) / 100.0).round().to_i32() } }
+
+pub fn cents(hz: f64, target_hz: f64) -> f64 { 1200.0 * std.f64.log2(hz / target_hz) }

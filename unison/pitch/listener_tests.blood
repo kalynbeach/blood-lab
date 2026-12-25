@@ -1,0 +1,329 @@
+namespace pitch
+
+priv fn cents(actual: f64, hz: f64) -> f64 { 1200.0 * std.f64.log2(actual / hz) }
+
+priv fn expect_note(l: Listener, hz: f64, tolerance: f64) {
+    let .Some(note) = l.reading() else {
+        assert false
+        return
+    }
+    let error = cents(note.hz, hz)
+    assert error.abs() <= tolerance
+    assert note.clarity > 0.6 && note.clarity <= 1.0
+}
+
+priv fn signal(hz: f64, rate: u32, seconds: f64, amplitudes: [f64; 4], stiffness: f64, noise: f64) -> Vec<f32> {
+    let n = (rate.to_f64() * seconds).to_u64()
+    let samples = Vec.with_capacity<f32>(n)
+    let seed: u64 = 337
+    for i in 0..n {
+        let t = i.to_f64() / rate.to_f64()
+        let x = 0.0
+        for j in 0..4 {
+            if amplitudes[j] == 0.0 { continue }
+            let k = (j + 1).to_f64()
+            let f = hz * k * ((1.0 + stiffness * k * k) / (1.0 + stiffness)).sqrt()
+            let gain = if stiffness > 0.0 { std.f64.exp(-t * k) } else { 1.0 }
+            x += amplitudes[j] * gain * std.f64.sin(t * std.f64.TAU * f + k * 0.7)
+        }
+        seed = (1664525 * seed + 1013904223) % 4294967296
+        samples.push((x + noise * (seed.to_f64() / 2147483648.0 - 1.0)).to_f32())
+    }
+    samples
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn listen(mut l: Listener, samples: [f32], channels: u64, frames: u64) {
+    let i: u64 = 0
+    while i < samples.len() {
+        let end = std.num.min(i + channels * frames, samples.len())
+        l.feed(samples[i..end], channels)
+        i = end
+    }
+}
+
+test "steady notes stay within a fifth of a cent across sample rates and registers" {
+    for rate in [16000u32, 44100u32, 48000u32, 96000u32, 192000u32] {
+        for hz in [27.5f64, 41.204, 82.407, 110.12, 329.63, 999.7, 1400.0] {
+            let l = Listener.new(rate)
+            let tone = signal(hz, rate, 0.32, [0.4, 0.0, 0.0, 0.0], 0.0, 0.0)
+            listen(mut l, tone, 1, 16384)
+            expect_note(l, hz, 0.2)
+        }
+    }
+}
+
+test "a loud second or third partial and a missing fundamental preserve the played octave" {
+    for hz in [27.5f64, 41.2, 82.407, 146.83, 329.63, 879.8, 1400.0] {
+        for stack in [[0.02f64, 0.36, 0.0, 0.0], [0.03, 0.0, 0.32, 0.0], [0.0, 0.21, 0.34, 0.07], [0.4, 0.2, 0.15, 0.1]] {
+            let l = Listener.new(48000)
+            let tone = signal(hz, 48000, 0.4, stack, 0.0, 0.0)
+            listen(mut l, tone, 1, 137)
+            expect_note(l, hz, 0.2)
+        }
+    }
+}
+
+
+test "a decaying stiff string reads between its first two partials" {
+    for hz in [41.2f64, 82.407, 110.0, 330.0] {
+        for stiffness in [0.00005f64, 0.0003] {
+            let l = Listener.new(44100)
+            let tone = signal(hz, 44100, 0.45, [0.12, 0.45, 0.2, 0.1], stiffness, 0.001)
+            listen(mut l, tone, 1, 127)
+            let spread = cents(((1.0 + 4.0 * stiffness) / (1.0 + stiffness)).sqrt(), 1.0)
+            expect_note(l, hz * std.f64.exp2(spread / 2400.0), spread / 2.0 + 0.1)
+        }
+    }
+}
+
+test "a bent fundamental over steady partials moves neither the reading nor the strobe" {
+    for bend in [-20.0f64, 20.0] {
+        let tone = signal(110.0 * std.f64.exp2(bend / 1200.0), 48000, 1.2, [0.1, 0.0, 0.0, 0.0], 0.0, 0.0)
+        let steady = signal(110.0, 48000, 1.2, [0.0, 0.4, 0.15, 0.05], 0.0, 0.0)
+        for i in 0..tone.len() { tone[i] += steady[i] }
+        let l = Listener.new(48000)
+        l.aim(.Some(110.0))
+        listen(mut l, tone.view_of()[0..9600], 1, 128)
+        let .Some(a) = l.strobe() else { assert false; return }
+        listen(mut l, tone.view_of()[9600..57600], 1, 128)
+        let .Some(b) = l.strobe() else { assert false; return }
+        expect_note(l, 110.0, 1.0)
+        let turned = b.turn - a.turn
+        assert (turned - turned.round()).abs() < 0.06
+    }
+}
+
+test "a new string takes over while the previous string decays" {
+    for pair in [[82.407f64, 110.0], [110.0, 146.83], [196.0, 82.407], [82.407, 329.63]] {
+        let old = signal(pair[0], 48000, 0.65, [0.35, 0.21, 0.1, 0.0], 0.0001, 0.0)
+        let fresh = signal(pair[1], 48000, 0.25, [0.45, 0.24, 0.15, 0.0], 0.0001, 0.0)
+        let change = old.len() - fresh.len()
+        let l = Listener.new(48000)
+        listen(mut l, old.view_of()[0..change], 1, 256)
+        expect_note(l, pair[0], 0.5)
+        for i in 0..fresh.len() { fresh[i] += old[change + i] * 0.72 }
+        listen(mut l, fresh, 1, 256)
+        expect_note(l, pair[1], 1.0)
+    }
+}
+
+test "silence, faint hum, unvoiced noise and short impacts stay below the pitch gate" {
+    let l = Listener.new(48000)
+    let hum = signal(60.0, 48000, 0.4, [0.0004, 0.0, 0.0, 0.0], 0.0, 0.0)
+    let hiss = signal(0.0, 48000, 0.4, [0.0; 4], 0.0, 0.2)
+    let knock = signal(12.0, 48000, 0.4, [0.4, 0.0, 0.0, 0.0], 0.0, 0.0)
+    knock[500] = 1.0
+    for i in 900..knock.len() { knock[i] = 0.0 }
+    let silence = Vec.filled<f32>(19200, 0.0)
+    for samples in [silence, hum, hiss, knock] {
+        for i in 0..20 {
+            l.feed(samples.view_of()[(960 * i)..(960 * (i + 1))], 1)
+            assert l.reading() is .None
+        }
+    }
+}
+
+test "channel choice resists small level reversals and ignores block boundaries" {
+    let left = signal(146.83, 44100, 0.9, [0.4, 0.0, 0.0, 0.0], 0.0, 0.0)
+    let right = signal(246.94, 44100, 0.9, [0.35, 0.0, 0.0, 0.0], 0.0, 0.0)
+    let stereo: Vec<f32> = []
+    for i in 0..left.len() {
+        stereo.push(if i < 13230 { 0.0 } else { left[i] })
+        stereo.push(if i >= 26460 { 0.0 } else { right[i] })
+    }
+    let a = Listener.new(44100)
+    let b = Listener.new(44100)
+    a.aim(.Some(146.83))
+    b.aim(.Some(146.83))
+    for i in 0..3 {
+        let block = stereo.view_of()[(i * 26460)..((i + 1) * 26460)]
+        listen(mut a, block, 2, 1)
+        listen(mut b, block, 2, 16384)
+        expect_note(a, if i < 2 { 246.94 } else { 146.83 }, 0.2)
+        let .Some(x) = a.reading() else { assert false; return }
+        let .Some(y) = b.reading() else { assert false; return }
+        assert x.hz == y.hz && x.clarity == y.clarity
+        if i == 2 {
+            let .Some(sa) = a.strobe() else { assert false; return }
+            let .Some(sb) = b.strobe() else { assert false; return }
+            assert sa.turn == sb.turn
+            for j in 0..PARTIALS { assert sa.strength[j] == sb.strength[j] }
+        }
+        assert a.level() == b.level() && a.level() > 0.3 && a.level() <= 1.0
+    }
+}
+
+test "phase and strength come from each partial even when they drift independently" {
+    let tone = signal(110.5, 48000, 0.45, [0.4, 0.2, 0.0, 0.0], 0.0, 0.0)
+    let fourth = signal(439.0, 48000, 0.45, [0.1, 0.0, 0.0, 0.0], 0.0, 0.0)
+    for i in 0..tone.len() { tone[i] += fourth[i] }
+    let l = Listener.new(48000)
+    l.aim(.Some(110.0))
+    listen(mut l, tone.view_of()[0..9600], 1, 137)
+    let .Some(a) = l.strobe() else { assert false; return }
+    l.aim(.Some(110.0))
+    listen(mut l, tone.view_of()[9600..21600], 1, 11)
+    let .Some(b) = l.strobe() else { assert false; return }
+    let delta = b.turn - a.turn - 0.125
+    assert (delta - delta.round()).abs() < 0.002
+    assert b.strength[0] == 1.0 && (b.strength[1] - 0.5).abs() < 0.01
+    assert b.strength[2] < 0.01 && (b.strength[3] - 0.25).abs() < 0.01
+    assert b.turn >= 0.0 && b.turn < 1.0
+    l.aim(.None)
+    assert l.strobe() is .None
+}
+
+test "reference tones start and end at zero and settle within a tenth of a cent" {
+    for hz in [27.5f64, 82.407, 110.0, 329.63, 1400.0] {
+        let tone = pluck(hz, 48000)
+        assert tone.len() == (PLUCK_SECONDS * 48000.0).to_u64()
+        assert tone[0] == 0.0 && tone[tone.len() - 1] == 0.0
+        for sample in tone { assert sample.abs() <= 0.5 }
+        let l = Listener.new(48000)
+        if hz > 80.0 {
+            let frames: u64 = if hz < 100.0 { 5760 } else { 3840 }
+            listen(mut l, tone.view_of()[0..frames], 1, 256)
+            expect_note(l, hz, 5.0)
+            listen(mut l, tone.view_of()[frames..48000], 1, 256)
+        } else {
+            listen(mut l, tone.view_of()[0..48000], 1, 256)
+        }
+        expect_note(l, hz, 0.1)
+        listen(mut l, tone.view_of()[48000..tone.len()], 1, 256)
+        let rest: [f32; 14400] = [0.0; 14400]
+        l.feed(rest, 1)
+        assert l.reading() is .None && l.level() < 0.01
+    }
+}
+
+test "the last input on a wide interface reaches the strobe at the measured phase" {
+    let rate: u32 = 48000
+    let data = signal(110.0, rate, 0.325, [0.5, 0.2, 0.0, 0.0], 0.0, 0.0)
+    let wide = Vec.filled<f32>(data.len() * 32, 0.0)
+    for i in 0..data.len() { wide[i * 32 + 31] = data[i] }
+    let l = Listener.new(rate)
+    l.aim(.Some(110.0))
+    listen(mut l, wide, 32, 31)
+    expect_note(l, 110.0, 0.2)
+    let .Some(a) = l.strobe() else { assert false; return }
+    assert (a.turn - 0.7 / std.f32.TAU).abs() < 0.001
+    assert a.strength[2] < 0.001
+    l.aim(.Some(220.0))
+    let .Some(b) = l.strobe() else { assert false; return }
+    assert (b.turn - 1.4 / std.f32.TAU - 0.5).abs() < 0.001
+}
+
+test "steady tones stay within half a cent at twenty decibels signal to noise" {
+    for rate in [16000u32, 44100u32, 48000u32] {
+        for freq in [27.63f64, 41.2, 55.17, 82.407, 146.83, 329.63, 1399.0] {
+            let l = Listener.new(rate)
+            let tone = signal(freq, rate, 1.2, [0.4, 0.0, 0.0, 0.0], 0.0, 0.04 * 1.5f64.sqrt())
+            let n = rate.to_u64() / 50
+            listen(mut l, tone.view_of()[0..(29 * n)], 1, 256)
+            for j in 29..60 {
+                l.feed(tone.view_of()[(n * j)..(n * (j + 1))], 1)
+                expect_note(l, freq, 0.5)
+            }
+        }
+    }
+}
+
+test "a missing fundamental keeps phase through a change of dominant partial" {
+    let rate: u32 = 48000
+    let samples: Vec<f32> = []
+    for i in 0..48000 {
+        let t = i.to_f64() / 48000.0
+        let angle = std.f64.TAU * t * 82.5
+        let mix = std.f64.smoothstep(0.3, 0.6, t)
+        let x = (1.0 - mix) * (angle * 2.0 - 1.9).sin() + mix * (angle * 3.0 + 2.8).sin()
+        samples.push((0.4 * x + 0.04 * (angle * 5.0).sin() + 0.08 * (angle * 6.0).sin()).to_f32())
+    }
+    let l = Listener.new(rate)
+    l.aim(.Some(82.0))
+    let initial = 0.0f32
+    for i in 0..50 {
+        listen(mut l, samples.view_of()[(i * 960)..((i + 1) * 960)], 1, 131)
+        if i < 9 { continue }
+        let .Some(b) = l.strobe() else { assert false; return }
+        if i == 9 { initial = b.turn }
+        let delta = b.turn - initial - (i - 9).to_f32() * 0.01
+        assert (delta - delta.round()).abs() < 0.006
+        if i == 30 { assert b.strength[1] > 0.1 }
+        if i == 49 {
+            assert b.strength[0] < 0.01 && b.strength[1] < 0.01 && b.strength[2] == 1.0
+            assert (b.strength[4] - 0.1).abs() < 0.01 && (b.strength[5] - 0.2).abs() < 0.01
+        }
+    }
+}
+
+test "plucking the same string again keeps its octave" {
+    for hz in [82.407f64, 110.0] {
+        let first = signal(hz, 48000, 1.6, [0.2, 0.45, 0.2, 0.1], 0.0001, 0.0)
+        let again = signal(hz, 48000, 1.05, [0.2, 0.45, 0.2, 0.1], 0.0001, 0.0)
+        for i in 0..again.len() { first[26400 + i] += again[i] }
+        let l = Listener.new(48000)
+        listen(mut l, first.view_of()[0..14400], 1, 256)
+        for i in 15..80 {
+            l.feed(first.view_of()[(i * 960)..((i + 1) * 960)], 1)
+            if l.reading() is .Some(r) { assert cents(r.hz, hz).abs() < 50.0 }
+        }
+        expect_note(l, hz, 5.0)
+    }
+}
+
+priv fn turning(mut l: Listener, samples: [f32], hz: f64) -> f64 {
+    l.aim(.Some(hz))
+    listen(mut l, samples[0..14400], 1, 960)
+    let turns = 0.0
+    let .Some(last) = l.strobe() else { assert false; return 0.0 }
+    for i in 15..40 {
+        l.feed(samples[(i * 960)..((i + 1) * 960)], 1)
+        let .Some(s) = l.strobe() else { assert false; return 0.0 }
+        let step = (s.turn - last.turn).to_f64()
+        turns += step - step.round()
+        last = s
+    }
+    turns * 2.0
+}
+
+test "the strobe turns the way the reading leans when the partials disagree" {
+    let tone = signal(109.5, 48000, 0.8, [0.1, 0.0, 0.0, 0.0], 0.0, 0.0)
+    let third = signal(331.5, 48000, 0.8, [0.5, 0.0, 0.0, 0.0], 0.0, 0.0)
+    for i in 0..tone.len() { tone[i] += third[i] }
+    let l = Listener.new(48000)
+    let speed = turning(mut l, tone, 110.0)
+    let .Some(r) = l.reading() else { assert false; return }
+    assert r.hz < 110.0 && (speed - (r.hz - 110.0)).abs() < 0.1
+    for (low, high) in [(109.5f64, 222.5f64), (110.5, 217.5)] {
+        let wave = signal(low, 48000, 0.8, [0.4, 0.0, 0.0, 0.0], 0.0, 0.0)
+        let stray = signal(high, 48000, 0.8, [0.25, 0.0, 0.0, 0.0], 0.0, 0.0)
+        for i in 0..wave.len() { wave[i] += stray[i] }
+        let l = Listener.new(48000)
+        let speed = turning(mut l, wave, 110.0)
+        let .Some(r) = l.reading() else { assert false; return }
+        assert (r.hz - low).abs() < 0.1 && (speed - (r.hz - 110.0)).abs() < 0.1
+    }
+}
+
+test "a partial far from its harmonic or a string far from its target keeps the sign of the error" {
+    let tone = signal(987.7666, 48000, 0.8, [0.3, 0.0, 0.0, 0.0], 0.0, 0.0)
+    let sharp = signal(987.7666 * 2.0 + 8.0, 48000, 0.8, [0.276, 0.0, 0.0, 0.0], 0.0, 0.0)
+    for i in 0..tone.len() { tone[i] += sharp[i] }
+    let l = Listener.new(48000)
+    listen(mut l, tone, 1, 960)
+    let .Some(r) = l.reading() else { assert false; return }
+    assert r.hz > 987.7666 && r.hz < 991.7666
+    let string = signal(343.0, 48000, 0.8, [0.05, 0.5, 0.0, 0.0], 0.0, 0.0)
+    let l = Listener.new(48000)
+    assert (turning(mut l, string, 329.63) - 13.37).abs() < 0.1
+}
+
+test "an interface wider than the listener reads its first inputs" {
+    let data = signal(110.0, 48000, 0.4, [0.4, 0.1, 0.0, 0.0], 0.0, 0.0)
+    let wide = Vec.filled<f32>(data.len() * 40, 0.0)
+    for i in 0..data.len() { wide[i * 40 + 3] = data[i] }
+    let l = Listener.new(48000)
+    listen(mut l, wide, 40, 256)
+    expect_note(l, 110.0, 0.2)
+}

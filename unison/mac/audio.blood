@@ -1,0 +1,78 @@
+namespace mac
+
+struct Input {
+    wanted: Option<str> = .None
+    channels: u64 = 0
+    samples: Vec<f32> = []
+}
+
+fn Face.tune_in(mut f: Face, info: [u32; 3]) {
+    panel.tune_in(mut f.app, info[0])
+    f.input.channels = info[1].to_u64()
+    f.input.samples = Vec.filled(info[2].to_u64(), 0.0f32)
+}
+
+fn Face.drain(mut f: Face) -> u64 needs { Mac } {
+    if f.input.channels == 0 { return 0 }
+    let n = Mac.drain(mut f.input.samples.view_of_mut())
+    if n == 0 { return 0 }
+    panel.hear(mut f.app, f.input.samples.view_of()[0..n], f.input.channels, mut f.out)
+    n / f.input.channels
+}
+
+priv fn label(i: u64, uid: bool) -> str needs { Mac } {
+    let bytes = Vec.zeroed_u8(4096)
+    bytes.truncate(Mac.device(i, uid, mut bytes.view_of_mut()))
+    std.text.from_utf8_lossy(bytes)
+}
+
+fn Desk.devices(mut d: Desk) needs { Mac } {
+    let list: Vec<tuner.Device> = []
+    for i in 0..Mac.devices() {
+        let id = label(i, true)
+        let name = label(i, false)
+        if !id.is_empty() && !name.is_empty() { list.push(tuner.Device { id, name }) }
+    }
+    d.report(.Devices(move list))
+    if d.face.app.tuner.mic != .Off && d.face.input.wanted is .Some(id) && Mac.reopen(id.is_empty()) {
+        d.listen(id.clone(), false)
+    }
+}
+
+priv fn Desk.listen(mut d: Desk, move id: str, ask: bool) needs { Mac } {
+    let info: [u32; 3] = [0; 3]
+    let status = Mac.listen(std.bytes.of_str(id), ask, mut info)
+    d.face.input = Input { wanted: .Some(move id) }
+    let mic: tuner.Mic = match status {
+        0 => { d.face.tune_in(info); .Live }
+        1 => .Asking
+        2 => .Denied
+        3 => .Missing
+        _ => .Failed("Unison couldn’t start the microphone.")
+    }
+    d.report(.Mic(move mic))
+}
+
+fn Desk.obey(mut d: Desk) needs { Hosts } {
+    while !d.face.out.is_empty() {
+        for cmd in std.mem.take(mut d.face.out) {
+            match cmd {
+                .Listen { device } => d.listen(device.clone(), true)
+                .Rest => {
+                    Mac.rest()
+                    d.face.input = Input {}
+                    d.report(.Mic(.Off))
+                }
+                .Sound { id, hz } => {
+                    let rate = Mac.output_rate()
+                    if rate == 0 { Mac.hush(); d.report(.ToneEnded(id)) } else { Mac.sound(id, rate, pitch.pluck(hz, rate)) }
+                }
+                .Hush => Mac.hush()
+                .Save => try { save(d.dir, d.face.app.tuner.settings)? } catch {
+                    std.sys.IoError { path, .. } => std.sys.Stdio.eprintln("Unison couldn’t save $path")
+                }
+                .Privacy => Mac.privacy()
+            }
+        }
+    }
+}

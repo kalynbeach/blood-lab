@@ -1,0 +1,15 @@
+namespace web
+
+test "the page receives each change to the spoken reading only once" {
+    let handle = open_surface(960.0, 640.0, false)
+    defer { let _ = close_surface(handle) }
+    for (state, expected) in [("idle", "Microphone off"), ("tuned", "A 2, in tune"), ("idle", "Microphone off")] {
+        assert demo(handle, std.bytes.of_str(state))
+        let message = spoken(handle)
+        assert message != 0
+        let bytes = Vec.zeroed_u8(text_length(message).to_u64())
+        text_read(message, mut bytes.view_of_mut())
+        assert std.text.from_utf8(bytes)? == expected
+        assert spoken(handle) == 0
+    }
+}
