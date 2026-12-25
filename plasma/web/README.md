@@ -10,6 +10,8 @@ Each save adds a new numbered copy of the library to IndexedDB and removes the c
 
 Files dropped or picked on their own share one folder entry and are told apart by size, modification time and name. Browsers keep no handle to them, so after a reload they need to be added again. Cancelling keeps only the files that were already listed.
 
+Rescanning a directory opens each file and reuses its original tags and duration when the folder handle, relative path, size and nonzero modification time still match. Edits that preserve both size and modification time can go undetected. Missing and failed tracks are probed again. A replacement directory gets a fresh `reopen:` key because a cancelled scan can leave the previous directory's tracks under that key. After each page load, a replacement needs one complete scan before its metadata can be reused.
+
 `site/rows.js` gives screen readers the visible rows of each list, never the whole library.
 
 Local video keeps the media element's clock and sends its sound through the same equalizer and limiter. Without cross-origin isolation the media element plays everything, with no equalizer, gapless joins or visualizer input.

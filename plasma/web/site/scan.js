@@ -37,19 +37,21 @@ async function artwork(file) {
   postMessage({ image, preview }, [image])
 }
 
-async function scan({ handle, entries, loose }) {
+async function scan({ handle, entries, loose, rescan }) {
+  const pending = []
   let unread = 0, seen = 0, folder = '', files = [], last = 0
   function report() {
     postMessage({ type: 'Batch', seen, folder, files })
     files = []
     last = performance.now()
   }
-  async function visit(path, source) {
+  async function visit(path, file, known) {
     try {
-      const file = source.kind === 'file' ? await source.getFile() : source
-      const facts = await inspect(file)
-      if (!facts) return
-      files.push({ path, bytes: file.size, modified: Math.max(0, file.lastModified), facts })
+      if (file) {
+        const facts = known ?? await inspect(file)
+        if (!facts) return
+        files.push({ path, bytes: file.size, modified: Math.max(0, file.lastModified), facts })
+      } else unread++
     } catch {
       unread++
     }
@@ -57,18 +59,37 @@ async function scan({ handle, entries, loose }) {
     folder = loose ? '' : path.slice(0, Math.max(0, path.lastIndexOf('/')))
     if (seen === 1 || files.length >= 32 || performance.now() - last > 100) report()
   }
+  async function flush() {
+    if (!pending.length) return
+    const opened = await Promise.all(pending)
+    pending.length = 0
+    const reply = new Promise(resolve => { self.onmessage = event => resolve(event.data) })
+    const stamps = opened.map(({ path, file }) => file && { path, bytes: file.size, modified: Math.max(0, file.lastModified) })
+    postMessage({ type: 'Lookup', files: stamps })
+    const known = await reply
+    for (const [i, { path, file }] of opened.entries()) await visit(path, file, known[i])
+  }
   async function walk(directory, prefix) {
     try {
       for await (const [name, child] of directory.entries()) {
         if (child.kind === 'directory') await walk(child, prefix + name + '/')
-        else await visit(prefix + name, child)
+        else {
+          const path = prefix + name
+          const opening = child.getFile().catch(() => null)
+          if (rescan) {
+            pending.push(opening.then(file => ({ path, file })))
+            if (pending.length === 32) await flush()
+          } else await visit(path, await opening)
+        }
       }
     } catch {
       unread++
     }
   }
-  if (handle) await walk(handle, '')
-  else for (const [path, file] of entries) await visit(path, file)
+  if (handle) {
+    await walk(handle, '')
+    await flush()
+  } else for (const [path, file] of entries) await visit(path, file)
   if (files.length) report()
   postMessage({ type: 'Done', unread })
 }

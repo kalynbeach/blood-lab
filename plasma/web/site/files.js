@@ -13,8 +13,9 @@ async function* children(entry, prefix = '') {
   }
 }
 
-export function library({ roots, handles, notify, warning }) {
+export function library({ roots, handles, lookup, notify, warning }) {
   const folders = new Map(roots.map(folder => [folder.root, folder]))
+  const scanned = new Map(roots.filter(folder => folder.key.startsWith('folder:')).map(folder => [folder.root, folder.key]))
   const session = new Map()
   const queue = []
   const permission = new Map()
@@ -49,24 +50,31 @@ export function library({ roots, handles, notify, warning }) {
     if (worker || !queue.length) return
     const { folder, entries, handle } = queue.shift()
     const { root, key } = folder
-    worker = new Worker('./scan.js', { type: 'module' })
+    const active = worker = new Worker('./scan.js', { type: 'module' })
     worker.onmessage = ({ data }) => {
+      if (worker !== active) return
       if (data.type === 'Interrupted') return worker.onerror()
+      if (data.type === 'Lookup') {
+        worker.postMessage(data.files.map(file => file && lookup(root, file)))
+        return
+      }
       if (folder === loose()) for (const { path } of data.files ?? []) indexed.add(path)
       notify({ ...data, root })
       if (data.type === 'Done') {
+        if (handle) scanned.set(root, key)
         worker.terminate()
         worker = null
         start()
       }
     }
     worker.onerror = () => {
+      if (worker !== active) return
       cancel()
       notify({ type: 'Cancel' })
       warning('The folder scan stopped. Reopen the folder to try again.')
     }
     notify({ type: 'Opened', ...folder })
-    worker.postMessage({ handle, entries, loose: folder === loose() })
+    worker.postMessage({ handle, entries, loose: folder === loose(), rescan: !!handle && scanned.get(root) === key })
   }
 
   async function add(name, entries, handle, known) {
@@ -113,7 +121,7 @@ export function library({ roots, handles, notify, warning }) {
     if (!window.showDirectoryPicker) return input(true, known)
     try {
       const handle = await window.showDirectoryPicker(read)
-      await add(handle.name, null, handle, known && { ...known, key: 'folder:' + crypto.randomUUID() })
+      await add(handle.name, null, handle, known && { ...known, key: 'reopen:' + crypto.randomUUID() })
     } catch (error) {
       if (error.name !== 'AbortError') input(true, known)
     }

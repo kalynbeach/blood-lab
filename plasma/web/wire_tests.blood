@@ -9,6 +9,27 @@ test "scanner batches preserve paths, unicode tags, file sizes" {
     assert f.bytes == 5000000000 && f.place.path == "Side A/01.wav" && f.place.root.raw == 8
 }
 
+test "rescan reuses only matching healthy file facts, never the user's edits" {
+    let m = player.Model {}
+    let place = player.Place { root: player.RootId { raw: 8 }, path: "Side A/01.wav" }
+    let file = player.Found { place: place.clone(), kind: .Wav, duration_ms: 4300, bytes: 5000000000,
+        modified_ms: 21, tags: player.Tags { title: "L'écho", track: 1, disc: 2 } }
+    m.library.tracks.push(player.Track { id: player.TrackId { raw: 1 }, file: file.clone(),
+        edits: .Some(player.Tags { title: "My title" }), edited: 1 })
+    player.reindex(mut m.library)
+    let .Some(raw) = known(m, place, file.bytes, 21) else { assert false; return }
+    let copy = found(place.root, File { path: place.path.clone(), bytes: file.bytes, modified: 21, facts: move raw })
+    assert copy.tags == file.tags && copy.duration_ms == file.duration_ms && copy.kind == file.kind
+    assert known(m, place, file.bytes + 1, 21).is_none()
+    assert known(m, place, file.bytes, 22).is_none()
+    let other = player.Place { root: player.RootId { raw: 9 }, path: place.path.clone() }
+    assert known(m, other, file.bytes, 21).is_none()
+    for fault in [player.Fault.Missing, .Unsupported] {
+        m.library.tracks[0].fault = fault
+        assert known(m, place, file.bytes, 21).is_none()
+    }
+}
+
 test "draining commands clears them and preserves cue cancellation" {
     let m = Host { app: panel.App {} }
     m.app.player.library.index.insert(player.TrackId { raw: 22 }, 0)

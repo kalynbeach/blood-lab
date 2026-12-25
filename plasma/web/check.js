@@ -67,6 +67,7 @@ function instrument(film) {
     }
   }
   window.events = []
+  window.reused = 0
   const instantiate = WebAssembly.instantiate
   WebAssembly.instantiate = async (...args) => {
     const result = await instantiate(...args)
@@ -74,6 +75,11 @@ function instrument(film) {
     if (!e?.plasma_event) return result
     const exports = {
       ...e,
+      plasma_known(...args) {
+        const facts = e.plasma_known(...args)
+        if (facts) reused++
+        return facts
+      },
       plasma_event(handle, time, now, ptr, len) {
         events.push(JSON.parse(new TextDecoder().decode(new Uint8Array(e.memory.buffer, ptr, len))))
         return e.plasma_event(handle, time, now, ptr, len)
@@ -232,6 +238,7 @@ try {
   assert.equal(await run(`dispatchEvent(new KeyboardEvent('keydown',{key:'r',ctrlKey:true,cancelable:true}))`), true)
   await idle()
   console.info('WebGPU recovery, resize, scale, appearance, reduced motion, three modes, full screen by key and button and when refused, shortcuts held behind a sheet, browser shortcut, 0 idle frames')
+  let videoFacts
   if (!basic) {
     const { nodes } = await call('Accessibility.getFullAXTree')
     assert(nodes.some(n => n.role?.value === 'button' && /choose.*folder/i.test(n.name?.value)), 'Choose folder in accessibility tree')
@@ -239,6 +246,7 @@ try {
     await key('Enter', 'Enter')
     await until('events.some(e => e.type === "Done" && e.unread === 1)')
     assert.deepEqual(await run('events.flatMap(e => e.files?.map(f => f.path) ?? []).sort()'), ['Red Signal.mp4', 'Satellite/Ivory Orbit.wav'])
+    videoFacts = await run('events.flatMap(e => e.files ?? []).find(f => f.path === "Red Signal.mp4").facts')
     await run('document.querySelector("#surface").focus()')
     await key('c','KeyC')
     await until('navigator.mediaSession.metadata?.artist === "Northern Glass" && navigator.mediaSession.metadata.artwork.length === 1 && document.querySelector("#cover").width === 48')
@@ -343,8 +351,21 @@ try {
   await visit(isolated.url.href + '?offline')
   if (!basic) {
     await until('btn(/reconnect/i)')
+    await run(`(async () => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('Observatory')
+      const album = await dir.getDirectoryHandle('Satellite')
+      const stream = await (await album.getFileHandle('Ivory Orbit.wav')).createWritable()
+      await stream.write(wav(3))
+      await stream.close()
+    })()`)
     await run('btn(/reconnect/i).click()')
     await until('events.some(e => e.type === "Done" && e.root === 1)')
+    assert.equal(await run('reused'), 1, 'only the unchanged video reused its saved metadata')
+    const rescanned = await run('events.flatMap(e => e.files ?? [])')
+    assert.equal(rescanned.length, 2)
+    assert.deepEqual(rescanned.find(f => f.path === 'Red Signal.mp4').facts, videoFacts)
+    assert.equal(rescanned.find(f => f.path === 'Satellite/Ivory Orbit.wav').facts.duration, 3000)
+    assert.equal(await run('events.find(e => e.type === "Done").unread'), 1)
     assert.equal(await run('navigator.mediaSession.playbackState'), 'paused')
     await run('window.originalAdd = IDBObjectStore.prototype.add; IDBObjectStore.prototype.add = () => {throw new DOMException("full","QuotaExceededError")}')
     await mode(2)
@@ -386,6 +407,27 @@ try {
     await until('events.some(e => e.type === "Position" && e.ms > 0)')
     await key('c','KeyC')
     await until('navigator.mediaSession.playbackState === "paused"')
+    assert.equal(await run(`(async () => {
+      const { library } = await import('./files.js')
+      const handles = new Map()
+      const roots = [{ root: 1, name: 'Observatory', key: 'folder:previous' }]
+      let opened
+      const first = library({ roots, handles, notify: event => { opened = event } })
+      await first.reconnect(1)
+      first.cancel()
+      return new Promise((resolve, reject) => {
+        let title
+        const restored = library({
+          roots: [opened], handles, warning: reject,
+          lookup: () => ({ title: 'Previous folder' }),
+          notify(event) {
+            for (const file of event.files ?? []) if (file.path === 'Satellite/Ivory Orbit.wav') title = file.facts.title
+            if (event.type === 'Done') resolve(title)
+          },
+        })
+        restored.reconnect(1).catch(reject)
+      })
+    })()`), 'Ivory Orbit', 'a cancelled replacement cannot reuse metadata from the old folder after restore')
   }
   await mode(2)
   await until('document.querySelector("#still").getContext("2d").getImageData(1,1,1,1).data[3]===255')

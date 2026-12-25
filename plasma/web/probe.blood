@@ -24,6 +24,33 @@ priv struct Picture { at: u64, len: u64, mime: str, stuffed: bool }
 @derive(std.Json)
 priv struct File { path: str, bytes: u64, modified: u64, facts: Facts }
 
+priv fn facts(kind: player.Kind, video: bool, duration: u64, move t: player.Tags, move cover: Option<Picture>) -> Facts {
+    Facts {
+        kind: format(kind), video, duration, cover
+        title: move t.title, artist: move t.artist, album: move t.album, album_artist: move t.album_artist
+        genre: move t.genre, year: t.year, track: t.track, disc: t.disc
+    }
+}
+
+priv fn known(m: player.Model, place: player.Place, bytes: u64, modified: u64) -> Option<Facts> {
+    if modified == 0 || !media.supported(place.path) { return .None }
+    let .Some(id) = m.library.places.lookup(player.place_key(place)) else { return .None }
+    let .Some(i) = player.position(m, id) else { return .None }
+    let track: view player.Track = m.library.tracks[i]
+    let file: view player.Found = track.file
+    if track.fault != .None || file.bytes != bytes || file.modified_ms != modified { return .None }
+    .Some(facts(file.kind, file.video, file.duration_ms, file.tags.clone(), .None))
+}
+
+@export("plasma_known")
+pub fn lookup(handle: u64, root: u64, bytes: u64, modified: u64, data: [u8]) -> u64 {
+    let path = std.text.from_utf8_slice(data) ?? ""
+    let place = player.Place { root: player.RootId { raw: root }, path }
+    std.hot.with_box<State, u64>(handle) { s =>
+        if known(s.model.app.player, place, bytes, modified) is .Some(f) { response(std.json.encode(f)) } else { 0u64 }
+    }
+}
+
 priv fn found(root: player.RootId, move file: File) -> player.Found {
     let f = move file.facts
     let kind: player.Kind = match f.kind {
@@ -65,12 +92,7 @@ pub fn step(handle: u64, data: [u8]) -> u64 {
                 .None => .None
                 .Some(c) => .Some(Picture { at: c.span.at, len: c.span.len, mime: move c.mime, stuffed: c.stuffed })
             }
-            let t = move info.tags
-            response(std.json.encode(Facts {
-                kind: format(info.kind), video: info.video, duration: info.duration_ms, cover: move cover
-                title: move t.title, artist: move t.artist, album: move t.album, album_artist: move t.album_artist
-                genre: move t.genre, year: t.year, track: t.track, disc: t.disc
-            }))
+            response(std.json.encode(facts(info.kind, info.video, info.duration_ms, move info.tags, move cover)))
         }
     }
 }
