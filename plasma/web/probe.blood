@@ -33,12 +33,12 @@ priv fn facts(kind: player.Kind, video: bool, duration: u64, move t: player.Tags
 }
 
 priv fn known(m: player.Model, place: player.Place, bytes: u64, modified: u64) -> Option<Facts> {
-    if modified == 0 || !media.supported(place.path) { return .None }
+    if !media.supported(place.path) { return .None }
     let .Some(id) = m.library.places.lookup(player.place_key(place)) else { return .None }
     let .Some(i) = player.position(m, id) else { return .None }
     let track: view player.Track = m.library.tracks[i]
     let file: view player.Found = track.file
-    if track.fault != .None || file.bytes != bytes || file.modified_ms != modified { return .None }
+    if track.fault != .None || !player.matches_stamp(file, bytes, modified) { return .None }
     .Some(facts(file.kind, file.video, file.duration_ms, file.tags.clone(), .None))
 }
 

@@ -209,7 +209,7 @@ priv fn look_at(mut w: Walk, path: str, target: str) -> Option<player.Found> nee
     if !(st.kind is .File) { fail media.Unreadable { reason: "not a file" } }
     let modified_ms = (st.modified.ns / 1000000).to_u64()
     if w.known.get_view(path) is .Some(old) {
-        if old.bytes == st.len && old.modified_ms == modified_ms { return .Some(old.to_owned()) }
+        if player.matches_stamp(old, st.len, modified_ms) { return .Some(old.to_owned()) }
     } else if w.rows.find(target, st.len).is_some() { return .None }
     let info = probe(fd, path, st.len)?
     .Some(player.Found {

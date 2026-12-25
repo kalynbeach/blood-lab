@@ -2,6 +2,10 @@ namespace player
 
 pub fn position(m: Model, id: TrackId) -> Option<u64> { m.library.index.lookup(id) }
 
+pub fn matches_stamp(file: Found, bytes: u64, modified_ms: u64) -> bool {
+    modified_ms != 0 && file.bytes == bytes && file.modified_ms == modified_ms
+}
+
 pub fn tags(t: Track) -> view Tags {
     if t.edits is .Some(e) { return e }
     t.file.tags
