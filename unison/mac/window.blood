@@ -1,0 +1,140 @@
+namespace mac
+
+struct Face {
+    app: panel.App
+    input: Input = Input {}
+    out: Vec<tuner.Cmd> = []
+}
+
+impl ui.App<panel.Msg> for Face {
+    fn draw(f: Face, mut v: ui.View<panel.Msg>) { panel.draw(f.app, mut v) }
+    fn on(mut f: Face, msg: panel.Msg, mut cmds: ui.Cmds<panel.Msg>) {
+        panel.on(mut f.app, msg.clone(), mut f.out, mut cmds)
+    }
+}
+
+struct Desk {
+    face: Face
+    window: ui.Window
+    scene: ui.Scene<panel.Msg>
+    dir: str
+    born: u64
+    quit: bool = false
+}
+
+fn Desk.open(move app: panel.App, mode: ui.SurfaceMode, dir: str) -> Option<Desk> needs { Mac, ui.WindowHost } {
+    let window = ui.Window.open(app.w, app.h, "Unison", if panel.is_dark(app) { .Dark } else { .Light }, mode)
+    if !window.is_open() { return .None }
+    let font = Vec.zeroed_u8(4096)
+    font.truncate(Mac.font(mut font.view_of_mut()))
+    if !font.is_empty() { let _ = window.font(ui.FACE_USER, std.text.from_utf8_lossy(font), 0) }
+    let scene = ui.Scene.open<panel.Msg>(4096, app.w, app.h)
+    .Some(Desk { face: Face { app }, window, scene, dir: dir.clone(), born: ui.WindowHost.now_ns() })
+}
+
+fn Desk.report(mut d: Desk, move event: tuner.Event) {
+    ui.dispatch(mut d.scene, mut d.face, panel.Msg.Tuner(.Host(move event)))
+}
+
+priv fn Desk.time(mut d: Desk) needs { ui.WindowHost } {
+    d.face.app.now = (ui.WindowHost.now_ns() - d.born).to_f64() / 1000000000.0
+}
+
+priv fn Desk.route(mut d: Desk, ev: ui.engine.HostEvent) needs { ui.WindowHost } {
+    match ev.kind {
+        ui.engine.EV_QUIT => d.quit = true
+        ui.engine.EV_HOTKEY => ()
+        ui.engine.EV_RESIZE => {
+            d.face.app.w = ev.a.to_f32() / 16.0
+            d.face.app.h = ev.b.to_f32() / 16.0
+            d.scene.input(mut d.face, .Resize { width: d.face.app.w, height: d.face.app.h })
+        }
+        _ => if !ui.engine.route_event_step(mut d.window, ev, mut d.scene, mut d.face) { d.quit = true }
+    }
+}
+
+priv fn Desk.frame(mut d: Desk) needs { Mac, ui.WindowHost } {
+    let look = Mac.look()
+    let dark = look & 1 != 0
+    let reduced = look & 2 != 0
+    if dark != d.face.app.dark || reduced != d.face.app.reduced {
+        d.face.app.dark = dark
+        d.face.app.reduced = reduced
+        d.scene.prefer(if reduced { .Reduced } else { .Full })
+        d.scene.invalidate()
+    }
+    if panel.is_dark(d.face.app) != (d.window.core.theme is .Dark) {
+        let _ = d.window.set_theme(if panel.is_dark(d.face.app) { .Dark } else { .Light })
+        d.scene.invalidate()
+    }
+    let moving = panel.moving(d.face.app)
+    if moving { d.scene.invalidate() }
+    let kind = d.scene.step_host(d.face, mut d.window)
+    let active = moving || d.scene.wants_frame()
+    if !(kind is .Idle) || d.window.has_pending_submit() || d.window.needs_active_disarm(active) {
+        let _ = d.window.present(mut d.scene, kind, active)
+    }
+}
+
+priv fn Desk.advance(mut d: Desk) needs { Mac } {
+    if d.face.drain() > 0 { d.scene.invalidate() }
+    else if panel.moving(d.face.app) { d.report(.Clock((d.face.app.now * 1000.0).to_u64())) }
+}
+
+priv extern service Live {
+    @c_symbol("unison_live")
+    fn sym() -> std.ffi.CFn<ui.LiveEventCAbi>
+}
+
+@c_fn("unison_live")
+pub fn live(_host: u64, ev: ui.engine.HostEvent, slot: u64) -> u64 needs { Mac, ui.WindowHost } {
+    let d = std.hot.box_take<Desk>(slot)
+    d.time()
+    d.route(ev)
+    d.advance()
+    d.frame()
+    std.hot.box_put<Desk>(slot, move d)
+    1
+}
+
+fn serve(dir: str) -> bool needs { Hosts, Live } {
+    let app = panel.open(.Mac)
+    try {
+        if restore(dir)? is .Some(settings) { panel.install(mut app, settings.clone()) }
+    } catch { std.sys.IoError { path, .. } => std.sys.Stdio.eprintln("Unison couldn’t read $path") }
+    let mode = ui.SurfaceMode.Standard { start_hidden: true, min_w_pt: 380.0, min_h_pt: 560.0 }
+    let .Some(d) = Desk.open(move app, mode, dir) else { return false }
+    let host = d.window.host_handle()
+    Mac.attach(host)
+    if false { let _ = live(0, quiet(), 0) }
+    let slot = std.hot.box_new<Desk>(move d)
+    let events = std.buf.filled<ui.engine.HostEvent>(64, quiet())
+    let n = 0u64
+    let show = true
+    loop {
+        let d = std.hot.box_take<Desk>(slot)
+        d.time()
+        for i in 0..n { d.route(events.get(i)) }
+        if !d.quit {
+            if Mac.changed() { d.devices() }
+            let ended = Mac.ended()
+            if ended != 0 { d.report(.ToneEnded(ended)) }
+            d.obey()
+            d.advance()
+            d.obey()
+            d.frame()
+            if show { d.window.set_visible(true); show = false }
+        }
+        let quit = d.quit
+        let wait = if panel.moving(d.face.app) { 100u64 } else { 60000u64 }
+        std.hot.box_put<Desk>(slot, move d)
+        if quit { break }
+        n = ui.poll_live(host, wait, mut std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 64), Live.sym(), slot)
+    }
+    let d = std.hot.box_into_inner<Desk>(slot)
+    Mac.detach()
+    d.window.close()
+    true
+}
+
+priv fn quiet() -> ui.engine.HostEvent { ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 } }
