@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="A guitar tuner.">
+<meta name="theme-color" content="#101112">
+<!--install-->
+<link rel="manifest" href="./unison.webmanifest">
+<link rel="icon" href="./icons/favicon.svg">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<!--/install-->
+<title>Unison</title>
+<style>
+  @font-face { font-family: 'Departure Mono'; src: url('%FONT%') format('woff2') }
+  * { box-sizing: border-box }
+  :root { color-scheme: light dark; background: light-dark(#f4f4f3, #101112) }
+  :root[data-theme="dark"] { color-scheme: dark }
+  :root[data-theme="light"] { color-scheme: light }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none }
+  body { font: 14px system-ui; color: light-dark(#17181a, #efeff1); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100% }
+  #surface { position: fixed; inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); touch-action: none; outline: none }
+  #surface input { color: inherit; caret-color: currentColor }
+  #surface :is(button, input):focus-visible { outline-color: currentColor }
+  #error { position: fixed; inset: auto 16px max(16px, env(safe-area-inset-bottom)); padding: 12px 16px; background: light-dark(#fff, #232426); border-radius: 8px }
+  #error button { font: inherit; margin-inline-start: 8px }
+</style>
+</head>
+<body>
+<main id="surface" aria-label="Unison" data-capture-scroll="true">
+  <canvas id="back" aria-hidden="true"></canvas><canvas id="labels"></canvas><div id="access"></div>
+</main>
+<div id="error" role="alert" hidden>Unison stopped. <button onclick="location.reload()">Reload</button></div>
+<noscript>Unison needs JavaScript.</noscript>
+<script type="module" src="%PAGE%"></script>
+</body>
+</html>
