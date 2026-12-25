@@ -38,7 +38,7 @@ pub enum Mic {
     Failed(str)
 }
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Target {
     pub note: Note
     pub string: Option<u64>
@@ -51,6 +51,8 @@ pub struct Hold {
     pub hz: f64
     pub cents: f64
     pub true_since_ms: Option<u64> = .None
+    pub off_since_ms: Option<u64> = .None
+    pub away_since_ms: Option<u64> = .None
     pub heard_ms: u64
 }
 
@@ -58,17 +60,20 @@ pub struct Hold {
 pub enum Meter { Waiting, Live(Hold), Fading(Hold) }
 
 @derive(Copy)
-pub struct Tone { pub note: Note, pub hz: f64 }
+pub struct Tone { pub id: u64, pub note: Note, pub hz: f64 }
 
 pub struct Model {
     pub settings: Settings
     pub aim: Aim = .Auto
     pub mic: Mic = .Off
+    pub fell_back: bool = false
     pub devices: Vec<Device> = []
     pub meter: Meter = .Waiting
     pub tuned: Vec<bool>
     pub tone: Option<Tone> = .None
     pub now_ms: u64 = 0
+    priv sounded: u64 = 0
+    priv hushed_ms: Option<u64> = .None
 }
 
 pub enum Msg {
@@ -93,14 +98,14 @@ pub enum Event {
     Heard(Option<pitch.Reading>)
     Mic(Mic)
     Devices(Vec<Device>)
-    ToneEnded
+    ToneEnded(u64)
 }
 
 @derive(Eq)
 pub enum Cmd {
     Listen { device: str }
     Rest
-    Sound { hz: f64 }
+    Sound { id: u64, hz: f64 }
     Hush
     Save
     Privacy

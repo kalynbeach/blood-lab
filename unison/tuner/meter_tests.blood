@@ -1,0 +1,181 @@
+namespace tuner
+
+test "auto follows a fresh pluck of another string within a tenth of a second" {
+    let r = live_rig()
+    r.play(45, 0.0, 300)
+    assert r.string() == .Some(1)
+    r.play(50, 0.0, 100)
+    assert r.string() == .Some(2) && r.live().cents.abs() < 0.001
+}
+
+test "a stray reading shorter than a few frames never moves the needle to another string" {
+    let r = live_rig()
+    r.play(45, 0.0, 300)
+    r.play(57, 0.0, 40)
+    assert r.string() == .Some(1) && r.live().cents == 0.0
+    r.play(45, 0.0, 300)
+    assert is_true(r.live())
+}
+
+test "a reading that wavers about the middle of two strings stays on one of them" {
+    let r = live_rig()
+    r.play(45, 245.0, 200)
+    assert r.string() == .Some(1)
+    for i in 0..200u64 {
+        r.play(45, if i % 2 == 0 { 244.0 } else { 256.0 }, 80)
+        assert r.string() == .Some(1)
+    }
+    r.play(45, 275.0, 100)
+    assert r.string() == .Some(2)
+    r.play(45, 244.0, 200)
+    assert r.string() == .Some(2)
+}
+
+test "a held string stays the target however far off the reading is" {
+    let r = live_rig()
+    r.send(.Aim(.String(5)))
+    assert (aim_hz(r.m) ?? 0.0) == Note { midi: 64 }.hz(440.0)
+    r.play(40, 0.0, 200)
+    assert r.string() == .Some(5) && (r.live().cents + 2400.0).abs() < 0.001
+}
+
+test "chromatic names the nearest semitone and marks no string" {
+    let r = live_rig()
+    r.send(.Aim(.Chromatic))
+    r.play(42, 1.0, 1000)
+    assert r.live().target.note.midi == 42 && r.string() == .None && is_true(r.live())
+    r.play(42, 55.0, 200)
+    assert r.live().target.note.midi == 42
+    r.play(43, 0.0, 200)
+    assert r.live().target.note.midi == 43
+    r.play(40, 0.0, 1000)
+    assert !r.m.tuned.contains(true)
+}
+
+test "two strings of one pitch are each tuned by their own pluck" {
+    let r = live_rig()
+    r.send(.Retune { string: 4, by: -4 })
+    assert midi_of(r.m)[3] == 55 && midi_of(r.m)[4] == 55
+    r.play(55, 0.0, 800)
+    assert r.string() == .Some(3) && r.m.tuned[3] && !r.m.tuned[4]
+    r.quiet(300)
+    r.play(55, 0.0, 800)
+    assert r.string() == .Some(3) && !r.m.tuned[4]
+    r.quiet(2500)
+    r.play(55, 0.0, 800)
+    assert r.string() == .Some(4) && r.m.tuned[3] && r.m.tuned[4]
+}
+
+test "a trembling reading of a steady string holds to about a tenth of a cent" (seed: u64) {
+    let r = live_rig()
+    let rng = std.rand.seeded(seed + 1)
+    r.play(45, 5.0, 1000)
+    let low = std.f64.INFINITY
+    let high = -std.f64.INFINITY
+    for _ in 0..600 {
+        r.hz = .Some(Note { midi: 45 }.hz(440.0) * std.f64.exp2((5.0 + rng.range_f64(-0.25, 0.25)) / 1200.0))
+        r.frame(16)
+        low = std.f64.min(low, r.live().cents)
+        high = std.f64.max(high, r.live().cents)
+    }
+    assert low > 4.88 && high < 5.12
+}
+
+test "a peg turn is followed within two cents and settles within a quarter second" {
+    let r = live_rig()
+    r.play(45, -40.0, 300)
+    let off = -40.0f64
+    while off < 0.0 {
+        off += 0.8
+        r.hz = .Some(Note { midi: 45 }.hz(440.0) * std.f64.exp2(off / 1200.0))
+        r.frame(16)
+        assert (r.live().cents - off).abs() < 2.0
+    }
+    r.run(250)
+    assert (r.live().cents - off).abs() < 0.3
+}
+
+test "a large jump lands at once" {
+    let r = live_rig()
+    r.play(45, -80.0, 300)
+    r.play(45, -20.0, 10)
+    assert (r.live().cents + 20.0).abs() < 0.001
+    let shown = cents(r.live().hz, r.live().target.hz)
+    assert (shown - r.live().cents).abs() < 0.001
+}
+
+test "a brief dropout is not a fade and silence fades for two seconds before waiting" {
+    let r = live_rig()
+    r.play(45, 1.0, 400)
+    r.quiet(130)
+    assert r.m.meter is .Live
+    r.play(45, 1.0, 110)
+    assert is_true(r.live())
+    r.quiet(150)
+    let .Fading(h) = r.m.meter else { assert false; return }
+    assert h.target.string == .Some(1) && is_true(h)
+    r.quiet(1990)
+    assert r.m.meter is .Fading
+    r.quiet(10)
+    assert r.m.meter is .Waiting && aim_hz(r.m).is_none()
+}
+
+test "progress grows only while the string is heard in the window" {
+    let r = live_rig()
+    r.play(45, 0.0, 260)
+    assert progress(r.live()) == 0.5 && !is_true(r.live()) && !r.m.tuned[1]
+    r.quiet(1000)
+    let .Fading(h) = r.m.meter else { assert false; return }
+    assert progress(h) == 0.5 && !r.m.tuned[1]
+    r.play(45, 0.0, 10)
+    assert progress(r.live()) == 0.0
+    r.play(45, 0.0, 500)
+    assert progress(r.live()) == 1.0 && r.m.tuned[1]
+}
+
+test "a string must be within two cents to become true and past three to stop being true" {
+    let r = live_rig()
+    r.play(45, 2.5, 2000)
+    assert !is_true(r.live()) && !r.m.tuned[1]
+    r.play(45, 1.0, 3000)
+    assert is_true(r.live()) && r.m.tuned[1]
+    r.play(45, 2.8, 3000)
+    assert is_true(r.live()) && r.m.tuned[1]
+    r.play(45, 6.0, 300)
+    assert !is_true(r.live()) && r.m.tuned[1]
+    r.play(45, 6.0, 500)
+    assert !r.m.tuned[1]
+}
+
+test "a tuned string plucked a little sharp keeps its mark as it settles" {
+    let r = live_rig()
+    r.play(45, 0.0, 800)
+    r.quiet(3000)
+    r.play(45, 9.0, 200)
+    r.play(45, 1.0, 1000)
+    assert r.m.tuned[1] && is_true(r.live())
+}
+
+@budget(max_heap_allocs: 0)
+priv fn quiet_frames(mut m: Model, mut out: Vec<Cmd>) {
+    for i in 1..200u64 {
+        on(mut m, .Host(.Clock(i * 16)), mut out)
+        on(mut m, .Host(.Heard(.Some(pitch.Reading { hz: 110.0 + i.to_f64(), clarity: 1.0 }))), mut out)
+    }
+}
+
+test "listening allocates nothing per frame" {
+    let r = live_rig()
+    quiet_frames(mut r.m, mut r.out)
+    assert r.m.meter is .Live
+}
+
+test "a reading outside what the tuner hears is ignored" {
+    let r = live_rig()
+    r.send(.Aim(.Chromatic))
+    for hz in [std.f64.MAX, std.f64.INFINITY, std.f64.NAN, 0.0, -110.0, 27.0, 1401.0] {
+        r.hz = .Some(hz)
+        r.run(100)
+        assert r.m.meter is .Waiting
+    }
+}

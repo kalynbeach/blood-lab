@@ -1,0 +1,143 @@
+namespace tuner
+
+pub const TRUE_CENTS: f64 = 2.0
+pub const SLACK_CENTS: f64 = 3.0
+pub const TRUE_MS: u64 = 500
+pub const DROPOUT_MS: u64 = 150
+pub const FADE_MS: u64 = 2000
+priv const OFF_MS: u64 = 500
+priv const SWITCH_CENTS: f64 = 20.0
+priv const SWITCH_MS: u64 = 60
+priv const SNAP_CENTS: f64 = 15.0
+priv const CALM_MS: f64 = 250.0
+priv const CALM_CENTS: f64 = 0.5
+
+pub fn is_true(h: Hold) -> bool { true_ms(h) >= TRUE_MS }
+
+pub fn progress(h: Hold) -> f64 { std.f64.min(true_ms(h).to_f64() / TRUE_MS.to_f64(), 1.0) }
+
+pub fn all_tuned(m: Model) -> bool {
+    for t in m.tuned {
+        if !t { return false }
+    }
+    !m.tuned.is_empty()
+}
+
+pub fn aim_hz(m: Model) -> Option<f64> {
+    if last_hold(m) is .Some(h) { return .Some(h.target.hz) }
+    if m.aim is .String(i) && i < m.settings.strings.len() { .Some(string_target(m, i).hz) } else { .None }
+}
+
+priv fn last_hold(m: Model) -> Option<Hold> { match m.meter { .Waiting => .None, .Live(h) => .Some(h), .Fading(h) => .Some(h) } }
+
+priv fn elapsed(from: u64, to: u64) -> u64 { if to > from { to - from } else { 0 } }
+
+priv fn true_ms(h: Hold) -> u64 { if h.true_since_ms is .Some(t) { elapsed(t, h.heard_ms) } else { 0 } }
+
+priv fn string_target(m: Model, i: u64) -> Target {
+    let note = m.settings.strings[i]
+    Target { note, string: .Some(i), hz: note.hz(m.settings.a4) }
+}
+
+priv fn find_target(m: Model, hz: f64, held: Option<u64>) -> Option<Target> {
+    match m.aim {
+        .Auto => nearest_string(m, hz, held)
+        .String(i) => if i < m.settings.strings.len() { .Some(string_target(m, i)) } else { .None }
+        .Chromatic => {
+            let note = nearest(hz, m.settings.a4)
+            .Some(Target { note, string: .None, hz: note.hz(m.settings.a4) })
+        }
+    }
+}
+
+priv fn nearest_string(m: Model, hz: f64, held: Option<u64>) -> Option<Target> {
+    let best: Option<u64> = .None
+    let least = std.f64.INFINITY
+    for i in 0..m.settings.strings.len() {
+        let off = cents(hz, m.settings.strings[i].hz(m.settings.a4)).abs()
+        let wins = if best is .Some(b) && off == least {
+            held == .Some(i) || (held != .Some(b) && m.tuned[b] && !m.tuned[i])
+        } else { off < least }
+        if wins {
+            best = .Some(i)
+            least = off
+        }
+    }
+    if best is .Some(i) { .Some(string_target(m, i)) } else { .None }
+}
+
+priv fn begin_hold(target: Target, hz: f64, now: u64) -> Hold {
+    let h = Hold { target, hz, cents: cents(hz, target.hz), heard_ms: now }
+    judge(mut h, now)
+    h
+}
+
+priv fn follow(mut h: Hold, hz: f64, now: u64) {
+    let raw = cents(hz, h.target.hz)
+    let gap = raw - h.cents
+    if gap.abs() > SNAP_CENTS {
+        h.cents = raw
+    } else {
+        let dt = elapsed(h.heard_ms, now).to_f64()
+        let pull = gap / CALM_CENTS
+        h.cents += gap * dt / (dt + CALM_MS / (1.0 + pull * pull))
+    }
+    h.hz = h.target.hz * std.f64.exp2(h.cents / 1200.0)
+    h.away_since_ms = .None
+    judge(mut h, now)
+}
+
+priv fn judge(mut h: Hold, now: u64) {
+    let off = h.cents.abs()
+    let limit = if is_true(h) { SLACK_CENTS } else { TRUE_CENTS }
+    h.heard_ms = now
+    h.true_since_ms = if off <= limit { .Some(h.true_since_ms ?? now) } else { .None }
+    h.off_since_ms = if off > SLACK_CENTS { .Some(h.off_since_ms ?? now) } else { .None }
+}
+
+priv fn hear(mut m: Model, hz: f64) {
+    if !(hz >= pitch.LOWEST_HZ && hz <= pitch.HIGHEST_HZ) { return }
+    let now = m.now_ms
+    let held: Option<u64> = if last_hold(m) is .Some(h) { h.target.string } else { .None }
+    let .Some(found) = find_target(m, hz, held) else { return }
+    let next = begin_hold(found, hz, now)
+    if m.meter is .Live(h) {
+        let farther = cents(hz, h.target.hz).abs() - next.cents.abs()
+        let moved = found != h.target && farther > SWITCH_CENTS
+        let since = h.away_since_ms ?? now
+        if moved && elapsed(since, now) < SWITCH_MS {
+            m.meter = .Live(Hold { away_since_ms: .Some(since), ..h })
+            return
+        }
+        if !moved {
+            next = h
+            follow(mut next, hz, now)
+        }
+    }
+    m.meter = .Live(next)
+    mark(mut m, next)
+}
+
+priv fn mark(mut m: Model, h: Hold) {
+    let .Some(i) = h.target.string else { return }
+    if is_true(h) { m.tuned[i] = true }
+    if h.off_since_ms is .Some(t) && elapsed(t, h.heard_ms) >= OFF_MS { m.tuned[i] = false }
+}
+
+priv fn settle(mut m: Model) {
+    if m.meter is .Live(h) && elapsed(h.heard_ms, m.now_ms) >= DROPOUT_MS { m.meter = .Fading(h) }
+    if m.meter is .Fading(h) && elapsed(h.heard_ms, m.now_ms) >= DROPOUT_MS + FADE_MS { m.meter = .Waiting }
+}
+
+priv fn retarget(mut m: Model) {
+    match m.meter {
+        .Waiting => {}
+        .Live(h) => m.meter = if refocus(m, h) is .Some(n) { .Live(n) } else { .Waiting }
+        .Fading(h) => m.meter = if refocus(m, h) is .Some(n) { .Fading(n) } else { .Waiting }
+    }
+}
+
+priv fn refocus(m: Model, h: Hold) -> Option<Hold> {
+    let .Some(target) = find_target(m, h.hz, h.target.string) else { return .None }
+    .Some(if target == h.target { h } else { begin_hold(target, h.hz, h.heard_ms) })
+}

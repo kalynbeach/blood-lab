@@ -1,0 +1,57 @@
+namespace tuner
+
+@derive(Copy)
+pub struct Corrupt {}
+
+priv const VERSION: str = "Unison/1"
+priv const MOST_STRINGS: u64 = 12
+
+pub fn save(s: Settings) -> str {
+    let midi = std.text.join([std.text.show(n.midi) for n in s.strings], " ")
+    let body = "$midi\n${(s.a4 * 10.0).round().to_u64()}\n${spelling_word(s.spelling)}\n${theme_word(s.theme)}\n${s.device}"
+    "$VERSION\n${std.text.fmt_hex_u64(std.hash.crc32(body).to_u64(), 8)}\n$body"
+}
+
+pub fn load(text: str) -> Settings fails { Corrupt } {
+    let f = std.text.splitn(text, "\n", 7)
+    if f.len() != 7 { fail Corrupt {} }
+    let s = Settings {
+        strings: read_strings(f[2])?
+        a4: read_number(f[3], 4000, 4800)?.to_f64() / 10.0
+        spelling: read_spelling(f[4])?
+        theme: read_theme(f[5])?
+        device: f[6].clone()
+    }
+    if save(s) != text { fail Corrupt {} }
+    s
+}
+
+priv fn read_strings(text: str) -> Vec<Note> fails { Corrupt } {
+    let words = std.text.splitn(text, " ", MOST_STRINGS + 1)
+    if words.len() > MOST_STRINGS { fail Corrupt {} }
+    [Note { midi: read_number(w, LOWEST.midi.to_i64(), HIGHEST.midi.to_i64())?.to_i32() } for w in words]
+}
+
+priv fn read_number(text: str, lo: i64, hi: i64) -> i64 fails { Corrupt } {
+    let n = std.num.parse_i64(text) catch { std.Malformed { .. } | std.Overflow { .. } => fail Corrupt {} }
+    if n < lo || n > hi { fail Corrupt {} }
+    n
+}
+
+priv fn spelling_word(s: Spelling) -> str { match s { .Sharps => "sharps", .Flats => "flats" } }
+
+priv fn read_spelling(text: str) -> Spelling fails { Corrupt } {
+    for s in [Spelling.Sharps, .Flats] {
+        if spelling_word(s) == text { return s }
+    }
+    fail Corrupt {}
+}
+
+priv fn theme_word(t: Theme) -> str { match t { .System => "system", .Dark => "dark", .Light => "light" } }
+
+priv fn read_theme(text: str) -> Theme fails { Corrupt } {
+    for t in [Theme.System, .Dark, .Light] {
+        if theme_word(t) == text { return t }
+    }
+    fail Corrupt {}
+}

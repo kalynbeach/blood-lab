@@ -1,0 +1,51 @@
+namespace tuner
+
+struct Rig {
+    m: Model
+    out: Vec<Cmd> = []
+    hz: Option<f64> = .None
+}
+
+fn rig() -> Rig { Rig { m: start() } }
+
+fn live_rig() -> Rig {
+    let r = rig()
+    r.send(.Listen)
+    r.send(.Host(.Mic(.Live)))
+    r.out.clear()
+    r
+}
+
+fn Rig.send(mut r: Rig, move msg: Msg) { on(mut r.m, move msg, mut r.out) }
+
+fn Rig.frame(mut r: Rig, ms: u64) {
+    r.send(.Host(.Clock(r.m.now_ms + ms)))
+    let reading: Option<pitch.Reading> = if r.hz is .Some(hz) { .Some(pitch.Reading { hz, clarity: 1.0 }) } else { .None }
+    r.send(.Host(.Heard(reading)))
+}
+
+fn Rig.run(mut r: Rig, ms: u64) {
+    for _ in 0..ms / 10 { r.frame(10) }
+}
+
+fn Rig.play(mut r: Rig, midi: i32, off: f64, ms: u64) {
+    r.hz = .Some(Note { midi }.hz(r.m.settings.a4) * std.f64.exp2(off / 1200.0))
+    r.run(ms)
+}
+
+fn Rig.quiet(mut r: Rig, ms: u64) {
+    r.hz = .None
+    r.run(ms)
+}
+
+fn Rig.live(r: Rig) -> Hold {
+    let .Live(h) = r.m.meter else {
+        assert false
+        return Hold { target: Target { note: LOWEST, string: .None, hz: 1.0 }, hz: 1.0, cents: 9999.0, heard_ms: 0 }
+    }
+    h
+}
+
+fn Rig.string(r: Rig) -> Option<u64> { r.live().target.string }
+
+fn midi_of(m: Model) -> Vec<i32> { [n.midi for n in m.settings.strings] }

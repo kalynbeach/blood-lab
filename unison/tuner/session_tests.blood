@@ -1,0 +1,322 @@
+namespace tuner
+
+test "tuning every string of a guitar from slack marks each and then the whole" {
+    let r = live_rig()
+    let slack = [-60.0f64, 35.0, -48.0, 22.0, -30.0, 12.0]
+    for i in 0..6u64 {
+        let midi = r.m.settings.strings[i].midi
+        let off = slack[i]
+        r.play(midi, off, 400)
+        assert r.string() == .Some(i) && !r.m.tuned[i] && !all_tuned(r.m)
+        while off.abs() > 0.5 {
+            off -= off.clamp(-0.5, 0.5)
+            r.play(midi, off, 20)
+        }
+        r.play(midi, off, 1200)
+        assert is_true(r.live()) && r.m.tuned[i]
+        r.quiet(400)
+    }
+    assert all_tuned(r.m) && r.out.is_empty()
+    r.send(.Fresh)
+    assert !r.m.tuned.contains(true)
+}
+
+test "starting fresh while a string rings makes it earn its mark again" {
+    let r = live_rig()
+    r.play(45, 0.0, 800)
+    r.send(.Fresh)
+    r.run(300)
+    assert !r.m.tuned[1] && !is_true(r.live())
+    r.run(300)
+    assert r.m.tuned[1]
+}
+
+test "every tuning in the table is named by its strings alone" {
+    let names = [t.name.clone() for t in tunings()]
+    assert std.text.join(names, ", ") == "Standard, Half step down, Whole step down, Drop D, Drop C, Open G, Open D, DADGAD, 7-string, Bass"
+    for t in tunings() { assert tuning_name(t.strings) == t.name }
+    let spelled = [std.text.join(["${n.name(.Sharps)}${n.octave()}" for n in t.strings], " ") for t in tunings()]
+    assert spelled[0] == "E2 A2 D3 G3 B3 E4" && spelled[1] == "D♯2 G♯2 C♯3 F♯3 A♯3 D♯4"
+    assert spelled[2] == "D2 G2 C3 F3 A3 D4" && spelled[3] == "D2 A2 D3 G3 B3 E4"
+    assert spelled[4] == "C2 G2 C3 F3 A3 D4" && spelled[5] == "D2 G2 D3 G3 B3 D4"
+    assert spelled[6] == "D2 A2 D3 F♯3 A3 D4" && spelled[7] == "D2 A2 D3 G3 A3 D4"
+    assert spelled[8] == "B1 E2 A2 D3 G3 B3 E4" && spelled[9] == "E1 A1 D2 G2"
+    assert tuning_name([]) == "Custom"
+}
+
+test "dropping the low string to D is Drop D and keeps the other marks" {
+    let r = live_rig()
+    r.m.tuned = Vec.filled(6, true)
+    r.send(.Retune { string: 0, by: -2 })
+    assert tuning_name(r.m.settings.strings) == "Drop D" && r.out == [Cmd.Save]
+    assert !r.m.tuned[0] && r.m.tuned[1] && r.m.tuned[5]
+    r.send(.Retune { string: 0, by: -1 })
+    assert tuning_name(r.m.settings.strings) == "Custom"
+}
+
+test "choosing a tuning keeps the marks of strings it leaves alone" {
+    let r = live_rig()
+    r.m.tuned = Vec.filled(6, true)
+    r.send(.Choose(7))
+    assert r.m.tuned == [false, true, true, true, false, false] && r.out == [Cmd.Save]
+    r.send(.Choose(8))
+    assert r.m.tuned == Vec.filled(7, false)
+    r.out.clear()
+    r.send(.Choose(8))
+    r.send(.Choose(10))
+    r.send(.Retune { string: 7, by: 1 })
+    assert r.out.is_empty() && tuning_name(r.m.settings.strings) == "7-string"
+}
+
+test "a smaller instrument pulls the aim back to its last string while it rings" {
+    let r = live_rig()
+    r.send(.Aim(.String(5)))
+    r.play(64, 0.0, 200)
+    r.send(.Choose(9))
+    assert r.m.aim == .String(3) && r.string() == .Some(3)
+    r.send(.Aim(.String(99)))
+    assert r.m.aim == .String(3)
+}
+
+test "no string can be tuned out of the range the tuner hears at any reference" {
+    let r = rig()
+    for by in [1i32, std.i32.MAX, -1, std.i32.MIN] {
+        for _ in 0..80 { r.send(.Retune { string: 2, by }) }
+        for a4 in [400.0f64, 480.0] {
+            let hz = r.m.settings.strings[2].hz(a4)
+            assert hz >= pitch.LOWEST_HZ && hz <= pitch.HIGHEST_HZ
+        }
+    }
+}
+
+test "the reference moves in clean tenths and stops at its ends" {
+    let r = rig()
+    for _ in 0..237 { r.send(.A4(r.m.settings.a4 + 0.1)) }
+    assert r.m.settings.a4 == 463.7
+    for _ in 0..237 { r.send(.A4(r.m.settings.a4 - 0.1)) }
+    assert r.m.settings.a4 == 440.0
+    r.send(.A4(9000.0))
+    assert r.m.settings.a4 == 480.0
+    r.send(.A4(-std.f64.INFINITY))
+    assert r.m.settings.a4 == 400.0
+    r.out.clear()
+    r.send(.A4(std.f64.NAN))
+    r.send(.A4(400.0))
+    assert r.m.settings.a4 == 400.0 && r.out.is_empty()
+}
+
+test "a new reference retargets the ringing string and clears every mark" {
+    let r = live_rig()
+    r.play(45, 0.0, 800)
+    assert r.m.tuned[1]
+    r.send(.A4(432.0))
+    assert !r.m.tuned.contains(true) && !is_true(r.live())
+    assert r.live().target.hz == 108.0 && (r.live().cents - 31.766).abs() < 0.001
+}
+
+test "holding the string already heard keeps its progress" {
+    let r = live_rig()
+    r.play(45, 0.0, 400)
+    r.send(.Aim(.String(1)))
+    r.run(120)
+    assert is_true(r.live())
+    r.send(.Aim(.String(2)))
+    assert r.string() == .Some(2) && (r.live().cents + 500.0).abs() < 0.001 && !is_true(r.live())
+}
+
+test "the tuner never hears its own tone or the third of a second after it" {
+    let r = live_rig()
+    r.send(.Tone(Note { midi: 45 }))
+    r.play(45, 0.0, 1000)
+    assert r.m.meter is .Waiting && !r.m.tuned[1]
+    r.send(.Host(.ToneEnded(1)))
+    r.play(45, 0.0, 290)
+    assert r.m.tone.is_none() && r.m.meter is .Waiting
+    r.play(45, 0.0, 20)
+    assert r.string() == .Some(1)
+}
+
+test "the same tone twice stops and a different one replaces it" {
+    let r = rig()
+    let a = Note { midi: 45 }
+    let e = Note { midi: 64 }
+    r.send(.Tone(a))
+    r.send(.Tone(e))
+    assert r.out == [Cmd.Sound { id: 1, hz: a.hz(440.0) }, .Sound { id: 2, hz: e.hz(440.0) }]
+    r.send(.Host(.ToneEnded(1)))
+    assert r.m.tone is .Some(t) && t.note == e
+    r.out.clear()
+    r.send(.Tone(e))
+    assert r.m.tone.is_none() && r.out == [Cmd.Hush]
+    r.send(.Tone(e))
+    r.send(.Host(.ToneEnded(2)))
+    assert r.m.tone.is_some()
+    r.send(.Host(.ToneEnded(3)))
+    r.out.clear()
+    r.send(.Hush)
+    r.send(.Tone(Note { midi: std.i32.MAX }))
+    assert r.m.tone.is_none() && r.out.is_empty()
+}
+
+test "listening twice asks once" {
+    let r = rig()
+    r.send(.Listen)
+    r.send(.Listen)
+    r.send(.Host(.Mic(.Live)))
+    r.send(.Listen)
+    assert r.m.mic == .Live && r.out == [Cmd.Listen { device: "" }]
+}
+
+test "a missing device gives way to the default once and then says so" {
+    let r = rig()
+    r.send(.Device("scarlett"))
+    assert r.out == [Cmd.Save] && r.m.mic == .Off
+    r.out.clear()
+    r.send(.Listen)
+    r.send(.Host(.Mic(.Missing)))
+    assert r.m.mic == .Asking && r.m.fell_back
+    r.send(.Host(.Mic(.Failed("busy"))))
+    assert r.m.mic == .Failed("busy") && r.m.settings.device == "scarlett"
+    assert r.out == [Cmd.Listen { device: "scarlett" }, .Listen { device: "" }]
+    r.out.clear()
+    r.send(.Listen)
+    assert r.out == [Cmd.Listen { device: "scarlett" }] && !r.m.fell_back
+    r.send(.Host(.Mic(.Denied)))
+    assert r.m.mic == .Denied && r.out.len() == 1
+}
+
+test "losing the microphone mid-note empties the meter and listening again works" {
+    let r = live_rig()
+    r.play(45, 0.0, 300)
+    r.send(.Host(.Mic(.Missing)))
+    assert r.m.mic == .Missing && r.m.meter is .Waiting
+    r.run(100)
+    assert r.m.meter is .Waiting
+    r.send(.Listen)
+    r.send(.Host(.Mic(.Live)))
+    r.run(100)
+    assert r.string() == .Some(1)
+}
+
+test "choosing another device while live starts over on it" {
+    let r = live_rig()
+    r.send(.Device("usb"))
+    assert r.m.mic == .Asking && r.out == [Cmd.Save, .Listen { device: "usb" }]
+    r.send(.Host(.Mic(.Live)))
+    r.out.clear()
+    r.send(.Device("usb"))
+    assert r.m.mic == .Live && r.out.is_empty()
+}
+
+test "rest silences everything and a microphone that opens late is closed again" {
+    let r = live_rig()
+    r.play(45, 0.0, 200)
+    r.send(.Tone(Note { midi: 45 }))
+    r.out.clear()
+    r.send(.Rest)
+    assert r.m.mic == .Off && r.m.meter is .Waiting && r.m.tone.is_none()
+    assert r.out == [Cmd.Rest, .Hush]
+    r.run(1000)
+    assert r.m.meter is .Waiting
+    r.send(.Listen)
+    r.send(.Rest)
+    r.out.clear()
+    r.send(.Host(.Mic(.Live)))
+    assert r.m.mic == .Off && r.out == [Cmd.Rest]
+}
+
+fn some_index(mut rng: std.rand.Rng) -> u64 { if rng.below(20) == 0 { std.u64.MAX } else { rng.below(12) } }
+
+fn some_hz(mut rng: std.rand.Rng) -> f64 {
+    match rng.below(12) {
+        0 => std.f64.NAN
+        1 => std.f64.INFINITY
+        2 => -1.0
+        3 => std.f64.MIN_POSITIVE
+        4 => std.f64.MAX
+        _ => rng.range_f64(27.5, 1400.0)
+    }
+}
+
+fn some_mic(mut rng: std.rand.Rng) -> Mic {
+    match rng.below(30) { 0 => .Off, 1 => .Asking, 2 => .Denied, 3 => .Missing, 4 => .Failed("x"), _ => .Live }
+}
+
+fn some_msg(m: Model, mut rng: std.rand.Rng) -> Msg {
+    match rng.below(120) {
+        0 | 1 => .Listen
+        2 => if rng.below(6) == 0 { .Rest } else { .Host(.Mic(.Live)) }
+        3 => .Aim(.Auto)
+        4 | 5 => .Aim(.String(some_index(mut rng)))
+        6 => .Aim(.Chromatic)
+        7 | 8 => .Choose(some_index(mut rng))
+        9 => .Retune { string: some_index(mut rng), by: rng.range_i32(-30, 30) }
+        10 => .Retune { string: some_index(mut rng), by: rng.next().to_i32() }
+        11 => .A4(if rng.below(4) == 0 { some_hz(mut rng) } else { rng.range_f64(390.0, 490.0) })
+        12 => .Spell(if rng.below(2) == 0 { .Flats } else { .Sharps })
+        13 => .Theme(if rng.below(2) == 0 { .Dark } else { .Light })
+        14 => .Device(if rng.below(3) == 0 { "" } else { "usb\n${rng.below(3)}" })
+        15 => .Tone(Note { midi: if rng.below(4) == 0 { rng.next().to_i32() } else { rng.range_i32(40, 43) } })
+        16 => .Hush
+        17 => .Fresh
+        18 => .Privacy
+        19 | 20 => .Host(.Mic(some_mic(mut rng)))
+        21 => .Host(.Devices([Device { id: "usb", name: "USB" }]))
+        22 | 23 => .Host(.ToneEnded(rng.below(m.sounded + 2)))
+        24 => .Host(.Clock(rng.below(m.now_ms / 2 + 1)))
+        25 => .Host(.Heard(.Some(pitch.Reading { hz: some_hz(mut rng), clarity: 1.0 })))
+        26 | 27 => .Host(.Heard(.None))
+        _ => {
+            if rng.below(2) == 0 { return .Host(.Clock(m.now_ms.saturating_add(rng.below(60)))) }
+            let i = rng.below(m.settings.strings.len())
+            .Host(.Heard(.Some(pitch.Reading { hz: m.settings.strings[i].hz(m.settings.a4), clarity: 1.0 })))
+        }
+    }
+}
+
+fn check_sound(m: Model) {
+    let count = m.settings.strings.len()
+    assert count > 0 && m.tuned.len() == count
+    if m.aim is .String(i) { assert i < count }
+    for n in m.settings.strings { assert n.midi >= LOWEST.midi && n.midi <= HIGHEST.midi }
+    assert m.settings.a4 >= 400.0 && m.settings.a4 <= 480.0
+    if last_hold(m) is .Some(h) {
+        assert m.mic == .Live && h.cents.is_finite() && h.hz.is_finite() && h.heard_ms <= m.now_ms
+        if h.target.string is .Some(i) {
+            assert i < count && m.settings.strings[i] == h.target.note
+        }
+        assert h.target.hz == h.target.note.hz(m.settings.a4)
+        assert (aim_hz(m) ?? 0.0) == h.target.hz
+    }
+}
+
+fn check_player_can_tune(mut r: Rig, mut rng: std.rand.Rng) {
+    for msg in [Msg.Aim(.Auto), .Hush, .Listen, .Host(.Mic(.Live))] { r.send(msg.clone()) }
+    let midi = r.m.settings.strings[rng.below(r.m.settings.strings.len())].midi
+    r.play(midi, rng.range_f64(-1.5, 1.5), 1200)
+    let h = r.live()
+    assert h.target.note.midi == midi && is_true(h) && r.m.tuned[h.target.string ?? 0]
+    check_sound(r.m)
+}
+
+test "thousands of random messages never break the model or stop a player tuning" (seed: u64) {
+    let rng = std.rand.seeded(seed * 7919 + 1)
+    let r = live_rig()
+    for _ in 0..4000 {
+        r.out.clear()
+        r.send(some_msg(r.m, mut rng))
+        check_sound(r.m)
+        if rng.below(40) == 0 { check_player_can_tune(mut r, mut rng) }
+        if r.out.contains(.Save) {
+            let text = save(r.m.settings)
+            assert save(load(text)?) == text
+        }
+    }
+    r.send(.Host(.Clock(std.u64.MAX)))
+    for _ in 0..400 {
+        let msg = some_msg(r.m, mut rng)
+        if msg is .Host(.Clock(_)) { continue }
+        r.send(move msg)
+        check_sound(r.m)
+    }
+}
