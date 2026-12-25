@@ -238,3 +238,46 @@ test "a click below the last row clears the selection and leaves every key safe"
         }
     }
 }
+
+test "search keeps the focused selection when every hit survives and brings rows back on deletion" {
+    let a = demo.app()
+    demo.tell(mut a, .Search("marr"))
+    assert a.rows.len() == 5
+    pick_only(mut a, 1)
+    pick_toggle(mut a, 3)
+    demo.tell(mut a, .Search("marrow "))
+    assert a.picked.count == 2 && a.picked.anchor == 1 && a.picked.cursor == 3
+    assert a.choices.albums == ["Low Tide Radio"]
+    demo.tell(mut a, .Search("marrow lamp"))
+    assert a.rows.len() == 1 && a.seconds == 404 && a.picked.count == 0
+    demo.tell(mut a, .Search("marrow"))
+    assert a.rows.len() == 5 && a.picked.count == 0
+}
+
+test "search can leave the selected artist and album when their last match disappears" {
+    let a = demo.app()
+    demo.tell(mut a, .Search("e"))
+    a.filter.artists = ["Marrow Coast"]
+    a.filter.albums = ["Low Tide Radio"]
+    refresh(mut a)
+    assert a.rows.len() == 5
+    demo.tell(mut a, .Search("electronic"))
+    assert a.filter.artists.is_empty() && a.filter.albums.is_empty()
+    assert a.choices.artists == ["Halden Reyes"] && a.choices.albums == ["Shortwave"]
+    assert a.rows.len() == 4
+}
+
+test "search sees a retagged file before the pending scan refresh" {
+    let a = demo.app()
+    let file = a.player.library.tracks[0].file.clone()
+    let root = file.place.root
+    file.tags.title = "Needle Drop"
+    demo.tell(mut a, .Player(.Rate { tracks: [a.player.library.tracks[0].id], stars: 5 }))
+    demo.tell(mut a, .Search("needle"))
+    assert a.rows.is_empty()
+    demo.tell(mut a, .Player(.Host(.RootOpened(player.Root { id: root, name: "Records", key: "demo" }))))
+    demo.tell(mut a, .Player(.Host(.Scanned { root, files: [file] })))
+    demo.tell(mut a, .Player(.CancelScan))
+    demo.tell(mut a, .Search("needle drop"))
+    assert a.rows.len() == 1 && a.rows[0].track == a.player.library.tracks[0].id
+}

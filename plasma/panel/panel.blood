@@ -51,11 +51,7 @@ pub fn on(mut a: App, move msg: Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds
             s.remaining = !s.remaining
             player.on(mut a.player, .Settings(s), mut out)
         }
-        .Search(text) => {
-            a.filter.search = text
-            a.scroll[lane(.Table)] = 0.0
-            refresh(mut a)
-        }
+        .Search(text) => edit_search(mut a, move text)
         .Find => {
             if mode(a) != .Library { send(mut a, .Mode(.Library), mut out, mut cmds) }
             cmds.focus(find_id())
