@@ -17,7 +17,7 @@ static const uint8_t recording[] = {
     255, 248, 202, 8, 5, 51, 0, 6, 0, 79, 38,
 };
 
-enum { INTACT, NO_INDEX = 42, WRONG_SAMPLE = 70, HUGE_OFFSET = 72, WRONG_OFFSET = 79 };
+enum { INTACT, EXTRA_FRAME, NO_INDEX = 42, WRONG_SAMPLE = 70, HUGE_OFFSET = 72, WRONG_OFFSET = 79 };
 
 static uint64_t open_recording(uint64_t start, size_t damage) {
     NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"seek.XXXXXX.flac"];
@@ -27,9 +27,17 @@ static uint64_t open_recording(uint64_t start, size_t damage) {
     assert(fd >= 0);
     uint8_t data[sizeof(recording)];
     memcpy(data, recording, sizeof(data));
-    if (damage == NO_INDEX) data[damage] = 0x81;
-    else if (damage) data[damage] ^= 1;
-    assert(write(fd, data, sizeof(data)) == sizeof(data));
+    if (damage == EXTRA_FRAME) {
+        data[17] = 22;
+        size_t third = sizeof(recording) - 3 * 11;
+        assert(write(fd, data, third) == (ssize_t)third);
+        assert(write(fd, data + third + 11, 11) == 11);
+        assert(write(fd, data + third, 33) == 33);
+    } else {
+        if (damage == NO_INDEX) data[damage] = 0x81;
+        else if (damage) data[damage] ^= 1;
+        assert(write(fd, data, sizeof(data)) == sizeof(data));
+    }
     close(fd);
     uint64_t h = plasma_audio_open((uint8_t *)name, strlen(name), start, false);
     assert(!unlink(name));
@@ -37,13 +45,13 @@ static uint64_t open_recording(uint64_t start, size_t damage) {
     return h;
 }
 
-static void compare(uint64_t start, size_t damage, bool retry) {
+static void compare(uint64_t start, size_t damage, SInt64 retry) {
     uint64_t a = open_recording(start, NO_INDEX);
     uint64_t b = open_recording(start, damage);
     PlasmaSource *source = (__bridge PlasmaSource *)(void *)b;
     assert(!((__bridge PlasmaSource *)(void *)a).flac);
     assert(!!source.flac == (!damage && start >= 8192));
-    if (retry) assert(!ExtAudioFileSeek(source.flac->decoder, 16384));
+    if (retry) assert(!ExtAudioFileSeek(source.flac->decoder, retry));
     float x[1026], y[1026];
     assert(!plasma_audio_read(b, y, 0));
     uint64_t at = start;
@@ -62,14 +70,18 @@ static void compare(uint64_t start, size_t damage, bool retry) {
 
 int main(void) {
     @autoreleasepool {
-        compare(8191, INTACT, false);
-        compare(8192, INTACT, false);
-        compare(8193, INTACT, false);
-        compare(24575, INTACT, false);
-        compare(12000, INTACT, true);
-        compare(12000, WRONG_OFFSET, false);
-        compare(12000, HUGE_OFFSET, false);
-        compare(12000, WRONG_SAMPLE, false);
+        compare(8191, INTACT, 0);
+        compare(8192, INTACT, 0);
+        compare(8193, INTACT, 0);
+        compare(24575, INTACT, 0);
+        compare(12000, INTACT, 16384);
+        compare(24574, INTACT, 16383);
+        uint64_t h = open_recording(12288, EXTRA_FRAME);
+        assert(!((__bridge PlasmaSource *)(void *)h).flac);
+        plasma_audio_close(h);
+        compare(12000, WRONG_OFFSET, 0);
+        compare(12000, HUGE_OFFSET, 0);
+        compare(12000, WRONG_SAMPLE, 0);
     }
     return 0;
 }

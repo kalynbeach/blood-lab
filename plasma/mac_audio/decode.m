@@ -204,7 +204,8 @@ int64_t plasma_audio_read(uint64_t handle, float *out, size_t out_len) {
             AudioBufferList list = {1, {{2, frames * 8, out}}};
             OSStatus status = ExtAudioFileRead(a.flac->decoder, &frames, &list);
             if (!a.file) return status ? -1 : (int64_t)frames;
-            if (!status && frames && (frames == out_len / 2 || a.length - a.start <= (int64_t)frames + 1)) {
+            SInt64 tolerance = a.rate == 44100 ? 1 : 0;
+            if (!status && frames && (frames == out_len / 2 || a.length - a.start <= frames + tolerance)) {
                 ExtAudioFileDispose(a.file);
                 a.file = NULL;
                 return frames;

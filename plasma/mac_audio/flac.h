@@ -76,10 +76,13 @@ static bool flac_header(const uint8_t *p, size_t n, uint32_t number, unsigned bl
     return crc == p[end];
 }
 
-static bool flac_frame(const uint8_t *p, size_t n, const uint16_t *table) {
+static size_t flac_frame(const uint8_t *p, size_t n, const uint16_t *table) {
     uint16_t crc = 0;
-    for (size_t i = 0; i < n; ++i) crc = (crc << 8) ^ table[(crc >> 8) ^ p[i]];
-    return crc == 0;
+    for (size_t i = 0; i < n; ++i) {
+        crc = (crc << 8) ^ table[(crc >> 8) ^ p[i]];
+        if (!crc && (i + 1 == n || (i + 2 < n && p[i + 1] == 0xff && (p[i + 2] & 0xfe) == 0xf8))) return i + 1;
+    }
+    return 0;
 }
 
 static bool flac_point(FlacStream *f, uint64_t target, uint64_t frames, uint8_t *buf, uint64_t *base) {
@@ -144,7 +147,7 @@ static bool flac_index(FlacStream *f, uint64_t target, uint64_t frames, AudioStr
     uint32_t last = (frames - 1) / FLAC_BLOCK;
     size_t end = 0;
     while (end < n && !flac_header(buf + end, n - end, last, (frames - 1) % FLAC_BLOCK + 1, info)) ++end;
-    if (n - end < smallest || !flac_frame(buf + end, n - end, table)) return false;
+    if (n - end < smallest || flac_frame(buf + end, n - end, table) != n - end) return false;
     off_t final = f->size - (n - end);
 
     for (;;) {
@@ -152,9 +155,8 @@ static bool flac_index(FlacStream *f, uint64_t target, uint64_t frames, AudioStr
         uint32_t number = base / FLAC_BLOCK;
         if (!flac_bytes(f, f->origin, buf, n) || !flac_header(buf, n, number, FLAC_BLOCK, info)) return false;
         unsigned block = MIN(FLAC_BLOCK, frames - base - FLAC_BLOCK);
-        size_t next = smallest;
-        while (next < n && !flac_header(buf + next, n - next, number + 1, block, info)) ++next;
-        if (next >= n || next > largest || !flac_frame(buf, next, table)) return false;
+        size_t next = flac_frame(buf, n, table);
+        if (next < smallest || next > largest || !flac_header(buf + next, n - next, number + 1, block, info)) return false;
         if (number + 1 == last && f->origin + (off_t)next != final) return false;
         if (base + FLAC_BLOCK > target || number + 1 == last) break;
         base += FLAC_BLOCK;
