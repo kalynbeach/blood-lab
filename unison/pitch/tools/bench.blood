@@ -1,0 +1,31 @@
+namespace probe
+
+fn bench(channels: u64) -> u8 needs { std.sys.Clock, std.sys.Stdio } {
+    if channels == 0 || channels > 32 { return 2 }
+    let l = pitch.Listener.new(48000)
+    let samples = Vec.filled<f32>(48000 * channels, 0.0)
+    for i in 0..48000 {
+        let t = i.to_f64() * std.f64.TAU * 82.0 / 48000.0
+        samples[(i + 1) * channels - 1] = (0.15 * t.sin() + 0.34 * (t * 2.0).sin() + 0.2 * (t * 3.0).sin()).to_f32()
+    }
+    l.aim(.Some(81.5))
+    let block = 128 * channels
+    for run in 0..6 {
+        let errors: u64 = 0
+        let total = 0.0
+        let start = std.sys.Clock.now()
+        for _ in 0..30 {
+            for i in 0..375 {
+                l.feed(samples.view_of()[(block * i)..(block * (i + 1))], channels)
+                let .Some(note) = l.reading() else { errors += 1; continue }
+                let .Some(strobe) = l.strobe() else { errors += 1; continue }
+                if (note.hz - 82.0).abs() > 0.01 { errors += 1 }
+                total += strobe.turn.to_f64() + l.level().to_f64()
+            }
+        }
+        let ms = (std.sys.Clock.now() - start).to_f64() / 1000000.0
+        std.sys.Stdio.eprintln("run=$run channels=$channels ms=$ms percent=${ms / 300.0} errors=$errors checksum=$total")
+        if run > 0 && errors > 0 { return 1 }
+    }
+    0
+}

@@ -1,0 +1,112 @@
+namespace probe
+
+priv fn energy(samples: [f32], rate: f64, hz: f64) -> f64 {
+    let c = 2.0 * std.f64.cos(std.f64.TAU * hz / rate)
+    let a = 0.0
+    let b = 0.0
+    for x in samples {
+        let next = x.to_f64() + c * a - b
+        b = a
+        a = next
+    }
+    a * a + b * b - c * a * b
+}
+
+priv fn reference(samples: [f32], rate: f64, nominal: f64) -> f64 {
+    let best = nominal
+    let peak = 0.0
+    let step = rate / samples.len().to_f64() * 0.25
+    let hz = nominal * 0.95
+    while hz <= nominal * 1.05 {
+        let power = energy(samples, rate, hz)
+        if power > peak {
+            best = hz
+            peak = power
+        }
+        hz += step
+    }
+    let lo = best - step
+    let hi = best + step
+    for _ in 0..22 {
+        let d = (hi - lo) / 3.0
+        if energy(samples, rate, lo + d) > energy(samples, rate, hi - d) { hi -= d } else { lo += d }
+    }
+    (lo + hi) * 0.5
+}
+
+priv fn measure(samples: [f32], rate: u32, channels: u64, nominal: f64) -> u8 needs { std.sys.Stdio } {
+    let frames = samples.len() / channels
+    let sr = rate.to_u64()
+    if sr < 16000 || sr > 192000 || frames < sr / 2 || nominal < 27.5 || nominal > 1400.0 { return 2 }
+    let onset: u64 = 0
+    let peak = 0.0f32
+    for x in samples { peak = std.f32.max(x.abs(), peak) }
+    while onset < frames && samples[onset * channels].abs() < peak * 0.08 { onset += 1 }
+    let end = std.num.min(frames, onset + sr)
+    let start = onset + sr / 5
+    if start + sr / 4 > end { return 3 }
+    let window = Vec.with_capacity<f32>(end - start)
+    for i in start..end {
+        let gain = 1.0 - std.f64.cos(std.f64.TAU * (i - start).to_f64() / (end - start).to_f64())
+        window.push(samples[i * channels] * gain.to_f32())
+    }
+    let target = reference(window, rate.to_f64(), nominal)
+    let l = pitch.Listener.new(rate)
+    let i: u64 = 0
+    let first: f64 = -1.0
+    let missing: u64 = 0
+    let octaves: u64 = 0
+    let errors: Vec<f64> = []
+    let count: u64 = 0
+    let mean = 0.0f64
+    let variance = 0.0f64
+    std.sys.Stdio.eprintln("ms hz clarity cents")
+    while i < frames {
+        let j = std.num.min(frames, i + sr / 50)
+        l.feed(samples[(i * channels)..(j * channels)], channels)
+        i = j
+        let ms = (i.to_f64() - onset.to_f64()) * 1000.0 / rate.to_f64()
+        let settled = ms >= 200.0 && ms <= 2000.0
+        if l.reading() is .Some(r) {
+            let cents = 1200.0 * std.f64.log2(r.hz / target)
+            if first < 0.0 && ms >= 0.0 { first = ms }
+            if cents.abs() >= 600.0 { octaves += 1 }
+            if settled { errors.push(cents) }
+            if ms >= 500.0 && ms <= 2000.0 {
+                count += 1
+                let difference = cents - mean
+                mean += difference / count.to_f64()
+                variance += difference * (cents - mean)
+            }
+            std.sys.Stdio.eprintln("$ms ${r.hz} ${r.clarity} $cents")
+        } else {
+            if settled { missing += 1 }
+            std.sys.Stdio.eprintln("$ms -")
+        }
+    }
+    if errors.is_empty() { return 4 }
+    errors.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let n = errors.len()
+    let deviation = if count > 0 { (variance / count.to_f64()).sqrt() } else { 0.0 }
+    std.sys.Stdio.eprintln("sd=$deviation count=$count reference=$target first_ms=$first octave_frames=$octaves missing=$missing valid=$n median=${errors[n / 2]} p05=${errors[n / 20]} p95=${errors[19 * n / 20]}")
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 2 {
+            std.sys.Stdio.eprintln("probe FILE.wav|--pluck NOMINAL_HZ or probe --bench CHANNELS")
+            return 2
+        }
+        if args[0] == "--bench" { return bench(std.num.parse_u64(args[1]) ?? return 2) }
+        let hz = std.num.parse_f64(args[1]) ?? return 2
+        if args[0] == "--pluck" {
+            let tone = pitch.pluck(hz, 48000)
+            return measure(tone, 48000, 1, hz)
+        }
+        let data = std.sys.Fs.read_regular_bounded(args[0], 50000000) ?? return 1
+        let clip = audio.decode_wav(data) ?? return 1
+        measure(clip.samples, clip.sample_rate, 2, hz)
+    }
+}
