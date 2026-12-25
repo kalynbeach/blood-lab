@@ -1,0 +1,31 @@
+namespace mac
+
+fn restore(dir: str) -> Option<tuner.Settings> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$dir/settings"
+    try { return .Some(tuner.load(std.sys.Fs.read_text(path)?)?) } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { return .None } else { fail std.sys.io(kind, path) }
+        tuner.Corrupt { .. } | std.Malformed { .. } => { quarantine(path)?; .None }
+    }
+}
+
+priv fn quarantine(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let i = 1u64
+    loop {
+        let aside = "$path-damaged-$i"
+        let fd = std.sys.Fs.open(aside, .CreateNew) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .Exists { i += 1; continue }
+                fail std.sys.io(kind, aside)
+            }
+        }
+        std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.rename(path, aside)?
+        return
+    }
+}
+
+fn save(dir: str, settings: tuner.Settings) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let _ = restore(dir)?
+    std.sys.Fs.write_atomic("$dir/settings", std.bytes.of_str(tuner.save(settings)))?
+}
