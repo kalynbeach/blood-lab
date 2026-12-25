@@ -117,6 +117,7 @@ priv fn hear(mut m: Model, hz: f64) {
             follow(mut next, hz, now)
         }
     }
+    if doubtful(m, next) { next.off_since_ms = .None }
     m.meter = .Live(next)
     mark(mut m, next)
 }
@@ -124,7 +125,7 @@ priv fn hear(mut m: Model, hz: f64) {
 priv fn mark(mut m: Model, h: Hold) {
     let .Some(i) = h.target.string else { return }
     if is_true(h) { m.tuned[i] = true }
-    if !doubtful(m, h) && h.off_since_ms is .Some(t) && elapsed(t, h.heard_ms) >= OFF_MS { m.tuned[i] = false }
+    if h.off_since_ms is .Some(t) && elapsed(t, h.heard_ms) >= OFF_MS { m.tuned[i] = false }
 }
 
 priv fn settle(mut m: Model) {

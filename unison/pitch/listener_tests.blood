@@ -295,6 +295,15 @@ test "the strobe turns the way the reading leans when the partials disagree" {
     let speed = turning(mut l, tone, 110.0)
     let .Some(r) = l.reading() else { assert false; return }
     assert r.hz < 110.0 && (speed - (r.hz - 110.0)).abs() < 0.1
+    for (low, high) in [(109.5f64, 222.5f64), (110.5, 217.5)] {
+        let wave = signal(low, 48000, 0.8, [0.4, 0.0, 0.0, 0.0], 0.0, 0.0)
+        let stray = signal(high, 48000, 0.8, [0.25, 0.0, 0.0, 0.0], 0.0, 0.0)
+        for i in 0..wave.len() { wave[i] += stray[i] }
+        let l = Listener.new(48000)
+        let speed = turning(mut l, wave, 110.0)
+        let .Some(r) = l.reading() else { assert false; return }
+        assert (r.hz - low).abs() < 0.1 && (speed - (r.hz - 110.0)).abs() < 0.1
+    }
 }
 
 test "a partial far from its harmonic or a string far from its target keeps the sign of the error" {

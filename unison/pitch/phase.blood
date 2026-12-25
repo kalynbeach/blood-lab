@@ -100,6 +100,7 @@ fn Listener.demodulate(l: Listener, hz: f64) -> Beat {
         let blend = Blend {}
         let (first, last) = steady(lowest)
         for i in first..=last {
+            if heard is .Some(p) && p.partials[i] == 0.0 && i != lowest { continue }
             let k = (i + 1).to_f64()
             let drift = if heard is .Some(p) { (if p.partials[i] > 0.0 { p.partials[i] } else { p.hz * k }) - hz * k } else { 0.0 }
             blend.add(k, levels[i] * levels[i], beat.phase[i] - l.beat.phase[i], drift * elapsed)

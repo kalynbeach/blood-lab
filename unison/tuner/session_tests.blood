@@ -328,6 +328,13 @@ test "a slack string nearest a tuned one questions it and leaves its mark" {
     r.quiet(400)
     r.play(57, 0.0, 1200)
     assert r.string() == .Some(4) && doubtful(r.m, r.live()) && r.m.tuned[4]
+    r.play(59, -90.0, 300)
+    assert !doubtful(r.m, r.live()) && r.m.tuned[4]
+    r.play(59, -90.0, 400)
+    assert !r.m.tuned[4]
+    r.play(59, 0.0, 1200)
+    r.play(57, 0.0, 1200)
+    assert r.m.tuned[4]
     r.send(.Aim(.String(4)))
     r.play(57, 0.0, 1200)
     assert !doubtful(r.m, r.live()) && !r.m.tuned[4]

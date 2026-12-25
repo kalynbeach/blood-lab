@@ -33,9 +33,9 @@ fn Shown.refresh(mut s: Shown, m: tuner.Model, now: f64) {
 
 fn word(m: tuner.Model, h: tuner.Hold) -> str {
     if tuner.is_true(h) { "In tune" }
+    else if tuner.doubtful(m, h) { "Is this ${h.target.note.name(m.settings.spelling)}${h.target.note.octave()}?" }
     else if h.cents <= -FAR_CENTS { "Tune up" }
     else if h.cents >= FAR_CENTS { "Tune down" }
-    else if tuner.doubtful(m, h) { "Is this ${h.target.note.name(m.settings.spelling)}${h.target.note.octave()}?" }
     else if h.true_since_ms is .Some { "Almost" }
     else if h.cents < 0.0 { "Flat, tighten" } else { "Sharp, loosen" }
 }
@@ -52,13 +52,15 @@ priv fn speech(m: tuner.Model, hold: Option<tuner.Hold>) -> str {
         .Failed(why) => return "Microphone failed. $why"
         .Live => {}
     }
-    let .Some(h) = hold else { return if tuner.all_tuned(m) { "All in tune" } else { "Listening" } }
+    let .Some(h) = hold else {
+        return if tuner.all_tuned(m) { "All in tune" } else if m.fell_back { "Listening on the system default. Your chosen input is not connected" } else { "Listening" }
+    }
     let note = loud(h.target.note, m.settings.spelling)
     if tuner.is_true(h) { return "$note, in tune" }
-    if h.cents.abs() >= FAR_CENTS { return "$note, a long way, ${if h.cents < 0.0 { "tune up" } else { "tune down" }}" }
-    if h.true_since_ms is .Some { return "$note, almost" }
     let far = "${h.cents.abs().round().to_u64()} cents ${if h.cents < 0.0 { "flat" } else { "sharp" }}"
-    if tuner.doubtful(m, h) { "Is this $note? $far. Choose a string to hold it" } else { "$note, $far" }
+    if tuner.doubtful(m, h) { return "Is this $note? $far. Choose a string to hold it" }
+    if h.cents.abs() >= FAR_CENTS { return "$note, a long way, ${if h.cents < 0.0 { "tune up" } else { "tune down" }}" }
+    if h.true_since_ms is .Some { "$note, almost" } else { "$note, $far" }
 }
 
 priv struct Talk { word: str, say: str, act: Option<(str, Msg)> = .None }

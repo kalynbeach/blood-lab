@@ -88,6 +88,9 @@ test "the word follows the sign and the distance of the error" {
         let .Some(h) = a.shown.hold else { assert false; return }
         assert word(a.tuner, h) == expected
     }
+    let a = demo.show("listening", .Mac)
+    ring_out(mut a, 40, -1200.0, 2.2)
+    assert a.shown.hold is .Some(h) && word(a.tuner, h) == "Is this E2?" && spoken(a).starts_with("Is this E 2?")
     let a = demo.show("near", .Mac)
     assert a.shown.hold is .Some(h) && word(a.tuner, h) == "Almost"
     assert spoken(demo.show("tuned", .Mac)) == "A 2, in tune"
@@ -240,7 +243,11 @@ test "the figure returns when the same string is plucked after it fades" {
 
 test "a failed microphone says why and a lost input says what replaced it" {
     assert talk(demo.show("failed", .Web)).say.contains("Close other apps that use it")
-    assert talk(demo.show("fallback", .Mac)).say.contains("Using the system default")
+    let a = demo.show("fallback", .Mac)
+    hush(mut a, 2.0)
+    let b = bench(move a)
+    assert talk(b.rig.a).say.contains("Using the system default") && spoken(b.rig.a).contains("system default")
+    assert b.press("Settings") && b.press("System default, In use")
 }
 
 test "the echo of a tone that ends while the microphone is off stays unheard" {
@@ -284,6 +291,14 @@ test "a new string never borrows the color of the last one" {
         ring_out(mut a, 50, -35.0, 0.05)
         assert held(a) is .Some(h) && (h.target.note.midi == 45 || (a.figure.color.value(a.now) == 0.0 && a.figure.lock.value(a.now) == 0.0))
     }
+}
+
+test "a string plucked again while its picture fades earns its color again" {
+    let a = demo.show("tuned", .Mac)
+    hush(mut a, 2.57)
+    assert held(a).is_none() && a.figure.lock.value(a.now) > 0.99
+    ring_out(mut a, 45, -25.0, 0.05)
+    assert held(a) is .Some && a.figure.lock.value(a.now) == 0.0 && a.figure.color.value(a.now) == 0.0
 }
 
 test "a tuned string leaves whole" {

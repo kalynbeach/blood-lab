@@ -165,7 +165,7 @@ priv fn settings(mut v: ui.View<Msg>, a: App, k: Look, l: Layout, w: f32) {
     space(mut v, "s3")
     heading(mut v, k, "input", "Input", w)
     let count = a.tuner.devices.len() + 1
-    choice(mut v, .Settings, k, 0, count, "System default", "", w, row, s.device.is_empty(), .Tuner(.Device("")))
+    choice(mut v, .Settings, k, 0, count, "System default", if a.tuner.fell_back { "In use" } else { "" }, w, row, s.device.is_empty(), .Tuner(.Device("")))
     for i in 0..a.tuner.devices.len() {
         let d = a.tuner.devices[i]
         choice(mut v, .Settings, k, i + 1, count, d.name, "", w, row, s.device == d.id, .Tuner(.Device(d.id.clone())))
