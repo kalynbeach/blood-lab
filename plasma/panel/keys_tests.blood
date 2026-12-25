@@ -67,6 +67,9 @@ test "Option with an arrow moves a playlist row" {
     b.click(500.0, 340.0 + ROW)
     assert b.rig.a.picked.count == 1
     let from = b.rig.a.picked.cursor
+    b.click(500.0, 340.0, ui.Mods { cmd: true })
+    b.click(500.0, 340.0, ui.Mods { cmd: true })
+    assert b.rig.a.picked.count == 1 && b.rig.a.picked.cursor != from
     b.key(DOWN, ui.Mods { opt: true })
     assert entries(b.rig.a, "Sunday kitchen")[from + 1] == was[from] && b.rig.a.picked.cursor == from + 1
     b.key(UP, ui.Mods { opt: true })

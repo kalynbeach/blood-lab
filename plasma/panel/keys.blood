@@ -104,8 +104,11 @@ priv fn table_key(mut a: App, key: ui.KeyIn, mods: ui.Mods, mut out: Vec<player.
 
 priv fn nudge_row(mut a: App, up: bool, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
     let .List(list) = a.source else { return }
-    let from = a.picked.cursor
-    if !reorders(a) || a.picked.count != 1 || (up && from == 0) || (!up && from + 1 >= a.rows.len()) { return }
+    if !reorders(a) || a.picked.count != 1 { return }
+    let from = for i in 0..a.picked.marks.len() {
+        if a.picked.marks[i] { break i }
+    } else { return }
+    if (up && from == 0) || (!up && from + 1 >= a.rows.len()) { return }
     let to = if up { from - 1 } else { from + 1 }
     let .Some(entry) = a.rows[from].entry else { return }
     send(mut a, .MoveIn { list, entries: [entry], before: if up { to } else { to + 1 } }, mut out, mut cmds)
