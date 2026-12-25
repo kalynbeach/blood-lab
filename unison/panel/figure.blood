@@ -1,0 +1,397 @@
+namespace panel
+
+const TURNS: u64 = 12
+priv const CAP: f32 = 0.3
+priv const PAST: u64 = 128
+priv const HOP: f64 = 0.0083333333
+
+struct Figure {
+    note: Option<tuner.Note> = .None
+    timbre: Timbre = STRUCK
+    turn: f32 = 0.0
+    beats: f32 = 0.0
+    lean: Spring = Spring {}
+    at: f64 = 0.0
+    input: f32 = 0.0
+    level: f32 = 0.0
+    peak: f32 = 0.0
+    past: [f32; 128] = [0.0; 128]
+    head: u64 = 0
+    kept: f64 = 0.0
+    gate: Spring = Spring {}
+    color: Spring = Spring {}
+    lock: Spring = Spring {}
+    dim: Spring = Spring {}
+    whole: Spring = Spring {}
+    tape: Spring = Spring { from: 69.0, to: 69.0 }
+    tone: Option<u64> = .None
+    struck: f64 = 0.0
+}
+
+priv fn nearest_turn(x: f32) -> f32 { x - std.f32.round(x) }
+
+fn ratio(cents: f64) -> f32 { (std.f64.exp2(cents / 1200.0) - 1.0).to_f32() }
+
+fn bend(cents: f64) -> f32 { CAP * std.f32.tanh(TURNS.to_f32() * ratio(cents) / CAP) }
+
+fn Figure.advance(mut f: Figure, m: tuner.Model, strobe: Option<pitch.Strobe>, level: f32, now: f64, reduced: bool) {
+    let dt = std.f64.clamp(now - f.at, 0.0, 0.1).to_f32()
+    f.at = now
+    f.input = mix(f.input, level, 1.0 - std.f32.exp(-dt / 0.05))
+    if m.tone is .Some { return }
+    let hold = heard(m)
+    let live = m.meter is .Live(_)
+    if hold is .Some(h) {
+        if f.note != .Some(h.target.note) {
+            if f.note.is_none() || f.gate.value(now) < 0.08 || reduced { f.take(h.target.note, strobe, now, reduced) }
+            else { f.gate.toward(now, 0.0, 60.0, false) }
+        }
+        f.beats = if live { h.target.hz.to_f32() * ratio(h.cents) } else { f.beats * std.f32.exp(-dt / 0.4) }
+    } else { f.beats *= std.f32.exp(-dt / 0.2) }
+    f.turn += f.beats * dt
+    if strobe is .Some(s) && live && hold is .Some(h) && f.note == .Some(h.target.note) {
+        f.turn += nearest_turn(s.turn - f.turn) * (1.0 - std.f32.exp(-dt / 0.05))
+        let heard = Timbre { strength: s.strength }
+        if !heard.silent() { f.timbre.toward(heard, 1.0 - std.f32.exp(-dt / 0.12)) }
+    }
+    f.turn = nearest_turn(f.turn)
+    f.peak = std.f32.max(std.f32.max(level, f.peak * std.f32.exp(-dt / 6.0)), 0.004)
+    let loud = if live { level / f.peak } else { 0.0 }
+    f.level = if loud > f.level { mix(f.level, loud, 1.0 - std.f32.exp(-dt / 0.03)) } else { mix(f.level, loud, 1.0 - std.f32.exp(-dt / 0.35)) }
+    f.keep(now)
+}
+
+priv fn Figure.keep(mut f: Figure, now: f64) {
+    if now - f.kept > 1.0 { f.kept = now - 1.0 }
+    while f.kept + HOP <= now {
+        f.kept += HOP
+        f.head = (f.head + 1) % PAST
+        f.past[f.head] = f.level
+    }
+}
+
+priv fn Figure.take(mut f: Figure, note: tuner.Note, strobe: Option<pitch.Strobe>, now: f64, reduced: bool) {
+    f.note = .Some(note)
+    f.turn = if strobe is .Some(s) { s.turn } else { 0.0 }
+    f.lean = Spring {}
+    f.past = [0.0; 128]
+    f.level = 0.0
+    if strobe is .Some(s) && !(Timbre { strength: s.strength }).silent() { f.timbre = Timbre { strength: s.strength } }
+    f.gate = Spring { from: 0.0, to: 0.0, at: now }
+    f.gate.toward(now, 1.0, 40.0, reduced)
+}
+
+fn Figure.aim(mut f: Figure, m: tuner.Model, now: f64, reduced: bool) {
+    let hold = heard(m)
+    let fits = hold is .Some(h) && f.note == .Some(h.target.note)
+    let is_true = fits && hold is .Some(h) && tuner.is_true(h) && m.tone.is_none()
+    let warm = if is_true { 1.0 } else if fits && m.tone.is_none() && hold is .Some(h) { 0.72 * tuner.progress(h).to_f32() } else { 0.0 }
+    if is_true && f.lock.to == 0.0 {
+        let to = f.lean.value(now)
+        f.lean.toward(now, to - nearest_turn(f.turn + to), 9.0, reduced)
+    }
+    f.color.toward(now, warm, if warm >= f.color.to { 16.0 } else { 7.0 }, reduced)
+    f.lock.toward(now, if is_true { 1.0 } else { 0.0 }, 14.0, reduced)
+    f.dim.toward(now, if m.meter is .Fading(_) && m.tone.is_none() { 1.0 } else { 0.0 }, 9.0, reduced)
+    let all = m.mic == .Live && m.meter is .Waiting && m.tone.is_none() && m.aim != tuner.Aim.Chromatic && tuner.all_tuned(m)
+    f.whole.toward(now, if all { 1.0 } else { 0.0 }, if all { 6.0 } else { 16.0 }, reduced)
+    if hold is .Some(h) && m.aim == tuner.Aim.Chromatic {
+        let to = (h.target.note.midi.to_f64() + h.cents / 100.0).to_f32()
+        if (f.tape.to - to).abs() > 0.01 { f.tape.toward(now, to, 18.0, reduced) }
+    }
+    let id: Option<u64> = if m.tone is .Some(t) { .Some(t.id) } else { .None }
+    if id != f.tone {
+        f.tone = id
+        f.struck = now
+        if m.tone is .Some(t) {
+            f.note = .Some(t.note)
+            f.turn = 0.0
+            f.lean = Spring {}
+        }
+        f.beats = 0.0
+        f.past = [0.0; 128]
+        f.level = 0.0
+    }
+    if hold.is_none() && m.tone.is_none() {
+        if f.gate.to != 0.0 { f.gate.toward(now, 0.0, 12.0, reduced) }
+        if f.gate.value(now) < 0.01 { f.note = .None }
+    }
+}
+
+fn Figure.moving(f: Figure, now: f64) -> bool {
+    f.gate.moving(now) || f.color.moving(now) || f.lock.moving(now) || f.dim.moving(now) || f.whole.moving(now) || f.lean.moving(now) || f.tape.moving(now)
+}
+
+priv fn Figure.back(f: Figure, seconds: f32) -> f32 {
+    let x = std.f32.clamp(seconds / HOP.to_f32(), 0.0, (PAST - 2).to_f32())
+    let i = x.to_u64()
+    let t = x - i.to_f32()
+    let head = f.head + PAST
+    mix(f.past[(head - i) % PAST], f.past[(head - i - 1) % PAST], t)
+}
+
+@derive(Copy)
+priv struct Pose {
+    cx: f32
+    cy: f32
+    u: f32
+    n: u64
+    phase: f32
+    twist: f32
+    lock: f32
+    blur: f32
+    timbre: Timbre
+    levels: [f32; 12]
+}
+
+priv fn swell(level: f32) -> f32 {
+    if level <= 0.0 { return 0.0 }
+    (0.34 + 0.66 * std.f32.sqrt(unit(level))) * std.f32.min(1.0, level / 0.02)
+}
+
+priv fn nearness(j: u64) -> f32 { 1.0 - j.to_f32() / (TURNS - 1).to_f32() }
+
+priv fn Pose.base(p: Pose, j: u64) -> f32 { p.u * mix(114.0, 222.0, nearness(j)) }
+
+priv fn Pose.reach(p: Pose, j: u64) -> f32 { p.u * mix(11.0, 37.0, nearness(j)) * swell(p.levels[j]) }
+
+priv fn Pose.angle(p: Pose, j: u64) -> f32 { p.phase - p.twist * j.to_f32() / TURNS.to_f32() }
+
+priv fn pose(a: App, cx: f32, cy: f32, r: f32) -> Pose {
+    let f: view Figure = a.figure
+    let note = f.note ?? tuner.Note { midi: 45 }
+    let n = petals(note)
+    let hz = note.hz(a.tuner.settings.a4).to_f32()
+    let tone = a.tuner.tone is .Some
+    let cents = if held(a) is .Some(h) && !tone { h.cents } else { 0.0 }
+    let gate = f.gate.value(a.now)
+    let levels: [f32; 12] = [0.0; 12]
+    let age = (a.now - f.struck).to_f32()
+    for j in 0..TURNS {
+        let ago = j.to_f32() * n.to_f32() / hz
+        levels[j] = if tone {
+            let t = age - ago
+            if a.reduced { 1.0 } else if t <= 0.0 { 0.0 } else { std.f32.min(1.0, t / 0.03) * std.f32.exp(-t * 0.8) * unit((pitch.PLUCK_SECONDS.to_f32() - t) / 0.3) }
+        } else if a.reduced { if f.note.is_some() { 1.0 } else { 0.0 } } else { f.back(ago) * gate }
+    }
+    let ahead = std.f64.clamp(a.now - f.at, 0.0, 0.05).to_f32()
+    let still = a.reduced || tone
+    let speed = f.beats / 5.0
+    Pose {
+        cx, cy, u: r / 272.0, n, levels
+        phase: if still { 0.0 } else { (f.turn + f.beats * ahead + f.lean.value(a.now)) / n.to_f32() }
+        twist: if still { 0.0 } else { bend(cents) }
+        lock: if tone { 0.0 } else { unit(f.lock.value(a.now)) }
+        blur: if still { 1.0 } else { std.f32.exp(-speed * speed) }
+        timbre: if tone { PLAIN } else if still { f.timbre } else { f.timbre.blurred(f.beats) }
+    }
+}
+
+priv fn turned(t: f32) -> f32 { t * std.f32.TAU - std.f32.PI / 2.0 }
+
+fn arc(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, from: f32, to: f32, st: ui.canvas.StrokeStyle) {
+    c.arc(ui.canvas.Pt { x: cx, y: cy }, r, turned(from), turned(to), st)
+}
+
+fn plain(width: f32, ink: ui.Color) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { width, ink } }
+
+priv fn spot(cx: f32, cy: f32, r: f32, turn: f32) -> ui.canvas.Pt {
+    let (s, c) = std.f32.sin_cos(turn * std.f32.TAU)
+    ui.canvas.Pt { x: cx + s * r, y: cy - c * r }
+}
+
+fn bloom(mut c: ui.canvas.Ctx, cx: f32, cy: f32, n: u64, base: f32, reach: f32, phase: f32, petal: Petal, st: ui.canvas.StrokeStyle) {
+    let count = n * petal.per
+    let (ds, dc) = std.f32.sin_cos(std.f32.TAU / count.to_f32())
+    let (s, k) = std.f32.sin_cos((phase - 1.0 / count.to_f32()) * std.f32.TAU)
+    let r = base + reach * petal.at[petal.per - 1]
+    let before = ui.canvas.Pt { x: cx + s * r, y: cy - k * r }
+    let (s, k) = (s * dc + k * ds, k * dc - s * ds)
+    let r = base + reach * petal.at[0]
+    let here = ui.canvas.Pt { x: cx + s * r, y: cy - k * r }
+    let start = ui.canvas.Pt.mid(before, here)
+    let from = start
+    for i in 0..count {
+        let (ns, nk) = (s * dc + k * ds, k * dc - s * ds)
+        let r = base + reach * petal.at[(i + 1) % petal.per]
+        let next = ui.canvas.Pt { x: cx + ns * r, y: cy - nk * r }
+        let to = if i + 1 == count { start } else { ui.canvas.Pt.mid(here, next) }
+        c.quad_bezier(from, here, to, st)
+        from = to
+        here = next
+        s = ns
+        k = nk
+    }
+}
+
+fn flood(mut c: ui.canvas.Ctx, cx: f32, cy: f32, n: u64, part: u64, parts: u64, base: f32, reach: f32, phase: f32, petal: Petal, ink: ui.Color) {
+    let count = n * petal.per
+    let middle = ui.canvas.Pt { x: cx, y: cy }
+    if part == 0 { c.line(ui.canvas.Pt { x: cx - 1.0, y: cy }, ui.canvas.Pt { x: cx + 1.0, y: cy }, ui.canvas.StrokeStyle { width: base * 0.4, ink, caps: ui.CAP_ROUND }) }
+    let (first, last) = (count * part / parts, count * (part + 1) / parts)
+    let from = spot(cx, cy, base + reach * petal.at[first % petal.per], phase + first.to_f32() / count.to_f32())
+    for i in first..last {
+        let to = spot(cx, cy, base + reach * petal.at[(i + 1) % petal.per], phase + (i + 1).to_f32() / count.to_f32())
+        c.tri_solid(middle, from, to, ink, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA)
+        from = to
+    }
+}
+
+priv fn detail(j: u64, r: f32) -> u64 {
+    let fine: u64 = if r > 200.0 { 16 } else { 14 }
+    if j < 4 { fine } else if j < 8 { fine - 2 } else { fine - 4 }
+}
+
+fn paint(mut v: ui.View<Msg>, a: App, k: Look, g: Place) {
+    let size = ui.Size { w: (g.r + 32.0) * 2.0, h: (g.r + 32.0) * 2.0 }
+    let (cx, cy) = (size.w / 2.0, size.h / 2.0)
+    let f: view Figure = a.figure
+    let p = pose(a, cx, cy, g.r)
+    let tone = a.tuner.tone is .Some
+    let live = tone || held(a) is .Some
+    let whole = f.whole.value(a.now)
+    let front = f.color.value(a.now)
+    let dim = f.dim.value(a.now)
+    v.stack("figure", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: g.cx - cx, top: g.cy - cy } }) { mut v =>
+        v.canvas("rim", size) { mut c, _ => rim(mut c, a, k, p, live, whole) }
+        v.decorative()
+        if p.lock > 0.01 {
+            let ink = blend(k.bg, k.signal, p.lock * mix(1.0, 0.55, dim))
+            let petal = p.timbre.simplified().petal(std.num.min(MOST, 252 / p.n))
+            for half in 0..2u64 {
+                v.canvas("core${half}", size) { mut c, _ => flood(mut c, cx, cy, p.n, half, 2, p.u * mix(60.0, 92.0, p.lock), p.u * 9.0, p.phase, petal, ink) }
+                v.decorative()
+            }
+        }
+        if live && !tone && p.lock < 0.99 && p.blur > 0.02 {
+            v.canvas("crests", size) { mut c, _ => crests(mut c, a, k, p, dim) }
+            v.decorative()
+        }
+        for i in 0..TURNS {
+            let j = TURNS - 1 - i
+            v.canvas("${j}", size) { mut c, _ => ring(mut c, a, k, p, j, front, dim, whole) }
+            v.decorative()
+        }
+        if whole > 0.01 { assembly(mut v, a, k, size, p.u, whole) }
+    }
+}
+
+priv fn ring(mut c: ui.canvas.Ctx, a: App, k: Look, p: Pose, j: u64, front: f32, dim: f32, whole: f32) {
+    let near = nearness(j)
+    let reach = p.reach(j)
+    let tone = a.tuner.tone is .Some
+    if reach < 0.2 * p.u {
+        let ink = blend(k.edge, k.bg, whole)
+        if whole > 0.98 { return }
+        let blocked = a.tuner.mic is .Denied | .Missing | .Failed(_)
+        let stir = if a.tuner.mic == .Live && !a.reduced && !tone { p.u * 7.0 * unit(a.figure.input * 9.0) } else { 0.0 }
+        if stir > 0.12 {
+            tremble(mut c, p, j, stir, a.now - j.to_f64() * 0.05, plain(1.0, blend(ink, k.faint, unit(stir))))
+        } else if blocked {
+            arc(mut c, p.cx, p.cy, p.base(j), 0.0, 1.0, ui.canvas.StrokeStyle { width: 1.0, ink: k.faint, dash_period: 8.0, dash_duty: 0.25, caps: ui.CAP_DASH })
+        } else { arc(mut c, p.cx, p.cy, p.base(j), 0.0, 1.0, plain(1.0, ink)) }
+        return
+    }
+    let warm = smooth((front * (TURNS + 4).to_f32() - j.to_f32()) / 4.0)
+    let lit = blend(k.ink, if j == 0 && k.dark { k.bright } else { k.signal }, warm)
+    let depth = mix(0.32, 1.0, std.f32.pow(near, 1.1))
+    let loud = mix(0.55, 1.0, std.f32.sqrt(unit(p.levels[j] * 1.6)))
+    let shade = mix(depth, std.f32.max(depth, 0.7), p.lock) * mix(loud, 0.5, dim)
+    let petal = p.timbre.petal(detail(j, p.u * 272.0), p.blur)
+    let base = p.base(j)
+    let turn = p.angle(j)
+    if k.dark && j < 3 && warm > 0.02 && dim < 0.98 {
+        let glow = warm * (1.0 - dim) * (1.0 - j.to_f32() * 0.25)
+        bloom(mut c, p.cx, p.cy, p.n, base, reach, turn, petal, plain(8.0 * p.u, k.glow(k.signal, 0.1 * glow)))
+    }
+    bloom(mut c, p.cx, p.cy, p.n, base, reach, turn, petal, plain(mix(1.1, 2.3, near) * std.f32.max(p.u, 0.8), blend(k.bg, lit, shade)))
+}
+
+priv fn tremble(mut c: ui.canvas.Ctx, p: Pose, j: u64, stir: f32, now: f64, st: ui.canvas.StrokeStyle) {
+    let count: u64 = 90
+    let t = (now % 1000.0).to_f32()
+    let at: [ui.canvas.Pt; 90] = [ui.canvas.Pt { x: 0.0, y: 0.0 }; 90]
+    let base = p.base(j)
+    for i in 0..count {
+        let turn = i.to_f32() / count.to_f32()
+        let x = turn * std.f32.TAU
+        let y = 0.45 * std.f32.sin(7.0 * x + t * 5.1) + 0.33 * std.f32.sin(11.0 * x - t * 7.3) + 0.22 * std.f32.sin(17.0 * x + t * 9.7)
+        at[i] = spot(p.cx, p.cy, base + stir * y, turn)
+    }
+    for i in 0..count {
+        let here = at[i]
+        c.quad_bezier(ui.canvas.Pt.mid(at[(i + count - 1) % count], here), here, ui.canvas.Pt.mid(here, at[(i + 1) % count]), st)
+    }
+}
+
+priv fn crests(mut c: ui.canvas.Ctx, a: App, k: Look, p: Pose, dim: f32) {
+    let last: u64 = 0
+    for j in 0..TURNS { if p.levels[j] >= 0.02 { last = j } else { break } }
+    let seen = (1.0 - p.lock) * p.blur * p.blur * mix(1.0, 0.55, dim) * (1.0 - smooth(a.figure.color.value(a.now) * 1.2))
+    if last == 0 || seen < 0.02 { return }
+    for q in 0..p.n {
+        let turn = q.to_f32() / p.n.to_f32()
+        for i in 0..last {
+            let j = last - 1 - i
+            let near = nearness(j)
+            let from = spot(p.cx, p.cy, p.base(j + 1) + p.reach(j + 1), turn + p.angle(j + 1))
+            let tuck = if j == 0 { 3.0 * p.u } else { 0.0 }
+            let to = spot(p.cx, p.cy, p.base(j) + p.reach(j) - tuck, turn + p.angle(j))
+            c.line(from, to, ui.canvas.StrokeStyle { width: mix(1.5, 5.0, near) * std.f32.max(p.u, 0.75), ink: blend(k.bg, k.ink, mix(0.22, 0.62, near) * seen), caps: ui.CAP_ROUND })
+        }
+    }
+}
+
+priv fn rim(mut c: ui.canvas.Ctx, a: App, k: Look, p: Pose, live: bool, whole: f32) {
+    let (cx, cy) = (p.cx, p.cy)
+    let r = p.u * 272.0
+    let heavy = std.f32.max(p.u, 0.8)
+    let tone = a.tuner.tone is .Some
+    arc(mut c, cx, cy, r, 0.0, 1.0, plain(1.0, blend(if live { k.edge } else { k.faint }, k.signal, whole)))
+    let notch = if live && p.lock < 0.5 { r - 10.0 * p.u } else { r }
+    c.line(ui.canvas.Pt { x: cx, y: cy - notch }, ui.canvas.Pt { x: cx, y: cy - r - 26.0 * p.u }, plain(3.0 * heavy, if live || whole > 0.5 { k.ink } else { k.faint }))
+    if whole > 0.01 { arc(mut c, cx, cy, r, 0.0, unit(whole), plain(4.0 * heavy, k.signal)) }
+    if !live { return }
+    if tone {
+        arc(mut c, cx, cy, r, 0.0, 1.0, plain(2.0, k.ink))
+        return
+    }
+    let .Some(h) = held(a) else { return }
+    let dim = a.figure.dim.value(a.now)
+    let warm = smooth(a.figure.color.value(a.now) * 5.0)
+    let ink = blend(k.bg, blend(k.ink, k.signal, warm), mix(1.0, 0.5, dim))
+    let error = bend(h.cents) * (1.0 - p.lock)
+    let width = mix(4.0, 7.0, p.lock) * heavy
+    let end = if error < 0.0 { 1.0 + error } else { 1.0 }
+    if k.dark && warm > 0.02 {
+        for (extra, alpha) in [(14.0f32, 0.035f32), (8.0, 0.06), (3.0, 0.12)] {
+            arc(mut c, cx, cy, r, 0.0, end, plain(width + extra * p.u, k.glow(k.signal, alpha * warm * (1.0 - dim))))
+        }
+    }
+    arc(mut c, cx, cy, r, 0.0, end, plain(width, ink))
+    if error < -0.004 { c.line(spot(cx, cy, r - 10.0 * p.u, end), spot(cx, cy, r + 10.0 * p.u, end), plain(width, ink)) }
+    if error > 0.004 { arc(mut c, cx, cy, r + 10.0 * p.u, 0.0, error, plain(width * 1.6, ink)) }
+}
+
+priv fn assembly(mut v: ui.View<Msg>, a: App, k: Look, size: ui.Size, u: f32, whole: f32) {
+    let strings: view Vec<tuner.Note> = a.tuner.settings.strings
+    let count = strings.len()
+    let last = std.f32.max((count - 1).to_f32(), 1.0)
+    let gap = 146.0 / last
+    for i in 0..count {
+        let arrived = smooth(whole * (1.0 + 0.14 * last) - 0.14 * i.to_f32())
+        if arrived <= 0.01 { continue }
+        let timbre = if i < a.portraits.len() && a.portraits[i] is .Some(t) { t } else { STRUCK }
+        let n = petals(strings[i])
+        let base = u * (212.0 - gap * i.to_f32()) * mix(0.9, 1.0, arrived)
+        let under = blend(k.bg, k.signal, if i == 0 { 0.0 } else { depth(i - 1, last) })
+        let ink = blend(under, blend(k.bg, k.signal, depth(i, last)), arrived)
+        let petal = timbre.simplified().petal(std.num.min(MOST, 252 / n))
+        for half in 0..2u64 {
+            v.canvas("string${i}-${half}", size) { mut c, _ => flood(mut c, size.w / 2.0, size.h / 2.0, n, half, 2, base, u * std.f32.min(gap * 0.44, 24.0) * arrived, 0.0, petal, ink) }
+            v.decorative()
+        }
+    }
+}
+
+priv fn depth(i: u64, last: f32) -> f32 { mix(0.14, 1.0, std.f32.pow(i.to_f32() / last, 1.25)) }

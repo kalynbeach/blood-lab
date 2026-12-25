@@ -1,0 +1,110 @@
+namespace panel
+
+const PIXEL: u8 = ui.FACE_USER
+
+fn face(size: f32, weight: u8 = ui.FACE_REGULAR, align: ui.TextAlign = .Left) -> ui.Font { ui.Font.aligned(size, weight, align) }
+
+fn pad(x: f32, y: f32) -> ui.Box { ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } } }
+
+fn write(mut v: ui.View<Msg>, text: str, r: ui.Rect, font: ui.Font, color: ui.Color) {
+    let _ = v.paint_text(text, ui.PaintText { at: r, color, font, trim_cap: true })
+}
+
+fn fill(mut v: ui.View<Msg>, r: ui.Rect, color: ui.Color) { let _ = v.paint_rect(ui.PaintRect { at: r, fill: color }) }
+
+fn outline(mut v: ui.View<Msg>, r: ui.Rect, color: ui.Color, width: f32 = 1.0) {
+    let _ = v.paint_rect(ui.PaintRect { at: r, fill: ui.Color.clear(), border_w: width, border_color: color })
+}
+
+fn hidden(mut v: ui.View<Msg>, key: str, text: str, w: f32, h: f32) {
+    v.text_box(key, text, .Fixed(w), .Fixed(h), v.style(ui.Style { color: .Some(ui.Color.clear()), text_trim: .Cap, skip_text_measure: true }))
+}
+
+fn mono_width(text: str, size: f32) -> f32 {
+    let count: u64 = 0
+    for _ in text.chars() { count += 1 }
+    count.to_f32() * size * 7.0 / 11.0
+}
+
+priv const SHARP: [u8; 7] = [0b01010, 0b01010, 0b11111, 0b01010, 0b11111, 0b01010, 0b01010]
+priv const FLAT: [u8; 7] = [0b10000, 0b10000, 0b10110, 0b11001, 0b10001, 0b10010, 0b11100]
+
+priv fn pixels(mut v: ui.View<Msg>, rows: [u8; 7], x: f32, y: f32, dot: f32, ink: ui.Color) {
+    for r in 0..7u64 {
+        let c: u64 = 0
+        while c < 5 {
+            let start = c
+            while c < 5 && ((rows[r].to_u64() >> (4 - c)) & 1) == 1 { c += 1 }
+            if c > start { fill(mut v, ui.Rect.new(x + start.to_f32() * dot, y + r.to_f32() * dot, (c - start).to_f32() * dot, dot), ink) }
+            c += 1
+        }
+    }
+}
+
+fn mono(mut v: ui.View<Msg>, text: str, x: f32, y: f32, h: f32, size: f32, ink: ui.Color) {
+    let step = size * 7.0 / 11.0
+    let dot = size / 11.0
+    let left = x
+    let run = ""
+    let from = x
+    for ch in text.chars() {
+        let sharp = ch == '♯'
+        if sharp || ch == '♭' {
+            if !run.is_empty() { write(mut v, run, ui.Rect.new(from, y, left - from + step, h), face(size, PIXEL), ink) }
+            pixels(mut v, if sharp { SHARP } else { FLAT }, left + dot, y + h / 2.0 - dot * 3.5, dot, ink)
+            run = ""
+            from = left + step
+        } else { run.push_char(ch) }
+        left += step
+    }
+    if !run.is_empty() { write(mut v, run, ui.Rect.new(from, y, left - from + step, h), face(size, PIXEL), ink) }
+}
+
+fn mono_right(mut v: ui.View<Msg>, text: str, right: f32, y: f32, h: f32, size: f32, ink: ui.Color) {
+    mono(mut v, text, right - mono_width(text, size), y, h, size, ink)
+}
+
+fn mono_center(mut v: ui.View<Msg>, text: str, middle: f32, y: f32, h: f32, size: f32, ink: ui.Color) {
+    mono(mut v, text, std.f32.round(middle - mono_width(text, size) / 2.0), y, h, size, ink)
+}
+
+fn digits(mut v: ui.View<Msg>, text: str, blank: (u64, u64), x: f32, y: f32, h: f32, size: f32, ink: ui.Color, faint: ui.Color) {
+    let step = size * 7.0 / 11.0
+    let i: u64 = 0
+    for ch in text.chars() {
+        if ch != ' ' { let one = ""; one.push_char(ch); write(mut v, one, ui.Rect.new(x + i.to_f32() * step, y, step * 1.5, h), face(size, PIXEL), if i >= blank.0 && i < blank.1 { faint } else { ink }) }
+        i += 1
+    }
+}
+
+fn accidental(mut c: ui.canvas.Ctx, flat: bool, x: f32, y: f32, h: f32, ink: ui.Color) {
+    let thin = ui.canvas.StrokeStyle { width: h * 0.095, ink }
+    let bold = ui.canvas.StrokeStyle { width: h * 0.15, ink }
+    if flat {
+        let left = x + h * 0.06
+        let (top, low) = (y, y + h)
+        c.line(ui.canvas.Pt { x: left, y: top }, ui.canvas.Pt { x: left, y: low }, thin)
+        let a = ui.canvas.Pt { x: left, y: low - h * 0.40 }
+        c.cubic_bezier(a, ui.canvas.Pt { x: left + h * 0.22, y: low - h * 0.62 }, ui.canvas.Pt { x: left + h * 0.66, y: low - h * 0.36 }, ui.canvas.Pt { x: left, y: low - h * 0.04 }, ui.canvas.StrokeStyle { width: h * 0.115, ink, caps: ui.CAP_ROUND })
+        return
+    }
+    let w = h * 0.62
+    for k in [0.3f32, 0.7] {
+        let at = x + w * k
+        let shift = (0.5 - k) * h * 0.16
+        c.line(ui.canvas.Pt { x: at, y: y + shift }, ui.canvas.Pt { x: at, y: y + h + shift }, thin)
+    }
+    for k in [0.33f32, 0.67] {
+        let at = y + h * k
+        c.line(ui.canvas.Pt { x, y: at + h * 0.08 }, ui.canvas.Pt { x: x + w, y: at - h * 0.08 }, bold)
+    }
+}
+
+fn fixed(x: f64, places: u64) -> str {
+    let scale: f64 = if places == 1 { 10.0 } else { 100.0 }
+    let n = (x.abs() * scale).round().to_u64()
+    let unit = scale.to_u64()
+    let rest = n % unit
+    let gap = if places == 2 && rest < 10 { "0" } else { "" }
+    "${n / unit}.$gap$rest"
+}

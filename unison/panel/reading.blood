@@ -1,0 +1,214 @@
+namespace panel
+
+const FAR_CENTS: f64 = 600.0
+priv const SHOW_EVERY: f64 = 0.11
+priv const SPEAK_EVERY: f64 = 2.0
+
+struct Shown {
+    hold: Option<tuner.Hold> = .None
+    at: f64 = -10.0
+    spoken: str = ""
+    spoke: f64 = -10.0
+}
+
+fn Shown.refresh(mut s: Shown, m: tuner.Model, now: f64) {
+    let next = heard(m)
+    let urgent = match (s.hold, next) {
+        (.Some(a), .Some(b)) => a.target != b.target || word(a) != word(b)
+        (.None, .None) => false
+        _ => true
+    }
+    if urgent || now - s.at >= SHOW_EVERY || now < s.at {
+        s.hold = next
+        s.at = now
+    }
+    let text = speech(m, s.hold)
+    if text == s.spoken { return }
+    let now_true = s.hold is .Some(h) && tuner.is_true(h)
+    if now_true || m.mic != .Live || m.tone is .Some || now - s.spoke >= SPEAK_EVERY {
+        s.spoken = text
+        s.spoke = now
+    }
+}
+
+fn word(h: tuner.Hold) -> str {
+    if tuner.is_true(h) { "In tune" }
+    else if h.cents <= -FAR_CENTS { "Tune up" }
+    else if h.cents >= FAR_CENTS { "Tune down" }
+    else if h.true_since_ms is .Some { "Hold" }
+    else if h.cents < 0.0 { "Flat" } else { "Sharp" }
+}
+
+priv fn loud(n: tuner.Note, s: tuner.Spelling) -> str { "${n.name(s).replace("♯", " sharp").replace("♭", " flat")} ${n.octave()}" }
+
+priv fn speech(m: tuner.Model, hold: Option<tuner.Hold>) -> str {
+    if m.tone is .Some(t) { return "Playing ${loud(t.note, m.settings.spelling)}" }
+    match m.mic {
+        .Off => return "Microphone off"
+        .Asking => return "Waiting for the microphone"
+        .Denied => return "Microphone blocked"
+        .Missing => return "No microphone"
+        .Failed(_) => return "Microphone stopped"
+        .Live => {}
+    }
+    let .Some(h) = hold else { return if tuner.all_tuned(m) { "All in tune" } else { "Listening" } }
+    let note = loud(h.target.note, m.settings.spelling)
+    if tuner.is_true(h) { return "$note, in tune" }
+    if h.cents.abs() >= FAR_CENTS { return "$note, a long way, ${if h.cents < 0.0 { "tune up" } else { "tune down" }}" }
+    if h.true_since_ms is .Some { return "$note, hold" }
+    "$note, ${h.cents.abs().round().to_u64()} cents ${if h.cents < 0.0 { "flat" } else { "sharp" }}"
+}
+
+priv struct Talk { word: str, say: str, act: Option<(str, Msg)> = .None }
+
+priv fn talk(a: App) -> Talk {
+    let web = a.platform == .Web
+    if complete(a) {
+        let n = a.tuner.settings.strings.len()
+        let count = match n { 4 => "Four", 5 => "Five", 6 => "Six", 7 => "Seven", _ => "All" }
+        return Talk { word: "All in tune", say: "$count strings, drawn as they sounded.", act: .Some(("Start again", .Tuner(.Fresh))) }
+    }
+    match a.tuner.mic {
+        .Off => Talk { word: "Microphone off", say: "Unison listens on this device and keeps nothing." }
+        .Asking => Talk { word: "Allow microphone", say: if web { "Your browser is asking for permission." } else { "Your Mac is asking for permission." } }
+        .Denied => if web {
+            Talk { word: "Microphone blocked", say: "Allow it for this page in your browser, then listen again. Reference tones still work." }
+        } else {
+            Talk { word: "Microphone blocked", say: "Allow Unison in System Settings, under Privacy, then Microphone. Reference tones still work.", act: .Some(("Open System Settings", .Tuner(.Privacy))) }
+        }
+        .Missing => Talk { word: "No microphone", say: "Connect one, then listen again. Reference tones still work." }
+        .Failed(_) => Talk { word: "Microphone stopped", say: "Listen again to restart it. Reference tones still work." }
+        .Live => match a.tuner.aim {
+            .Auto => Talk { word: "Play a string", say: "Listening for the nearest one." }
+            .String(_) => Talk { word: "Play ${spell(a, current(a))}", say: "Listening for this string only." }
+            .Chromatic => Talk { word: "Play a note", say: "Listening for the nearest semitone." }
+        }
+    }
+}
+
+fn reading(mut v: ui.View<Msg>, a: App, k: Look, l: Layout) {
+    let r = l.read
+    v.col("read", pad(r.x, r.y)) { mut v =>
+        if a.tuner.tone is .Some(t) { meter(mut v, a, k, l, "Playing ${spell(a, t.note)}", .None, t.hz, k.ink); return }
+        if a.shown.hold is .Some(h) && held(a) is .Some {
+            let fading = a.tuner.meter is .Fading(_)
+            meter(mut v, a, k, l, word(h), .Some(h), h.target.hz, if fading { k.muted } else { k.ink })
+            return
+        }
+        let t = talk(a)
+        let line = l.word * 1.25
+        v.col("talk", ui.Box { w: .Fixed(r.w), h: .Hug, gap: if l.small { 4.0 } else { 8.0 } }) { mut v =>
+            v.text_box("word", t.word, .Fixed(r.w), .Hug, v.style(ui.Style { color: .Some(k.ink), font: face(std.f32.min(l.word, r.w / 10.0), ui.FACE_SEMIBOLD) }))
+            v.text_box("say", t.say, .Fixed(std.f32.min(r.w, if l.small { r.w } else { 264.0 })), .Hug, v.style(ui.Style { color: .Some(k.muted), font: face(if l.small { 14.0 } else { 15.0 }) }))
+            if t.act is .Some((label, msg)) {
+                v.col("act", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: if l.small { 4.0 } else { 8.0 } } }) { mut v => key(mut v, k, "do", label, label, .Hug, l.press, .Plain, msg.clone()) }
+            }
+        }
+    }
+}
+
+priv fn hz_text(hz: f64, cells: u64) -> (str, u64) {
+    let text = fixed(hz, 2)
+    let lead = if text.len() < cells { cells - text.len() } else { 0 }
+    let out = ""
+    for _ in 0..lead { out.push("0") }
+    out.push(text)
+    (out, lead)
+}
+
+priv fn meter(mut v: ui.View<Msg>, a: App, k: Look, l: Layout, title: str, hold: Option<tuner.Hold>, target: f64, ink: ui.Color) {
+    let r = l.read
+    let narrow = l.small && r.w < 340.0
+    let faint = blend(k.bg, k.faint, 0.6)
+    let line = l.word * 1.25
+    let top = line + 4.0
+    let low = top + l.big + 14.0
+    let height = if l.small { top + l.big } else { low + 60.0 }
+    v.stack("meter", ui.Box.fixed(r.w, height)) { mut v =>
+        write(mut v, title, ui.Rect.new(0.0, 0.0, r.w, line), face(l.word, ui.FACE_SEMIBOLD), ink)
+        let cells: u64 = if target >= 700.0 { 7 } else { 6 }
+        let (goal, goal_lead) = hz_text(target, cells)
+        let step: f32 = 14.0
+        let label = cells.to_f32() * step + 16.0
+        let (hx, hy, ty): (f32, f32, f32) = if l.small { (r.w - label - 63.0, top + l.big / 2.0 - 28.0, top + l.big / 2.0) } else { (0.0, low, low + 32.0) }
+        if hold is .Some(h) {
+            if h.cents.abs() < FAR_CENTS {
+                let size: f32 = if narrow { 44.0 } else { l.big }
+                let cell = size * 7.0 / 11.0
+                let (text, lead) = cents_text(h.cents)
+                digits(mut v, text, lead, -size / 16.0, top + (l.big - size) / 2.0, size, size, ink, faint)
+                if !narrow { write(mut v, "cents", ui.Rect.new(cell * 5.0 + 6.0, top + size * 0.82 - 8.0, 60.0, 16.0), face(11.0, PIXEL), k.muted) }
+            } else {
+                let what = if h.target.string is .Some && narrow { "Is it ${spell(a, h.target.note)}?" } else if h.target.string is .Some { "Check the string is ${spell(a, h.target.note)}." } else { "" }
+                write(mut v, "A long way.", ui.Rect.new(0.0, top, r.w, 22.0), face(15.0), k.muted)
+                write(mut v, what, ui.Rect.new(0.0, top + 22.0, r.w, 22.0), face(15.0), k.muted)
+            }
+            let (text, lead) = hz_text(h.hz, cells)
+            digits(mut v, text, (0, lead), hx, hy, 28.0, 22.0, ink, faint)
+            write(mut v, "Hz heard", ui.Rect.new(hx + label, hy + 2.0, 72.0, 28.0), face(11.0, PIXEL), k.muted)
+            digits(mut v, goal, (0, goal_lead), hx, ty, 28.0, 22.0, ink, faint)
+            write(mut v, "Hz target", ui.Rect.new(hx + label, ty + 2.0, 72.0, 28.0), face(11.0, PIXEL), k.muted)
+        } else {
+            digits(mut v, goal, (0, goal_lead), 0.0, top + 4.0, 28.0, 22.0, ink, faint)
+            write(mut v, "Hz", ui.Rect.new(label, top + 6.0, 60.0, 28.0), face(11.0, PIXEL), k.muted)
+            write(mut v, "Match the string to it by ear.", ui.Rect.new(0.0, top + 38.0, r.w, 22.0), face(if l.small { 14.0 } else { 15.0 }), k.muted)
+        }
+        hidden(mut v, "spoken", a.shown.spoken, r.w, height)
+    }
+}
+
+fn cents_text(cents: f64) -> (str, (u64, u64)) {
+    let size = cents.abs()
+    let sign = if size < 0.05 { " " } else if cents < 0.0 { "−" } else { "+" }
+    if size >= 99.95 { return ("$sign${size.round().to_u64()}", (0, 0)) }
+    let text = fixed(size, 1)
+    if size < 9.95 { ("${sign}0$text", (1, 2)) } else { ("$sign$text", (0, 0)) }
+}
+
+fn hub(mut v: ui.View<Msg>, a: App, k: Look, l: Layout) {
+    let (cx, cy, r) = (l.figure.cx, l.figure.cy, l.figure.r)
+    let u = r / 272.0
+    let tone = a.tuner.tone is .Some
+    let lock = if tone { 0.0 } else { unit(a.figure.lock.value(a.now)) }
+    let shown: Option<tuner.Note> = if tone { .Some(current(a)) } else if held(a) is .Some(h) { .Some(h.target.note) } else { .None }
+    if shown is .Some(n) {
+        let dim = a.figure.dim.value(a.now)
+        letter(mut v, a, cx, cy, u, n, if lock > 0.5 { k.bg } else { blend(k.ink, k.muted, dim) })
+        return
+    }
+    if a.tuner.mic == .Live {
+        if a.tuner.aim is .String(_) { letter(mut v, a, cx, cy, u, current(a), k.faint) }
+        return
+    }
+    let asking = a.tuner.mic == .Asking
+    let (w, h): (f32, f32) = if l.small { (88.0, 44.0) } else { (104.0, 44.0) }
+    v.col("hub", pad(cx - w / 2.0, cy - h / 2.0)) { mut v =>
+        key(mut v, k, "listen", if asking { "Waiting" } else { "Listen" }, if asking { "Waiting for the microphone" } else { "Listen" }, .Fixed(w), h, if asking { .Off } else { .Main }, .Power, 8.0, face(15.0, ui.FACE_SEMIBOLD, .Center))
+    }
+}
+
+priv fn advance(name: str) -> f32 {
+    match name.byte(0) { 'A' => 0.69, 'B' => 0.66, 'C' => 0.72, 'D' => 0.72, 'E' => 0.59, 'F' => 0.57, _ => 0.745 }
+}
+
+priv fn letter(mut v: ui.View<Msg>, a: App, cx: f32, cy: f32, u: f32, n: tuner.Note, ink: ui.Color) {
+    let size = 122.0 * u
+    let name = n.name(a.tuner.settings.spelling)
+    let mark = name.len() > 1
+    let wide = advance(name) * size
+    let box: f32 = 200.0 * u
+    let left = box / 2.0 - wide / 2.0 - (if mark { size * 0.1 } else { 0.0 })
+    v.stack("note", pad(cx - box / 2.0, cy - box / 2.0)) { mut v =>
+        v.stack("text", ui.Box.fixed(box, box)) { mut v =>
+            write(mut v, name[0..1], ui.Rect.new(left, 0.0, size * 1.2, box), face(size, ui.FACE_SEMIBOLD), ink)
+            let small = std.f32.max(11.0, std.f32.round(size * 0.235 / 11.0) * 11.0)
+            let base = box / 2.0 + size * 0.355
+            write(mut v, "${n.octave()}", ui.Rect.new(left + wide + size * 0.03, base + size * 0.03 - small * 0.32 - small, small, small * 2.0), face(small, PIXEL), ink)
+            if mark {
+                v.canvas("accidental", ui.Size { w: box, h: box }) { mut c, _ => accidental(mut c, name.contains("♭"), left + wide + size * 0.05, box / 2.0 - size * 0.37, size * 0.34, ink) }
+                v.decorative()
+            }
+        }
+    }
+    v.decorative()
+}

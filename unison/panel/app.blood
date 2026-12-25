@@ -1,0 +1,113 @@
+namespace panel
+
+@derive(Copy, Eq)
+pub enum Platform { Mac, Web }
+
+@derive(Copy, Eq)
+pub enum Sheet { Tunings, Settings }
+
+pub struct App {
+    pub tuner: tuner.Model
+    pub platform: Platform
+    pub now: f64 = 0.0
+    pub w: f32 = WIDTH
+    pub h: f32 = HEIGHT
+    pub safe: ui.Insets = ui.Insets.zero()
+    pub dark: bool = true
+    pub reduced: bool = false
+    priv ear: pitch.Listener = pitch.Listener.new(48000)
+    figure: Figure = Figure {}
+    shown: Shown = Shown {}
+    portraits: Vec<Option<Timbre>> = []
+    last: Option<tuner.Note> = .None
+    sheet: Option<Sheet> = .None
+    session: Session = Session {}
+}
+
+pub const WIDTH: f32 = 960.0
+pub const HEIGHT: f32 = 640.0
+
+pub enum Msg {
+    Tuner(tuner.Msg)
+    Hold(u64)
+    Any
+    Tone
+    Power
+    Open(Sheet)
+    Close
+    Tune(u64)
+    Reach(Spot)
+}
+
+pub fn open(platform: Platform) -> App { App { platform, tuner: tuner.start() } }
+
+pub fn install(mut a: App, move settings: tuner.Settings) {
+    a.tuner = tuner.resume(move settings)
+    a.portraits = []
+}
+
+pub fn tune_in(mut a: App, rate: u32) { a.ear = pitch.Listener.new(rate) }
+
+pub fn hear(mut a: App, interleaved: [f32], channels: u64, mut out: Vec<tuner.Cmd>) {
+    a.ear.feed(interleaved, channels)
+    let reading = a.ear.reading()
+    report(mut a, reading, mut out)
+    a.ear.aim(tuner.aim_hz(a.tuner))
+    let strobe = a.ear.strobe()
+    let level = a.ear.level()
+    follow(mut a, strobe, level)
+}
+
+fn report(mut a: App, reading: Option<pitch.Reading>, mut out: Vec<tuner.Cmd>) {
+    tuner.on(mut a.tuner, .Host(.Clock((a.now * 1000.0).to_u64())), mut out)
+    tuner.on(mut a.tuner, .Host(.Heard(reading)), mut out)
+}
+
+fn follow(mut a: App, strobe: Option<pitch.Strobe>, level: f32) {
+    a.figure.advance(a.tuner, strobe, level, a.now, a.reduced)
+    settle(mut a)
+}
+
+fn settle(mut a: App) {
+    if held(a) is .Some(h) { a.last = .Some(h.target.note) }
+    a.figure.aim(a.tuner, a.now, a.reduced)
+    a.shown.refresh(a.tuner, a.now)
+    let count = a.tuner.tuned.len()
+    if a.portraits.len() != count { a.portraits = Vec.filled(count, .None) }
+    for i in 0..count {
+        if !a.tuner.tuned[i] { a.portraits[i] = .None }
+        else if a.portraits[i].is_none() { a.portraits[i] = .Some(a.figure.timbre) }
+    }
+}
+
+pub fn moving(a: App) -> bool { a.tuner.mic == .Live || a.tuner.tone is .Some || a.figure.moving(a.now) }
+
+pub fn spoken(a: App) -> str { a.shown.spoken.clone() }
+
+fn heard(m: tuner.Model) -> Option<tuner.Hold> {
+    match m.meter { .Waiting => .None, .Live(h) => .Some(h), .Fading(h) => .Some(h) }
+}
+
+fn held(a: App) -> Option<tuner.Hold> { heard(a.tuner) }
+
+fn complete(a: App) -> bool {
+    a.tuner.mic == .Live && a.tuner.meter is .Waiting && a.tuner.tone.is_none() && a.tuner.aim != tuner.Aim.Chromatic && tuner.all_tuned(a.tuner)
+}
+
+fn current(a: App) -> tuner.Note {
+    if a.tuner.tone is .Some(t) { return t.note }
+    let strings: view Vec<tuner.Note> = a.tuner.settings.strings
+    match a.tuner.aim {
+        .String(i) => if i < strings.len() { return strings[i] }
+        .Chromatic => return a.last ?? tuner.Note { midi: 69 }
+        .Auto => {}
+    }
+    if a.last is .Some(n) && strings.contains(n) { return n }
+    if strings.is_empty() { tuner.Note { midi: 69 } } else { strings[0] }
+}
+
+fn spell(a: App, n: tuner.Note) -> str { "${n.name(a.tuner.settings.spelling)}${n.octave()}" }
+
+fn spelled(a: App, n: tuner.Note) -> str {
+    n.name(a.tuner.settings.spelling).replace("♯", " sharp").replace("♭", " flat")
+}
