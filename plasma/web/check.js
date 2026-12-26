@@ -191,8 +191,16 @@ try {
     })()`)
   }
   async function idle() {
-    await Bun.sleep(1500)
-    const count = await run('framesDrawn')
+    const deadline = performance.now() + 1500
+    let count = await run('framesDrawn')
+    while (performance.now() + 350 < deadline) {
+      await Bun.sleep(350)
+      const next = await run('framesDrawn')
+      if (next === count) return
+      count = next
+    }
+    await Bun.sleep(Math.max(0, deadline - performance.now()))
+    count = await run('framesDrawn')
     await Bun.sleep(350)
     assert.equal(await run('framesDrawn'), count, 'idle frames')
   }
