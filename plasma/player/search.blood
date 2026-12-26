@@ -58,7 +58,7 @@ priv fn search_terms(input: str) -> Vec<str> {
     fold_text(s).split_whitespace()
 }
 
-priv fn matches_terms(text: str, terms: Vec<str>) -> bool {
+priv fn matches_terms(text: str, terms: [str]) -> bool {
     for term in terms {
         if !text.contains(term) { return false }
     }
@@ -71,12 +71,20 @@ priv fn selected(values: Vec<str>, value: str, empty: str) -> bool {
     values.contains(value)
 }
 
-priv fn filter_rows(m: Model, source: Source, f: Filter, ordered: bool) -> Vec<Row> {
-    let result = if ordered { m.library.artist_order.map { i => Row { at: i } } } else { source_rows(m, source) }
-    let terms = search_terms(f.search)
+priv fn matched(m: Model, source: Source, terms: Vec<str>) -> Vec<Row> {
+    let result = source_rows(m, source)
     if !terms.is_empty() {
         result.retain { r => matches_terms(m.library.keys[r.at].text, terms) }
     }
+    result
+}
+
+priv fn artist_rows(lib: Library, mut result: Vec<Row>, hits: Vec<bool>) {
+    result.clear()
+    for i in lib.artist_order { if hits[i] { result.push(Row { at: i }) } }
+}
+
+priv fn select_rows(m: Model, source: Source, mut result: Vec<Row>, f: Filter, sort: Sort) {
     if !f.genres.is_empty() || !f.artists.is_empty() || !f.albums.is_empty() {
         result.retain { r =>
             let tag = tags(m.library.tracks[r.at])
@@ -85,7 +93,19 @@ priv fn filter_rows(m: Model, source: Source, f: Filter, ordered: bool) -> Vec<R
                 && selected(f.albums, tag.album, "Untitled Album")
         }
     }
-    result
+    if result.is_empty() { return }
+    if !indexed_order(m, source, sort) { sort_rows(m.library, mut result, sort) }
+    else if result.len() == m.library.tracks.len() {
+        for i in 0..result.len() { result[i].at = m.library.artist_order[i] }
+    } else {
+        let hits = m.library.keys.map { _ => false }
+        for r in result { hits[r.at] = true }
+        artist_rows(m.library, mut result, hits)
+    }
+}
+
+priv fn indexed_order(m: Model, source: Source, sort: Sort) -> bool {
+    source == .Music && sort == Sort {} && m.library.artist_order.len() == m.library.tracks.len()
 }
 
 pub fn rows(m: Model, source: Source, filter: Filter, sort: Sort) -> Vec<Item> {
@@ -94,31 +114,44 @@ pub fn rows(m: Model, source: Source, filter: Filter, sort: Sort) -> Vec<Item> {
         reindex(mut indexed.library)
         return rows(indexed, source, filter, sort)
     }
-    let ordered = source == .Music && sort == Sort {} && m.library.artist_order.len() == m.library.tracks.len()
-    let result = filter_rows(m, source, filter, ordered)
-    if !ordered { sort_rows(m.library, mut result, sort) }
+    let result = matched(m, source, search_terms(filter.search))
+    select_rows(m, source, mut result, filter, sort)
     result.map { r => Item { track: m.library.tracks[r.at].id, entry: r.entry } }
 }
 
-priv fn choices(values: Set<str>, empty: str, articles: bool) -> Vec<str> {
-    let names: Vec<str> = []
-    let keys: Vec<str> = []
-    let order: Vec<u64> = []
-    for v in values.items_view() {
-        if !v.is_empty() {
-            order.push(names.len())
-            names.push(v.clone())
-            keys.push(sort_key(v, articles))
-        }
+priv fn choices(values: Map<str, str>, empty: str) -> Vec<str> {
+    let names: Vec<(str, str)> = []
+    values.for_each { name, key =>
+        if !name.is_empty() { names.push((key.clone(), name.clone())) }
     }
-    order.sort_by { a, b => keys[a].cmp(keys[b]).then_with() { names[a].cmp(names[b]) } }
-    let sorted = order.map { i => names[i].clone() }
+    names.sort_by { a, b => a.0.cmp(b.0).then_with() { a.1.cmp(b.1) } }
+    let sorted = names.map { pair => pair.1.clone() }
     if values.contains("") { sorted.push(empty.clone()) }
     sorted
 }
 
-priv fn add_choice(mut set: Set<str>, value: str) {
-    if !set.contains(value) { let _ = set.insert(value.clone()) }
+priv fn add_choice(mut values: Map<str, str>, name: str, key: str) {
+    if !values.contains(name) { values.insert(name.clone(), key.clone()) }
+}
+
+priv fn options(m: Model, result: Vec<Row>, filter: Filter) -> Browser {
+    let genres: Map<str, str> = Map.new()
+    let artists: Map<str, str> = Map.new()
+    let albums: Map<str, str> = Map.new()
+    for r in result {
+        let tag = tags(m.library.tracks[r.at])
+        let key = m.library.keys[r.at]
+        add_choice(mut genres, tag.genre, key.genre)
+        if !selected(filter.genres, tag.genre, "Unknown Genre") { continue }
+        add_choice(mut artists, tag.artist, key.artist)
+        if !selected(filter.artists, tag.artist, "Unknown Artist") { continue }
+        add_choice(mut albums, tag.album, key.album)
+    }
+    Browser {
+        genres: choices(genres, "Unknown Genre")
+        artists: choices(artists, "Unknown Artist")
+        albums: choices(albums, "Untitled Album")
+    }
 }
 
 pub fn browse(m: Model, source: Source, filter: Filter) -> Browser {
@@ -127,25 +160,7 @@ pub fn browse(m: Model, source: Source, filter: Filter) -> Browser {
         reindex(mut indexed.library)
         return browse(indexed, source, filter)
     }
-    let genres: Set<str> = Set.new()
-    let artists: Set<str> = Set.new()
-    let albums: Set<str> = Set.new()
-    let terms = search_terms(filter.search)
-    let result = source_rows(m, source)
-    for r in result {
-        if !terms.is_empty() && !matches_terms(m.library.keys[r.at].text, terms) { continue }
-        let tag = tags(m.library.tracks[r.at])
-        add_choice(mut genres, tag.genre)
-        if !selected(filter.genres, tag.genre, "Unknown Genre") { continue }
-        add_choice(mut artists, tag.artist)
-        if !selected(filter.artists, tag.artist, "Unknown Artist") { continue }
-        add_choice(mut albums, tag.album)
-    }
-    Browser {
-        genres: choices(genres, "Unknown Genre", false)
-        artists: choices(artists, "Unknown Artist", true)
-        albums: choices(albums, "Untitled Album", true)
-    }
+    options(m, matched(m, source, search_terms(filter.search)), filter)
 }
 
 priv fn intersects(selection: Vec<str>, options: Vec<str>) -> bool {
@@ -155,12 +170,93 @@ priv fn intersects(selection: Vec<str>, options: Vec<str>) -> bool {
     selection.is_empty()
 }
 
-pub fn cascade(m: Model, source: Source, mut filter: Filter) -> Browser {
-    let options = browse(m, source, filter)
-    if !intersects(filter.artists, options.artists) {
+priv fn cascade_rows(m: Model, result: Vec<Row>, mut filter: Filter) -> Browser {
+    let choices = options(m, result, filter)
+    if !intersects(filter.artists, choices.artists) {
         filter.artists.clear()
-        options = browse(m, source, filter)
+        choices = options(m, result, filter)
     }
-    if !intersects(filter.albums, options.albums) { filter.albums.clear() }
-    options
+    if !intersects(filter.albums, choices.albums) { filter.albums.clear() }
+    choices
+}
+
+pub fn cascade(m: Model, source: Source, mut filter: Filter) -> Browser {
+    if m.library.keys.len() != m.library.tracks.len() {
+        let indexed = m.clone()
+        reindex(mut indexed.library)
+        return cascade(indexed, source, mut filter)
+    }
+    cascade_rows(m, matched(m, source, search_terms(filter.search)), mut filter)
+}
+
+pub struct Listing { pub choices: Browser, pub rows: Vec<Item>, pub seconds: u64 }
+
+priv fn listing_of(m: Model, result: Vec<Row>, move choices: Browser) -> Listing {
+    let ms: u64 = 0
+    let items = Vec.with_capacity<Item>(result.len())
+    for r in result {
+        let t = m.library.tracks[r.at]
+        ms += t.file.duration_ms
+        items.push(Item { track: t.id, entry: r.entry })
+    }
+    Listing { choices, rows: items, seconds: ms / 1000 }
+}
+
+pub fn listing(m: Model, source: Source, mut filter: Filter, sort: Sort) -> Listing {
+    if m.library.keys.len() != m.library.tracks.len() {
+        let indexed = m.clone()
+        reindex(mut indexed.library)
+        return listing(indexed, source, mut filter, sort)
+    }
+    let result = matched(m, source, search_terms(filter.search))
+    let choices = cascade_rows(m, result, mut filter)
+    select_rows(m, source, mut result, filter, sort)
+    listing_of(m, result, move choices)
+}
+
+priv fn scan_music(m: Model, terms: [str], all: bool) -> Option<Listing> {
+    let hits = m.library.keys.map { k => matches_terms(k.text, terms) }
+    if all && !hits.contains(false) { return .None }
+    let result: Vec<Row> = []
+    for i in 0..hits.len() { if hits[i] { result.push(Row { at: i }) } }
+    let choices = options(m, result, Filter {})
+    if indexed_order(m, .Music, m.settings.sort) {
+        artist_rows(m.library, mut result, hits)
+    } else { sort_rows(m.library, mut result, m.settings.sort) }
+    .Some(listing_of(m, result, move choices))
+}
+
+@derive(Eq)
+pub struct SearchBasis { revision: u64, sort: Sort, text: str }
+
+pub fn search_basis(m: Model, source: Source, filter: Filter) -> Option<SearchBasis> {
+    if source != .Music || m.settings.sort.column is .Plays | .Played || m.library.keys.len() != m.library.tracks.len()
+        || !filter.genres.is_empty() || !filter.artists.is_empty() || !filter.albums.is_empty() { return .None }
+    .Some(SearchBasis { revision: m.library.revision, sort: m.settings.sort, text: filter.search.clone() })
+}
+
+pub fn search_music(m: Model, shown: Vec<Item>, basis: Option<SearchBasis>, mut filter: Filter, move text: str) -> Option<Listing> {
+    let current = basis.is_some() && basis == search_basis(m, .Music, filter)
+    let previous = std.mem.replace(mut filter.search, move text)
+    if !current { return .Some(listing(m, .Music, mut filter, m.settings.sort)) }
+    let n = m.library.tracks.len()
+    let all = shown.len() == n
+    if all && previous.starts_with(filter.search) { return .None }
+    let terms = search_terms(filter.search)
+    if !all && !filter.search.starts_with(previous) { return scan_music(m, terms, false) }
+    let old = search_terms(previous)
+    let shared: u64 = 0
+    while shared < old.len() && shared < terms.len() && terms[shared] == old[shared] { shared += 1 }
+    if shared == terms.len() { return .None }
+    let added = terms[shared..]
+    if all { return scan_music(m, added, true) }
+    if shown.len() > n / 2 { return scan_music(m, terms, false) }
+    let result: Vec<Row> = []
+    for item in shown {
+        if position(m, item.track) is .Some(at) && matches_terms(m.library.keys[at].text, added) {
+            result.push(Row { at })
+        }
+    }
+    if result.len() == shown.len() { return .None }
+    .Some(listing_of(m, result, options(m, result, filter)))
 }

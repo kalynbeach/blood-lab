@@ -86,36 +86,62 @@ fn source_total(a: App) -> u64 {
     a.player.library.tracks.len()
 }
 
+fn edit_search(mut a: App, move text: str) {
+    a.scroll[lane(.Table)] = 0.0
+    if a.source != .Music {
+        a.filter.search = move text
+        refresh(mut a)
+        return
+    }
+    if player.search_music(a.player, a.rows, a.basis, mut a.filter, move text) is .Some(listing) {
+        apply_listing(mut a, move listing)
+        return
+    }
+    settle_listing(mut a)
+}
+
+priv fn settle_listing(mut a: App) {
+    a.basis = player.search_basis(a.player, a.source, a.filter)
+    a.picked.anchor = 0
+    if a.picked.count > 0 {
+        for i in 0..a.picked.marks.len() {
+            if a.picked.marks[i] { a.picked.anchor = i; break }
+        }
+    }
+    if !(a.picked.marks.get_cloned(a.picked.cursor) ?? false) { a.picked.cursor = a.picked.anchor }
+    settle_scroll(mut a)
+}
+
 pub fn refresh(mut a: App) {
+    let sort = sort_of(a)
+    let listing = player.listing(a.player, a.source, mut a.filter, sort)
+    apply_listing(mut a, move listing)
+}
+
+priv fn apply_listing(mut a: App, move listing: player.Listing) {
     let kept: Set<u64> = Set.new()
     if a.picked.count > 0 {
         for i in 0..a.rows.len() { if a.picked.marks.get_cloned(i) ?? false { let _ = kept.insert(row_key(a.rows[i])) } }
     }
     let focus = a.rows.get_cloned(a.picked.cursor)
-    let filter = a.filter.clone()
-    a.choices = player.cascade(a.player, a.source, mut filter)
-    a.filter = filter
-    a.rows = player.rows(a.player, a.source, a.filter, sort_of(a))
+    a.choices = move listing.choices
+    a.rows = move listing.rows
     a.total = source_total(a)
-    let ms: u64 = 0
-    let marks: Vec<bool> = []
+    a.seconds = listing.seconds
+    let marks = Vec.with_capacity<bool>(a.rows.len())
     let count: u64 = 0
     let cursor: u64 = 0
-    let anchor: u64 = 0
     for i in 0..a.rows.len() {
         let item = a.rows[i]
-        if track(a, item.track) is .Some(t) { ms += t.file.duration_ms }
         let on = !kept.is_empty() && kept.contains(row_key(item))
         marks.push(on)
         if on {
-            if count == 0 { anchor = i; cursor = i }
             count += 1
             if focus is .Some(f) && f == item { cursor = i }
         }
     }
-    a.seconds = ms / 1000
-    a.picked = Picked { marks, count, anchor, cursor }
-    settle_scroll(mut a)
+    a.picked = Picked { marks, count, cursor }
+    settle_listing(mut a)
 }
 
 priv fn row_key(item: player.Item) -> u64 {

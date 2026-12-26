@@ -63,6 +63,7 @@ pub struct App {
     pub source: player.Source = .Music
     pub filter: player.Filter = player.Filter {}
     choices: player.Browser = player.Browser {}
+    basis: Option<player.SearchBasis> = .None
     counts: Vec<u64> = []
     total: u64 = 0
     seconds: u64 = 0
