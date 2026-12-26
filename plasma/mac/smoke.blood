@@ -99,12 +99,21 @@ priv fn Desk.film_check(mut d: Desk, crew: Crew, mut r: Report) needs { Hosts } 
             continue
         }
         good.push(films[i])
+        let before = d.drawn
         d.linger(crew, 200)
+        let lights = d.drawn.light - before.light
+        let presents = d.drawn.presents - before.presents
+        r.note("stage video ${i + 1} covers the light", shown && presents > 0 && lights == 0, "$lights light frames, $presents presented")
         let lag = if d.film is .Some(f) { f.lag_ms(d.heard_ms()) } else { 9999i64 }
         let size = d.face.app.picture ?? ui.Size { w: 0.0, h: 0.0 }
         r.note("video ${i + 1} of ${films.len()}", shown && lag.abs() <= DRIFT_MS, "${size.w.to_i64()}x${size.h.to_i64()}, picture $lag ms from the sound at ${d.heard_ms()} ms")
         d.say(.Pause)
         d.rest_check(crew, mut r, "idle when video ${i + 1} is paused")
+        let paused = d.drawn.light
+        d.say(.Mode(.Library))
+        d.turn(crew)
+        r.note("light returns in the library", d.drawn.light > paused, "${d.drawn.light - paused} light frames")
+        d.say(.Mode(.Stage))
     }
     r.note("some video plays", !good.is_empty(), "${good.len()} of ${films.len()} shown")
     let songs: Vec<player.Item> = []
