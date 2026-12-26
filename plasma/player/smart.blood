@@ -248,6 +248,29 @@ fn smart_rows(m: Model, s: Smart) -> Vec<Row> {
     evaluate(m, s, members)
 }
 
+fn smart_members(m: Model, s: Smart) -> Set<TrackId> {
+    if m.library.keys.len() != m.library.tracks.len() {
+        let indexed = m.clone()
+        reindex(mut indexed.library)
+        return smart_members(indexed, s)
+    }
+    let .Some(members) = memberships(m, s) else { return Set.new() }
+    member_ids(m, s, members)
+}
+
+priv fn member_ids(m: Model, s: Smart, members: Map<ListId, Set<TrackId>>) -> Set<TrackId> {
+    let ids = Set.new<TrackId>()
+    if s.live && s.limit.is_none() {
+        let rules = folded_rules(s)
+        for t in m.library.tracks {
+            if matches(t, rules, s.all, m.now_ms, members) { let _ = ids.insert(t.id) }
+        }
+    } else {
+        for r in evaluate(m, s, members) { let _ = ids.insert(m.library.tracks[r.at].id) }
+    }
+    ids
+}
+
 priv fn memberships(m: Model, s: Smart) -> Option<Map<ListId, Set<TrackId>>> {
     let members: Map<ListId, Set<TrackId>> = Map.new()
     if s.live {
@@ -256,13 +279,13 @@ priv fn memberships(m: Model, s: Smart) -> Option<Map<ListId, Set<TrackId>>> {
         let .Some(order) = dependencies(m.library, stack, .None) else { return .None }
         for i in order {
             let p = m.library.lists[i]
-            let ids: Set<TrackId> = Set.new()
-            match p.body {
-                .Manual(entries) => { for e in entries { let _ = ids.insert(e.track) } }
-                .Smart(child) => {
-                    let matches = evaluate(m, child, members)
-                    for r in matches { let _ = ids.insert(m.library.tracks[r.at].id) }
+            let ids = match p.body {
+                .Manual(entries) => {
+                    let tracks = Set.new<TrackId>()
+                    for e in entries { let _ = tracks.insert(e.track) }
+                    tracks
                 }
+                .Smart(child) => member_ids(m, child, members)
             }
             members.insert(p.id, ids)
         }

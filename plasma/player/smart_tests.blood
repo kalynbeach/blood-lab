@@ -83,6 +83,25 @@ test "membership dependencies reject self and indirect cycles and respect snapsh
     assert ordered_list(m, inside).is_empty()
 }
 
+test "a nested play limit prunes the queue without reordering repeats or adding replacements" {
+    let d = deck_of(library_fixture())
+    let smart = Smart {
+        rules: [.Number { field: .Seconds, op: .Above(0) }]
+        limit: .Some(Limit { count: 3, unit: .Items, by: .LeastPlayed })
+    }
+    d.send(.NewSmart { name: "Least played", smart })
+    let child = d.m.library.lists[4].id
+    d.send(.NewSmart { name: "Inside", smart: member_rule(child, true) })
+    let list = d.m.library.lists[5].id
+    let picks = ordered_list(d.m, list)
+    let rows: Vec<Item> = [picks[2], picks[0], picks[2], picks[1]]
+    d.send(.Start { source: .List(list), rows, at: 1 })
+    d.m.library.keys.clear()
+    d.hear(25000)
+    assert d.m.queue.order == [picks[2], picks[2], picks[1]]
+    assert ordered_list(d.m, list).len() == 3 && d.broken == []
+}
+
 test "smart limit selection respects count and whole track time budgets" {
     let m = library_fixture()
     let s = Smart { rules: [.Number { field: .Seconds, op: .Above(0) }] }
