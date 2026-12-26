@@ -18,8 +18,8 @@ priv enum Step {
 
 priv struct Seen { model: player.Model, loads: u64, sweeps: u64 = 0, heard_ms: u64 = 0, saved: bool = false, retried: bool = false }
 
-priv fn library_after(dir: str, steps: Vec<Step>) -> Seen needs { Hosts, std.tasks.Tasks } fails { NoWindow, Dark, std.sys.IoError } {
-    let playback = mac_audio.Engine.new(.Fast)
+priv fn library_after(dir: str, steps: Vec<Step>) -> Seen needs { Hosts, std.tasks.Tasks, std.test.Asserts } fails { NoWindow, Dark, std.sys.IoError } {
+    let playback = mac_audio.Engine.new(.Silent)
     defer mac_audio.Engine.close(move playback)
     let scanner = Scanner.new()
     defer Scanner.close(move scanner)
@@ -37,6 +37,7 @@ priv fn library_after(dir: str, steps: Vec<Step>) -> Seen needs { Hosts, std.tas
         defer clerk.shutdown()
         let crew = Crew { playback, scanner, clerk }
         let (d, _) = reopen(.Offscreen, dir)?
+        d.shown = false
         let seen = Seen { model: player.Model {}, loads: 0 }
         for step in steps {
             match step {
@@ -47,7 +48,9 @@ priv fn library_after(dir: str, steps: Vec<Step>) -> Seen needs { Hosts, std.tas
                 .Rate(stars) => d.say(.Rate { tracks: [t.id for t in d.face.app.player.library.tracks], stars })
                 .Block => {
                     std.sys.Fs.make_dir_all("$dir/library-draft/full")?
-                    let _ = d.until(crew, 5000) { d => d.face.app.player.notice is .Some(.Full) }
+                    d.obey(crew)
+                    d.save_ns = d.now_ns
+                    assert d.until(crew, 5000) { d => d.face.app.player.notice is .Some(.Full) }
                 }
                 .Unblock => std.sys.Fs.remove_tree("$dir/library-draft")?
                 .Interrupt => {
@@ -59,14 +62,13 @@ priv fn library_after(dir: str, steps: Vec<Step>) -> Seen needs { Hosts, std.tas
                     d.say(.Start { source: .Music, rows: [player.Item { track: t.id }], at: 0 })
                     d.face.out.clear()
                     d.face.out.push(.Load(player.Load { item: player.Item { track: t.id }, place: t.file.place.clone(), video: true, at_ms: 0, play: true }))
-                    let _ = d.until(crew, 5000) { d => !d.playing_now() }
+                    assert d.until(crew, 5000) { d => !d.playing_now() }
                 }
                 .Stall => {
                     let id = d.face.app.player.library.tracks[0].id
                     d.face.app.player.transport = .Playing
                     d.tick()
-                    d.position = .Some(Heard { track: id, ms: 0, heard_ms: 0, at_ns: d.now_ns })
-                    std.sys.Clock.sleep(std.time.millis(400))
+                    d.position = .Some(Heard { track: id, ms: 0, heard_ms: 0, at_ns: d.now_ns - 400000000 })
                     d.turn(crew)
                     seen.heard_ms = d.heard_ms()
                     d.face.app.player.transport = .Stopped
@@ -81,8 +83,7 @@ priv fn library_after(dir: str, steps: Vec<Step>) -> Seen needs { Hosts, std.tas
                     film.push(songs[0])
                     d.say(.Start { source: .Music, rows: film, at: 0 })
                     d.turn(crew)
-                    std.sys.Clock.sleep(std.time.millis(100))
-                    let _ = d.until(crew, 5000) { d => !d.playing_now() || d.face.app.player.queue.current is .Some(item) && item.track == songs[0].track }
+                    assert d.until(crew, 5000) { d => !d.playing_now() || d.face.app.player.queue.current is .Some(item) && item.track == songs[0].track }
                 }
                 .Late => {
                     let rows = [player.Item { track: t.id } for t in d.face.app.player.library.tracks]
@@ -90,7 +91,7 @@ priv fn library_after(dir: str, steps: Vec<Step>) -> Seen needs { Hosts, std.tas
                         d.say(msg.clone())
                         d.say(.Pause)
                         d.obey(crew)
-                        let _ = d.until(crew, 5000) { d => d.position.is_some() }
+                        assert d.until(crew, 5000) { d => d.position.is_some() }
                     }
                     d.say(.Seek(900))
                     d.obey(crew)
@@ -115,9 +116,8 @@ priv fn library_after(dir: str, steps: Vec<Step>) -> Seen needs { Hosts, std.tas
             }
             if step is .Volume(_) { continue }
             seen.sweeps = std.num.max(seen.sweeps, d.sweeps.len())
-            let _ = d.until(crew, 10000) { d => d.sweeping.is_none() && d.sweeps.is_empty() && d.opening.is_empty() }
+            assert d.until(crew, 10000) { d => d.sweeping.is_none() && d.sweeps.is_empty() && d.opening.is_empty() }
         }
-        if steps.is_empty() || !(steps[steps.len() - 1] is .Volume(_)) { d.linger(crew, 5) }
         seen.model = d.face.app.player.clone()
         seen.loads = d.drawn.loads
         seen.saved = d.finish(crew)
@@ -127,7 +127,7 @@ priv fn library_after(dir: str, steps: Vec<Step>) -> Seen needs { Hosts, std.tas
 }
 
 priv fn song(path: str, title: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    write_wav(path, player.Tags { title: title.clone() }, b"", 1500, 0, 220.0)?
+    write_wav(path, player.Tags { title: title.clone() }, b"", 1500, 1500, 220.0)?
 }
 
 priv fn titles(m: player.Model) -> str {
@@ -215,7 +215,9 @@ test "Opening many files from a known folder reads it once and plays them all" {
         }
         let _ = library_after("$home/data", [.Add(["$home/music"])])?
         let opened = library_after("$home/data", [.Open(names)])?
-        assert opened.sweeps == 1 && opened.model.queue.base.len() == 8 && opened.loads == 1
+        assert opened.sweeps == 1
+        assert opened.model.queue.base.len() == 8
+        assert opened.loads == 1
     }
 }
 
@@ -238,7 +240,6 @@ test "The last change before quitting is saved, even after a failed save" {
         let t = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move t)
         let home = std.path.resolve(t.path())?
-        std.sys.Fs.make_dir_all("$home/music/inner")?
         assert library_after("$home/data", [.Volume(0.25)])?.saved
         assert library_after("$home/data", [])?.model.settings.volume == 0.25
         assert !library_after("$home/data", [.Volume(0.4), .Block])?.saved
@@ -266,7 +267,7 @@ test "The picture waits when the sound stalls" {
         let home = std.path.resolve(t.path())?
         std.sys.Fs.make_dir_all("$home/music/inner")?
         song("$home/music/one.wav", "One")?
-        assert library_after("$home/data", [.Add(["$home/music"]), .Stall])?.heard_ms <= 100
+        assert library_after("$home/data", [.Add(["$home/music"]), .Stall])?.heard_ms == 100
     }
 }
 
