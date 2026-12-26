@@ -111,7 +111,7 @@ priv fn Scanner.walk_root(s: Scanner, turn: Turn) needs { std.sys.Fs, std.sys.Cl
     for path in sweep.taken { let _ = taken.insert(path.clone()) }
     let w = Walk { root: sweep.root.id, home: sweep.home.clone(), epoch: turn.epoch, known, taken, rows: Rows.of(sweep.rows), real: std.path.resolve(sweep.home) ?? sweep.home, sent_ns: std.sys.Clock.now() }
     if s.stopped(w) { return }
-    if (try std.sys.Fs.list(sweep.home)).is_err() {
+    let .Ok(entries) = (try std.sys.Fs.list(sweep.home)) else {
         s.emit(.RootAccess { root: w.root, access: .Reopen })
         return
     }
@@ -128,7 +128,7 @@ priv fn Scanner.walk_root(s: Scanner, turn: Turn) needs { std.sys.Fs, std.sys.Cl
             if done.insert(f.place.path.clone()) { s.visit(mut w, f.place.path, under(w.real, f.place.path)) }
         }
         .Folder => {
-            s.walk_folder(mut w, done)
+            s.walk_folder(mut w, done, move entries)
             s.follow_links(mut w, done)
         }
     }
@@ -137,12 +137,14 @@ priv fn Scanner.walk_root(s: Scanner, turn: Turn) needs { std.sys.Fs, std.sys.Cl
     s.emit(.ScanDone { root: w.root, unread: w.unread })
 }
 
-priv fn Scanner.walk_folder(s: Scanner, mut w: Walk, done: Set<str>) needs { std.sys.Fs, std.sys.Clock, Bell } {
+priv fn Scanner.walk_folder(s: Scanner, mut w: Walk, done: Set<str>, move root: Vec<std.sys.DirEntry>) needs { std.sys.Fs, std.sys.Clock, Bell } {
     let folders: Vec<str> = [""]
     while (try folders.pop()).ok() is .Some(folder) {
         w.folder = folder.clone()
-        let entries = std.sys.Fs.list(under(w.home, folder)) catch {
-            std.sys.IoError { .. } => { w.unread += 1; continue }
+        let entries = if folder.is_empty() { std.mem.take(mut root) } else {
+            std.sys.Fs.list(under(w.home, folder)) catch {
+                std.sys.IoError { .. } => { w.unread += 1; continue }
+            }
         }
         let inner: Vec<str> = []
         for e in entries {
