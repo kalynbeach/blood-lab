@@ -200,12 +200,13 @@ int64_t plasma_audio_read(uint64_t handle, float *out, size_t out_len) {
         PlasmaSource *a = (__bridge PlasmaSource *)(void *)handle;
         if (a.flac) {
             if (!out_len) return 0;
-            UInt32 frames = (UInt32)(out_len / 2);
+            UInt32 want = (UInt32)(out_len / 2);
+            if (a.file && a.rate == 48000) want = MIN(want, a.length - a.start);
+            UInt32 frames = want;
             AudioBufferList list = {1, {{2, frames * 8, out}}};
             OSStatus status = ExtAudioFileRead(a.flac->decoder, &frames, &list);
             if (!a.file) return status ? -1 : (int64_t)frames;
-            SInt64 tolerance = a.rate == 44100 ? 1 : 0;
-            if (!status && frames && (frames == out_len / 2 || a.length - a.start <= frames + tolerance)) {
+            if (!status && frames == want) {
                 ExtAudioFileDispose(a.file);
                 a.file = NULL;
                 return frames;

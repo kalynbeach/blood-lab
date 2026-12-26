@@ -133,9 +133,11 @@ static bool flac_index(FlacStream *f, uint64_t target, uint64_t frames, AudioStr
 
     unsigned smallest = OSReadBigInt32(f->head, 11) & 0xffffff;
     unsigned largest = OSReadBigInt32(f->head, 14) & 0xffffff;
-    if (smallest < 10 || smallest > largest || largest > FLAC_WINDOW - 16) return false;
+    if (smallest < 10 || smallest > largest || largest > FLAC_WINDOW - 16 || frames <= FLAC_BLOCK) return false;
+    unsigned aligned = FLAC_BLOCK * (rate == 44100 ? 147 : 1);
+    uint64_t origin = MIN(target, frames - FLAC_BLOCK - 1) / aligned * aligned;
     uint64_t base = 0;
-    if (!flac_point(f, target, frames, buf, &base)) return false;
+    if (!origin || !flac_point(f, origin, frames, buf, &base)) return false;
     uint16_t table[256];
     for (unsigned i = 0; i < 256; ++i) {
         uint16_t crc = i << 8;
@@ -150,24 +152,26 @@ static bool flac_index(FlacStream *f, uint64_t target, uint64_t frames, AudioStr
     if (n - end < smallest || flac_frame(buf + end, n - end, table) != n - end) return false;
     off_t final = f->size - (n - end);
 
+    off_t cursor = f->origin;
     for (;;) {
-        n = MIN(largest + 16, f->size - f->origin);
+        n = MIN(largest + 16, f->size - cursor);
         uint32_t number = base / FLAC_BLOCK;
-        if (!flac_bytes(f, f->origin, buf, n) || !flac_header(buf, n, number, FLAC_BLOCK, info)) return false;
+        if (!flac_bytes(f, cursor, buf, n) || !flac_header(buf, n, number, FLAC_BLOCK, info)) return false;
         unsigned block = MIN(FLAC_BLOCK, frames - base - FLAC_BLOCK);
         size_t next = flac_frame(buf, n, table);
         if (next < smallest || next > largest || !flac_header(buf + next, n - next, number + 1, block, info)) return false;
-        if (number + 1 == last && f->origin + (off_t)next != final) return false;
+        if (number + 1 == last && cursor + (off_t)next != final) return false;
+        if (base == origin) f->origin = cursor;
         if (base + FLAC_BLOCK > target || number + 1 == last) break;
         base += FLAC_BLOCK;
-        f->origin += next;
+        cursor += next;
     }
 
     f->head[4] = 0x80;
     memset(f->head + 12, 0, 6);
-    OSWriteBigInt64(f->head, 18, info - base);
+    OSWriteBigInt64(f->head, 18, info - origin);
     memset(f->head + 26, 0, 16);
-    *skip = target - base;
+    *skip = target - origin;
     return true;
 }
 
@@ -177,23 +181,21 @@ static FlacStream *flac_open(const char *path, const struct stat *original, Audi
     if (!f) return NULL;
     f->fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     struct stat st;
-    SInt64 skip, length;
+    SInt64 skip, length, position;
     f->size = original->st_size;
     UInt32 bytes = sizeof(length);
     uint8_t buf[FLAC_WINDOW];
     if (f->fd < 0 || fstat(f->fd, &st) || !S_ISREG(st.st_mode) || st.st_dev != original->st_dev ||
         st.st_ino != original->st_ino || st.st_size != original->st_size ||
         st.st_mtime != original->st_mtime || st.st_mtimespec.tv_nsec != original->st_mtimespec.tv_nsec ||
-        !flac_index(f, target, frames, src, buf, &skip)) {
-        flac_close(f);
-        return NULL;
-    }
-    if (AudioFileOpenWithCallbacks(f, flac_read, NULL, flac_size, NULL, kAudioFileFLACType, &f->audio) ||
+        !flac_index(f, target, frames, src, buf, &skip) ||
+        AudioFileOpenWithCallbacks(f, flac_read, NULL, flac_size, NULL, kAudioFileFLACType, &f->audio) ||
         ExtAudioFileWrapAudioFileID(f->audio, false, &f->decoder) ||
         ExtAudioFileGetProperty(f->decoder, kExtAudioFileProperty_FileLengthFrames, &bytes, &length) ||
         length != frames - target + skip ||
         ExtAudioFileSetProperty(f->decoder, kExtAudioFileProperty_ClientDataFormat, sizeof(format), &format) ||
-        ExtAudioFileSeek(f->decoder, skip)) {
+        ExtAudioFileSeek(f->decoder, skip) ||
+        ExtAudioFileTell(f->decoder, &position) || position != skip) {
         flac_close(f);
         return NULL;
     }
