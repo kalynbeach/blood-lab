@@ -259,7 +259,7 @@ test "a failed cue leaves the current deck playing and a failed repeat waits unt
     }
 }
 
-test "paused loads and seek to the endpoint stay silent until play" {
+test "a paused load prefills the ring and a seek to the endpoint stays silent until play" {
     provide { Native, std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -272,19 +272,20 @@ test "paused loads and seek to the endpoint stay silent until play" {
             defer std.tasks.Task.join_ok(move worker)
             defer e.shutdown()
             e.send(load(5, false), path)
+            assert e.events.recv_timeout(2000000000) is .Ok(.Loaded { duration_ms, .. }) && duration_ms == 1000
+            assert e.events.recv_timeout(2000000000) is .Ok(.Position { ms, heard_ms, .. }) && ms == 0 && heard_ms == 0
+            let end = std.sys.Clock.now() + 2000000000
+            while Native.room(e.output) > 0 && std.sys.Clock.now() < end {
+                assert e.events.recv_timeout(1000000) is .Err(_)
+            }
+            assert Native.room(e.output) == 0 && Native.played(e.output) == 0
             for i in 0u64..1000 { e.send(.Seek(i), "") }
             e.send(.Seek(1000), "")
             let reached = false
             while !reached {
-                let .Ok(event) = e.events.recv_timeout(2000000000) else { assert false; break }
-                match event {
-                    .Loaded { duration_ms, .. } => assert duration_ms == 1000,
-                    .Position { ms, heard_ms, .. } => {
-                        assert heard_ms == 0
-                        reached = ms == 1000
-                    },
-                    _ => assert false
-                }
+                let .Ok(.Position { ms, heard_ms, .. }) = e.events.recv_timeout(2000000000) else { assert false; break }
+                assert heard_ms == 0
+                reached = ms == 1000
             }
             assert e.poll().is_none()
             e.send(.Play, "")
