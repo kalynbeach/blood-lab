@@ -102,11 +102,17 @@ class Deck {
   }
 }
 
-function decodeWhole(file) {
-  return new Promise((resolve, reject) => {
-    waiting.set(++requests, { resolve, reject })
-    postMessage({ type: "decode", id: requests, file })
-  })
+async function decodeWhole(deck, file) {
+  if (deck === next) {
+    for (const pending of waiting.values()) {
+      if (pending.deck.closed) await pending.promise.catch(() => {})
+    }
+  }
+  if (deck.closed) throw new Unplayable("superseded")
+  const request = Promise.withResolvers()
+  waiting.set(++requests, { deck, ...request })
+  postMessage({ type: "decode", id: requests, file })
+  return request.promise
 }
 
 function open(deck) {
@@ -137,10 +143,7 @@ function refuse(fault) {
 
 async function prepare(deck) {
   try {
-    const source = await openSource(deck.file, shelf, file => {
-      if (deck.closed) throw new Unplayable("superseded")
-      return decodeWhole(file)
-    })
+    const source = await openSource(deck.file, shelf, file => decodeWhole(deck, file))
     if (deck.closed) return shelf.retire(source, true)
     deck.source = source
   } catch (error) {
