@@ -124,12 +124,19 @@ pub fn Flac.frame_end(f: Flac, b: [u8], at: u64, frame: Frame, last: bool) -> Op
     .None
 }
 
-pub fn Flac.find(f: Flac, b: [u8], from: u64, last: bool) -> Option<(u64, Frame)> {
+priv fn Flac.find_frame(f: Flac, b: [u8], from: u64, last: bool) -> Option<(u64, Frame, u64)> {
     for at in from..b.len() {
         if b[at] != 255 { continue }
-        if f.frame(b, at) is .Some(frame) && f.frame_end(b, at, frame, last).is_some() { return .Some((at, frame)) }
+        if f.frame(b, at) is .Some(frame) && f.frame_end(b, at, frame, last) is .Some(end) {
+            return .Some((at, frame, end))
+        }
     }
     .None
+}
+
+pub fn Flac.find(f: Flac, b: [u8], from: u64, last: bool) -> Option<(u64, Frame)> {
+    let .Some(found) = f.find_frame(b, from, last) else { return .None }
+    .Some((found.0, found.1))
 }
 
 pub fn Flac.seek(mut f: Flac, frame: u64) {
@@ -222,12 +229,12 @@ pub fn Flac.decode(mut f: Flac, mut left: [f32], mut right: [f32]) -> u64 {
     let last = f.base + f.buffer.len() >= f.size
     let begin = std.num.max(f.cursor, f.from)
     while begin < f.frames {
-        let .Some(found) = f.find(f.buffer, at, last) else {
+        let .Some(found) = f.find_frame(f.buffer, at, last) else {
             let keep = std.num.min(f.buffer.len(), f.bound() + PAGE)
             f.discard(if last { f.buffer.len() } else { std.num.max(at, f.buffer.len() - keep) })
             return 0
         }
-        let (start, frame) = found
+        let (start, frame, end) = found
         if frame.sample > begin {
             let n = std.num.min(std.num.min(frame.sample, f.frames) - begin, left.len())
             silence(n, mut left, mut right)
@@ -235,7 +242,6 @@ pub fn Flac.decode(mut f: Flac, mut left: [f32], mut right: [f32]) -> u64 {
             f.discard(start)
             return n
         }
-        let end = f.frame_end(f.buffer, start, frame, last) ?? f.buffer.len()
         if frame.sample + frame.block > begin {
             let n = std.num.min(frame.sample + frame.block, f.frames) - begin
             if f.unpack(start, end, frame) {
