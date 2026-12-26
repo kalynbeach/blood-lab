@@ -13,7 +13,7 @@ async function* children(entry, prefix = '') {
   }
 }
 
-export function library({ roots, handles, notify, warning }) {
+export function library({ module, roots, handles, notify, warning }) {
   const folders = new Map(roots.map(folder => [folder.root, folder]))
   const session = new Map()
   const queue = []
@@ -66,7 +66,7 @@ export function library({ roots, handles, notify, warning }) {
       warning('The folder scan stopped. Reopen the folder to try again.')
     }
     notify({ type: 'Opened', ...folder })
-    worker.postMessage({ handle, entries, loose: folder === loose() })
+    worker.postMessage({ module, handle, entries, loose: folder === loose() })
   }
 
   async function add(name, entries, handle, known) {

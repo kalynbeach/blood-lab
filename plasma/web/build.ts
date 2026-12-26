@@ -24,7 +24,7 @@ async function adapt(name: string, edits: [string, string][]) {
 
 try {
   await $`BLOOD_WASM_LD=${linker} blood build web --target wasm32 --emit cdylib -o ${out}/surface.wasm`.cwd(root)
-  await adapt("window.js", [["get dead()", "wasm: e, handle, get dead()"]])
+  await adapt("window.js", [["get dead()", "module, wasm: e, handle, get dead()"]])
   await adapt("render.js", [
     ["renderer(back, fail, overlay = null)", "renderer(back, fail, overlay = null, useGPU = true)"],
     ["&& navigator.gpu) {", "&& useGPU && navigator.gpu) {"],

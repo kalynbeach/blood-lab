@@ -75,7 +75,7 @@ async function scan({ handle, entries, loose }) {
 
 self.onmessage = async ({ data }) => {
   try {
-    const { instance } = await WebAssembly.instantiateStreaming(fetch('./surface.wasm'))
+    const instance = await WebAssembly.instantiate(data.module)
     wasm = instance.exports
     io = bridge(wasm)
     if (data.art) await artwork(data.art)

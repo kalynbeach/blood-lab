@@ -379,10 +379,16 @@ try {
   await visit(plain.url.href + '?still')
   assert.equal(await run('crossOriginIsolated || !!navigator.gpu'), false)
   if (!basic) {
+    await plain.stop(true)
+    assert(await run(`(async () => {
+      const [name] = await caches.keys()
+      return (await caches.open(name)).delete('./surface.wasm')
+    })()`), 'evict surface.wasm before the offline scan and cover lookup')
     await run('btn(/choose.*folder/i).click()')
     await until('events.some(e => e.type === "Done" && e.unread === 1)')
     await run('document.querySelector("#surface").focus()')
     await key('c','KeyC')
+    await until('navigator.mediaSession.metadata?.artwork.length === 1 && document.querySelector("#cover").width === 48')
     await until('events.some(e => e.type === "Position" && e.ms > 0)')
     await key('c','KeyC')
     await until('navigator.mediaSession.playbackState === "paused"')
