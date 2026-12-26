@@ -71,6 +71,8 @@ async function prepare() {
     await $`afconvert -f m4af -d aac -b 256000 ${name}44.wav ${name}44.m4a`.cwd(media).quiet()
   }
   await $`ffmpeg -v error -y -i whole.wav -af ${"pan=5.1|c2=c0"} -c:a flac center.flac`.cwd(media).quiet()
+  await $`ffmpeg -v error -y -i whole.wav -c:a pcm_u8 stereo8.wav`.cwd(media).quiet()
+  await $`flac -s -f stereo8.wav`.cwd(media).quiet()
   await $`ffmpeg -v error -y -f lavfi -i testsrc=size=320x180:rate=30:duration=12 -i tone.wav -c:v libvpx -b:v 400k -c:a libopus -b:a 192k tone.webm`.cwd(media).quiet()
   const long = ["wav", "flac", "mp3"].filter(kind => chosen.includes(`stream ${kind}`))
   if (long.length) {
@@ -135,6 +137,8 @@ const scenarios: Record<string, Scenario> = {
   "seek wav": { call: 'seekExact("whole.wav", "whole.wav", 1234)', pass: exact },
   "seek mp3": { call: 'seekCompressed("a.mp3", "whole.wav", 700)', pass: inPlace },
   "surround flac": { call: 'seekCompressed("center.flac", "whole.wav", 1500)', pass: inPlace },
+  "whole stereo": { call: 'whole("stereo8.flac", 1234, true)', pass: r => exact(r) && r.detached === 2 },
+  "whole nontransferable": { call: 'whole("stereo8.flac", 1234, false)', pass: r => exact(r) && r.channels === 2 && r.detached === 0 },
   "equalizer audio": { call: 'equalizer("tone.wav", false)', pass: shaped },
   "equalizer video": { call: 'equalizer("tone.webm", true)', pass: r => shaped(r) && r.picture[0] === 320 },
   busy: { call: 'busy("tone.wav")', pass: steady },

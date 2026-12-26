@@ -27,6 +27,18 @@ function fold(sound) {
   return context.startRendering()
 }
 
+function sendDecoded(worker, id, stereo) {
+  const left = stereo.getChannelData(0), right = stereo.getChannelData(1)
+  const message = { type: "decoded", id, left, right }
+  try {
+    worker.postMessage(message, [left.buffer, right.buffer])
+  } catch (error) {
+    if (error.name !== "DataCloneError" && !(error instanceof TypeError)) throw error
+    if (!left.length || !right.length) throw error
+    worker.postMessage(message)
+  }
+}
+
 class Audio {
   #emit
   #video
@@ -153,8 +165,7 @@ class Audio {
       const context = new OfflineAudioContext(2, 1, RATE)
       const sound = await context.decodeAudioData(await file.arrayBuffer())
       const stereo = sound.numberOfChannels === 2 ? sound : await fold(sound)
-      const left = stereo.getChannelData(0).slice(), right = stereo.getChannelData(1).slice()
-      worker.postMessage({ type: "decoded", id, left, right }, [left.buffer, right.buffer])
+      sendDecoded(worker, id, stereo)
     } catch {
       worker.postMessage({ type: "decoded", id })
     }
