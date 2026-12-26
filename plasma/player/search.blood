@@ -227,16 +227,31 @@ priv fn scan_music(m: Model, terms: [str], all: bool) -> Option<Listing> {
 }
 
 @derive(Eq)
-pub struct SearchBasis { revision: u64, sort: Sort, text: str }
+pub struct SearchBasis { revision: u64, sort: Sort, filter: Filter }
 
 pub fn search_basis(m: Model, source: Source, filter: Filter) -> Option<SearchBasis> {
-    if source != .Music || m.settings.sort.column is .Plays | .Played || m.library.keys.len() != m.library.tracks.len()
-        || !filter.genres.is_empty() || !filter.artists.is_empty() || !filter.albums.is_empty() { return .None }
-    .Some(SearchBasis { revision: m.library.revision, sort: m.settings.sort, text: filter.search.clone() })
+    if source != .Music || m.settings.sort.column is .Plays | .Played || m.library.keys.len() != m.library.tracks.len() { return .None }
+    .Some(SearchBasis { revision: m.library.revision, sort: m.settings.sort, filter: filter.clone() })
+}
+
+priv fn current_music(m: Model, basis: Option<SearchBasis>, filter: Filter) -> bool {
+    basis is .Some(b) && b.revision == m.library.revision && b.sort == m.settings.sort && b.filter == filter
+        && m.library.keys.len() == m.library.tracks.len()
+}
+
+pub fn select_albums(m: Model, basis: Option<SearchBasis>, mut filter: Filter, move albums: Vec<str>, move choices: Browser) -> Listing {
+    let current = current_music(m, basis, filter)
+    filter.albums = move albums
+    if !current || !intersects(filter.albums, choices.albums) {
+        return listing(m, .Music, mut filter, m.settings.sort)
+    }
+    let result = matched(m, .Music, search_terms(filter.search))
+    select_rows(m, .Music, mut result, filter, m.settings.sort)
+    listing_of(m, result, move choices)
 }
 
 pub fn search_music(m: Model, shown: Vec<Item>, basis: Option<SearchBasis>, mut filter: Filter, move text: str) -> Option<Listing> {
-    let current = basis.is_some() && basis == search_basis(m, .Music, filter)
+    let current = filter.genres.is_empty() && filter.artists.is_empty() && filter.albums.is_empty() && current_music(m, basis, filter)
     let previous = std.mem.replace(mut filter.search, move text)
     if !current { return .Some(listing(m, .Music, mut filter, m.settings.sort)) }
     let n = m.library.tracks.len()
