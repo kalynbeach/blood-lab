@@ -1,64 +1,61 @@
 namespace light
 
-test "the shader compiles for Metal and the CPU reference" {
+test "the embedded shader matches light.wgsl and translates to Metal" {
     let sh = shader.load_source("light", wgsl())?
-    assert sh.msl()?.len() > 0
-}
-
-test "the constant holds light.wgsl word for word" {
+    assert !sh.msl()?.is_empty()
     provide { std.sys.Host } {
         assert std.sys.Fs.read_text("plasma/light/light.wgsl")? == wgsl()
     }
 }
 
 test "every uniform lands where the shader reads it" {
-    let sh = shader.load_source("light", wgsl())?
+    let layout = layout_of(shader.load_source("light", wgsl())?)
     let scope = heard_scope()
     let bytes = params(full_scene(), scope)
-    assert bytes.len() == layout_of(sh).size
+    assert bytes.len() == layout.size
     assert bytes.len() <= 4096
 
-    assert at(sh, bytes, "theme")? == [1.0f32, 7.0, 1.0, 0.75]
-    assert at(sh, bytes, "sound")? == [0.5f32, 0.25, 0.125, 0.0625]
-    assert at(sh, bytes, "ink")? == [0.1f32, 0.2, 0.3, 0.0]
-    assert at(sh, bytes, "ink2")? == [0.4f32, 0.5, 0.6, 0.0]
-    assert at(sh, bytes, "lens0")? == [0.7f32, 0.8, 0.9, 0.0]
-    assert at(sh, bytes, "lens1")? == [0.15f32, 0.25, 0.35, 0.0]
-    assert at(sh, bytes, "glint")? == [31.0f32, 32.0, 150.0, 60.0]
-    assert at(sh, bytes, "orb")? == [41.0f32, 42.0, 43.0, 0.0]
-    assert at(sh, bytes, "seek")? == [100.0f32, 60.0, 200.0, 0.25]
+    assert at(layout, bytes, "theme")? == [1.0f32, 7.0, 1.0, 0.75]
+    assert at(layout, bytes, "sound")? == [0.5f32, 0.25, 0.125, 0.0625]
+    assert at(layout, bytes, "ink")? == [0.1f32, 0.2, 0.3, 0.0]
+    assert at(layout, bytes, "ink2")? == [0.4f32, 0.5, 0.6, 0.0]
+    assert at(layout, bytes, "lens0")? == [0.7f32, 0.8, 0.9, 0.0]
+    assert at(layout, bytes, "lens1")? == [0.15f32, 0.25, 0.35, 0.0]
+    assert at(layout, bytes, "glint")? == [31.0f32, 32.0, 150.0, 60.0]
+    assert at(layout, bytes, "orb")? == [41.0f32, 42.0, 43.0, 0.0]
+    assert at(layout, bytes, "seek")? == [100.0f32, 60.0, 200.0, 0.25]
     for i in 0..PANELS {
         let k = i.to_f32()
-        assert at(sh, bytes, "panelAt${i}")? == [k + 1.0, k + 2.0, k + 3.0, k + 4.0]
-        assert at(sh, bytes, "panelGlass${i}")? == [k + 5.0, (i % 3).to_f32(), k + 6.0, k + 7.0]
+        assert at(layout, bytes, "panelAt${i}")? == [k + 1.0, k + 2.0, k + 3.0, k + 4.0]
+        assert at(layout, bytes, "panelGlass${i}")? == [k + 5.0, (i % 3).to_f32(), k + 6.0, k + 7.0]
     }
     for i in 0..DIALS {
         let k = i.to_f32()
-        assert at(sh, bytes, "dialAt${i}")? == [k + 10.0, k + 20.0, k + 30.0, (i % 3).to_f32()]
-        assert at(sh, bytes, "dialState${i}")? == [k + 0.1, k + 0.2, k + 0.3, k + 0.4]
+        assert at(layout, bytes, "dialAt${i}")? == [k + 10.0, k + 20.0, k + 30.0, (i % 3).to_f32()]
+        assert at(layout, bytes, "dialState${i}")? == [k + 0.1, k + 0.2, k + 0.3, k + 0.4]
     }
     for i in 0..ICONS {
         let k = i.to_f32()
-        assert at(sh, bytes, "iconAt${i}")? == [k * 40.0, 300.0, 16.0, 21.0]
-        assert at(sh, bytes, "iconInk${i}")? == [k, 0.5, 0.25, 0.75]
+        assert at(layout, bytes, "iconAt${i}")? == [k * 40.0, 300.0, 16.0, 21.0]
+        assert at(layout, bytes, "iconInk${i}")? == [k, 0.5, 0.25, 0.75]
     }
     for g in 0..4u64 {
         let k = g.to_f32() * 200.0
-        assert at(sh, bytes, "iconBox${g}")? == [k - 16.0, 284.0, k + 176.0, 316.0]
+        assert at(layout, bytes, "iconBox${g}")? == [k - 16.0, 284.0, k + 176.0, 316.0]
     }
-    assert at(sh, bytes, "heard")?[0] == 0.5
+    assert at(layout, bytes, "heard")?[0] == 0.5
     for i in 0..4u64 {
         let k = i * 4
-        assert at(sh, bytes, "now${i}")? == [scope.bands[k], scope.bands[k + 1], scope.bands[k + 2], scope.bands[k + 3]]
+        assert at(layout, bytes, "now${i}")? == [scope.bands[k], scope.bands[k + 1], scope.bands[k + 2], scope.bands[k + 3]]
     }
 }
 
 test "the shader sees every row of history, newest first" {
-    let sh = shader.load_source("light", wgsl())?
+    let layout = layout_of(shader.load_source("light", wgsl())?)
     let scope = heard_scope()
     let bytes = params(full_scene(), scope)
     for row in 0..sound.ROWS {
-        let start = offset(sh, "past${row}")?
+        let start = offset(layout, "past${row}")?
         for i in 0..sound.BANDS {
             assert bytes[start + i] == (scope.bands[row * sound.BANDS + i] * 255.0).round().to_u8()
         }
@@ -66,22 +63,22 @@ test "the shader sees every row of history, newest first" {
 }
 
 test "slots the scene leaves empty sit far outside the window" {
-    let sh = shader.load_source("light", wgsl())?
+    let layout = layout_of(shader.load_source("light", wgsl())?)
     let bytes = params(empty_scene(), sound.Scope.new())
-    assert bytes.len() == layout_of(sh).size
+    assert bytes.len() == layout.size
     for name in ["seek", "panelAt0", "panelAt4", "dialAt0", "dialAt3", "iconAt0", "iconAt19"] {
-        assert at(sh, bytes, name)?[0] < -9999.0
+        assert at(layout, bytes, name)?[0] < -9999.0
     }
-    let box = at(sh, bytes, "iconBox0")?
+    let box = at(layout, bytes, "iconBox0")?
     assert box[0] > box[2]
 }
 
 test "Trace bends with the waveform and rests on the plain curve in silence" {
-    let sh = shader.load_source("light", wgsl())?
+    let layout = layout_of(shader.load_source("light", wgsl())?)
     let quiet = sound.Scope.new()
     let loud = sound.Scope.new()
     for i in 0..sound.WAVE { loud.wave[i] = 1.0 }
-    let from = offset(sh, "trace0")?
+    let from = offset(layout, "trace0")?
     let rest = params(empty_scene(), quiet)
     let bent = params(empty_scene(), loud)
     let furthest = 0.0f32
@@ -93,7 +90,7 @@ test "Trace bends with the waveform and rests on the plain curve in silence" {
     assert furthest > 10.0 && furthest < 16.0
     assert float(bent, from) == float(rest, from)
     for g in 0..16u64 {
-        let box = at(sh, bent, "traceBox${g}")?
+        let box = at(layout, bent, "traceBox${g}")?
         for i in g * 8..g * 8 + 8 {
             let x = float(bent, from + i * 8)
             let y = float(bent, from + i * 8 + 4)
@@ -107,7 +104,7 @@ test "the frame carries device pixels, the clock and the scale" {
     let bytes = frame(full_scene(), scope, 2.0)
     assert float(bytes, 0) == 1600.0
     assert float(bytes, 4) == 1000.0
-    assert [float(bytes, i * 4) for i in 0..bytes.len() / 4].contains(scope.clock)
+    assert float(bytes, 8) == scope.clock && float(bytes, 12) == 2.0
 }
 
 @derive(std.Json)
@@ -121,8 +118,8 @@ priv fn layout_of(sh: shader.Shader) -> Layout {
     std.json.decode<Layout>(shader.runtime_config(sh, zeros, 0.0, false)) ?? Layout { size: 0, layout: [] }
 }
 
-priv fn offset(sh: shader.Shader, name: str) -> u64 fails { std.NotFound } {
-    for slot in layout_of(sh).layout { if slot.key == name { return slot.offset } }
+priv fn offset(layout: Layout, name: str) -> u64 fails { std.NotFound } {
+    for slot in layout.layout { if slot.key == name { return slot.offset } }
     fail std.NotFound {}
 }
 
@@ -130,8 +127,8 @@ priv fn float(bytes: [u8], from: u64) -> f32 {
     std.f32.from_bits(bytes[from].to_u32() | bytes[from + 1].to_u32() << 8 | bytes[from + 2].to_u32() << 16 | bytes[from + 3].to_u32() << 24)
 }
 
-priv fn at(sh: shader.Shader, bytes: [u8], name: str) -> Vec<f32> fails { std.NotFound } {
-    let from = offset(sh, name)?
+priv fn at(layout: Layout, bytes: [u8], name: str) -> Vec<f32> fails { std.NotFound } {
+    let from = offset(layout, name)?
     [float(bytes, from + i * 4) for i in 0..4u64]
 }
 
