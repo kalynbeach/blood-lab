@@ -128,8 +128,10 @@ test "stopping a scan of loose files leaves the rest unread" {
 
 test "a folder that is gone asks to be opened again" {
     provide { std.sys.Host, Bell, std.tasks.PoolTasks } {
-        let all = hear_all(sweep_of("/private/tmp/plasma-no-such-folder", .Folder))
-        assert all.len() == 1 && all[0] is .RootAccess { access: .Reopen, .. }
+        for extent in [Extent.Folder, .Files] {
+            let all = hear_all(sweep_of("/private/tmp/plasma-no-such-folder", extent))
+            assert all.len() == 1 && all[0] is .RootAccess { access: .Reopen, .. }
+        }
     }
 }
 
