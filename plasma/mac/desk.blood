@@ -472,7 +472,7 @@ fn Desk.save_now(mut d: Desk, clerk: Clerk) needs { Hosts } {
     d.asked = d.edits
     d.face.retry = false
     d.saving = true
-    clerk.ask(.Keep { dir: d.dir.clone(), model: d.face.app.player.clone(), frames: d.frames })
+    clerk.ask(.Keep { dir: d.dir.clone(), snapshot: player.snapshot(d.face.app.player), frames: d.frames })
 }
 
 priv fn Desk.want_art(mut d: Desk, clerk: Clerk) needs { Hosts } {
