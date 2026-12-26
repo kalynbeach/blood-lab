@@ -527,8 +527,14 @@ fn choose(mut a: App, pane: Pane, i: u64, add: bool) {
     else if !add { list = [name] }
     else if had { list.retain { n => n != name } }
     else { list.push(name) }
-    match pane { .Genre => a.filter.genres = list, .Artist => a.filter.artists = list, _ => a.filter.albums = list }
     a.scroll[lane(.Table)] = 0.0
+    if pane is .Album && a.source == .Music {
+        let choices = std.mem.replace(mut a.choices, player.Browser {})
+        let listing = player.select_albums(a.player, a.basis, mut a.filter, move list, move choices)
+        apply_listing(mut a, move listing)
+        return
+    }
+    match pane { .Genre => a.filter.genres = list, .Artist => a.filter.artists = list, _ => a.filter.albums = list }
     refresh(mut a)
 }
 

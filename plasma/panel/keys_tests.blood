@@ -292,3 +292,38 @@ test "search finds a newly matching track even when the panel missed the edit" {
     demo.tell(mut a, .Search("needle drop"))
     assert a.rows == [player.Item { track: id }] && a.choices.albums == ["Low Tide Radio"]
 }
+
+test "an album arrow steps from the last visible selection even when it was picked first" {
+    let b = bench(demo.app())
+    let .Some(r) = pane_rect(layout(b.rig.a), .Album) else { assert false; return }
+    b.click(r.x + 20.0, r.y + 2.5 * CHOICE)
+    b.click(r.x + 20.0, r.y + 1.5 * CHOICE, ui.Mods { cmd: true })
+    assert b.rig.a.filter.albums == ["Low Tide Radio", "Drift Compass"] && b.rig.a.rows.len() == 9
+    b.key(DOWN)
+    assert b.rig.a.filter.albums == ["Night Bus Suite"] && b.rig.a.rows.len() == 4
+}
+
+test "deselecting the only visible album clears hidden picks too" {
+    let a = demo.app()
+    choose(mut a, .Album, 1, false)
+    choose(mut a, .Album, 2, true)
+    demo.tell(mut a, .Search("marrow"))
+    assert a.choices.albums == ["Low Tide Radio"] && a.filter.albums.len() == 2
+    choose(mut a, .Album, 1, true)
+    assert a.filter.albums.is_empty() && a.rows.len() == 5
+    demo.tell(mut a, .Search(""))
+    assert a.rows.len() == 27
+}
+
+test "choosing an album sees new tags before the pending scan refresh" {
+    let a = demo.app()
+    let file = a.player.library.tracks[0].file.clone()
+    let root = file.place.root
+    file.tags.album = "Recovered"
+    demo.tell(mut a, .Player(.Rate { tracks: [a.player.library.tracks[0].id], stars: 5 }))
+    demo.tell(mut a, .Player(.Host(.RootOpened(player.Root { id: root, name: "Records", key: "demo" }))))
+    demo.tell(mut a, .Player(.Host(.Scanned { root, files: [file] })))
+    assert a.waiting && !a.choices.albums.contains("Recovered")
+    demo.tell(mut a, .Pick(.Album, 2))
+    assert a.choices.albums.contains("Recovered") && a.filter.albums == ["Low Tide Radio"] && a.rows.len() == 4
+}
