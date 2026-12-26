@@ -61,6 +61,12 @@ function instrument(film) {
   window.requestAnimationFrame = cb => frame(time => { framesDrawn++; cb(time) })
   if (location.search.includes('still')) Object.defineProperty(navigator, 'gpu', { value: undefined })
   if (navigator.gpu) {
+    window.submissions = 0
+    const submit = GPUQueue.prototype.submit
+    GPUQueue.prototype.submit = function (...args) {
+      submit.apply(this, args)
+      submissions++
+    }
     const request = GPUAdapter.prototype.requestDevice
     GPUAdapter.prototype.requestDevice = async function (...args) {
       return window.device = await request.apply(this, args)
@@ -269,6 +275,7 @@ try {
     await until('document.querySelector("video").videoWidth === 64')
     await mode(3)
     await until('!document.querySelector("video").hidden && events.some(e => e.type === "Position" && e.ms > 500)')
+    const beforeFilm = await run('submissions')
     const [red, green, blue] = await shade(0.5, 0.4)
     assert(red > 200 && green < 60 && blue < 60, 'film on screen: ' + [red, green, blue])
     assert.deepEqual((await shade(0.02, 0.4)).slice(0, 3), [0, 0, 0], 'black beside the film')
@@ -280,7 +287,9 @@ try {
     await until(place + '.ms > 3000 && !document.querySelector("video").seeking')
     await Bun.sleep(100)
     assert((await run(place)).heard - heard < 100, 'a seek is not time listened')
+    assert.equal(await run('submissions'), beforeFilm, 'no lighting submissions behind the film')
     await mode(1)
+    await until(`submissions > ${beforeFilm} && document.querySelector("video").hidden`)
     await run('drop(["Take.wav", 1, 1000], ["Take.wav", 2, 2000])')
     await until('events.filter(e => e.type === "Done").length === 2')
     await run('drop(["Take.wav", 2, 2000], ["Take.wav", 1, 3000])')
