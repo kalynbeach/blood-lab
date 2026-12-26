@@ -37,7 +37,7 @@ Without `--built` each run builds the module, and one `blood` build can cancel a
 built=$(mktemp -d)
 bun plasma/web_audio/build.ts "$built"
 bun plasma/web_audio/proof/run.ts --built="$built" codecs gapless render late cue withdrawn broken &
-bun plasma/web_audio/proof/run.ts --built="$built" mp3 aac seek surround equalizer controls limiter flood &
+bun plasma/web_audio/proof/run.ts --built="$built" mp3 aac seek surround whole equalizer controls limiter flood &
 bun plasma/web_audio/proof/run.ts --built="$built" storm busy crossfade rebuild locked video "no isolation" &
 bun plasma/web_audio/proof/run.ts --built="$built" stream &
 wait

@@ -301,6 +301,33 @@ window.proof = {
     return { ...compare(sound(), reference, ms * 48, reference[0].length), misses: misses() }
   },
 
+  async whole(name, ms, transferable) {
+    await ready()
+    const reference = await samples(name)
+    const channels = []
+    const { getChannelData } = AudioBuffer.prototype
+    AudioBuffer.prototype.getChannelData = function (channel) {
+      let data = getChannelData.call(this, channel)
+      if (!transferable) {
+        const memory = new WebAssembly.Memory({ initial: Math.ceil(data.byteLength / 65536) })
+        const view = new Float32Array(memory.buffer, 0, data.length)
+        view.set(data)
+        data = view
+      }
+      channels.push(data)
+      return data
+    }
+    load(1, name, { play: false })
+    await until("Loaded", 1)
+    AudioBuffer.prototype.getChannelData = getChannelData
+    run("Seek", { ms })
+    run("Play")
+    await until("Ended", 1)
+    await wait(200)
+    const detached = channels.filter(data => !data.length).length
+    return { ...compare(sound(), reference, ms * 48, reference[0].length), misses: misses(), channels: channels.length, detached }
+  },
+
   async seekCompressed(name, whole, ms) {
     await ready()
     load(1, name, { play: false })
