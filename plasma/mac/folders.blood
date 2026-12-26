@@ -150,17 +150,15 @@ fn Desk.add(mut d: Desk, paths: Vec<str>, play: bool) needs { Hosts } {
         if st.kind is .Dir { d.add_folder(d.home_over(path) ?? path, .None, []) } else if media.supported(path) { files.push((path, st.len)) }
     }
     let rows = Rows.of(if files.is_empty() { [] } else { d.rows_outside(.None) })
-    let chosen: std.OrderedMap<str, Vec<str>> = std.OrderedMap.new()
+    let chosen: Map<str, Vec<str>> = Map.new()
     let places: Vec<(str, str)> = []
     for (path, bytes) in files {
         let listed = rows.find(path, bytes)
         let (home, name) = if listed is .Some(at) && d.homes.lookup(at.root) is .Some(home) { (home, at.path.clone()) } else { d.place_of(path) }
-        let names = chosen.get_cloned(home) ?? []
-        names.push(name.clone())
-        chosen.insert(home.clone(), names)
-        places.push((home, name))
+        if play { places.push((home.clone(), name.clone())) }
+        chosen.push_entry(home, name)
     }
-    for (home, names) in chosen.entries() {
+    for (home, names) in Map.into_entries(move chosen) {
         if d.root_at(home) is .Some(r) && !is_files(r) { d.add_folder(home, .Some(r.id), names) } else { d.add_files(home, names) }
     }
     if !play { return }

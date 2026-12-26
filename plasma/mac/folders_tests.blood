@@ -153,6 +153,28 @@ test "Adding files, their folder and a folder inside it never lists a song twice
     }
 }
 
+test "Add scans folders in first-seen order and Open plays interleaved files in selection order" {
+    provide { std.sys.Host, mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.path.resolve(t.path())?
+        std.sys.Fs.make_dir_all("$home/live")?
+        std.sys.Fs.make_dir_all("$home/demo")?
+        song("$home/live/b.wav", "Beta")?
+        song("$home/demo/c.wav", "Gamma")?
+        song("$home/live/a.wav", "Alpha")?
+        let paths: Vec<str> = ["$home/live/b.wav", "$home/demo/c.wav", "$home/live/a.wav"]
+        let added = library_after("$home/add", [.Add(paths.clone())])?
+        assert added.sweeps == 2 && added.loads == 0
+        assert [player.title(t) for t in added.model.library.tracks] == ["Beta", "Alpha", "Gamma"]
+        let opened = library_after("$home/open", [.Open(paths)])?
+        assert opened.sweeps == 2 && opened.loads == 1
+        let tracks = opened.model.library.tracks
+        assert [player.title(t) for t in tracks] == ["Beta", "Alpha", "Gamma"]
+        assert [item.track for item in opened.model.queue.base] == [tracks[0].id, tracks[2].id, tracks[1].id]
+    }
+}
+
 test "Opening files plays them in the order given, and a removed file stays listed as missing" {
     provide { std.sys.Host, mac_audio.Native, Metal, Shell, Bell, Disk, FilmHost, ui.WindowHost, ui.MacUnsafeHost, std.tasks.PoolTasks } {
         let t = std.r#test.TempDir.new()?
