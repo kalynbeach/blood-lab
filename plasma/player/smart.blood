@@ -120,6 +120,22 @@ priv fn apply_limit(m: Model, mut result: Vec<Row>, limit: Limit, seed: u64) {
     result.truncate(count)
 }
 
+priv fn folded_rules(s: Smart) -> Vec<Rule> {
+    s.rules.map { rule =>
+        match rule {
+            .Text { field, op, value } => Rule.Text { field, op, value: fold_text(value) }
+            _ => rule.clone()
+        }
+    }
+}
+
+priv fn matches(t: Track, rules: Vec<Rule>, all: bool, now: u64, members: Map<ListId, Set<TrackId>>) -> bool {
+    for rule in rules {
+        if matches_rule(t, rule, now, members) != all { return !all }
+    }
+    all
+}
+
 priv fn evaluate(m: Model, s: Smart, members: Map<ListId, Set<TrackId>>) -> Vec<Row> {
     let result: Vec<Row> = []
     if !s.live {
@@ -128,17 +144,9 @@ priv fn evaluate(m: Model, s: Smart, members: Map<ListId, Set<TrackId>>) -> Vec<
         }
         return result
     }
-    let rules: Vec<Rule> = s.rules.map { rule =>
-        match rule {
-            .Text { field, op, value } => Rule.Text { field, op, value: fold_text(value) }
-            _ => rule.clone()
-        }
-    }
+    let rules = folded_rules(s)
     for at in 0..m.library.tracks.len() {
-        let hit = for rule in rules {
-            if matches_rule(m.library.tracks[at], rule, m.now_ms, members) != s.all { break !s.all }
-        } else { s.all }
-        if hit { result.push(Row { at }) }
+        if matches(m.library.tracks[at], rules, s.all, m.now_ms, members) { result.push(Row { at }) }
     }
     if s.limit is .Some(limit) { apply_limit(m, mut result, limit, s.seed) }
     else { sort_rows(m.library, mut result, Sort {}) }
@@ -194,14 +202,31 @@ fn acyclic(lib: Library) -> bool {
     dependencies(lib, stack, .None).is_some()
 }
 
-pub fn matching(m: Model, s: Smart) -> u64 { smart_rows(m, s).len() }
+pub fn matching(m: Model, s: Smart) -> u64 {
+    if !s.live || (s.limit is .Some(limit) && limit.unit != .Items) { return smart_rows(m, s).len() }
+    let cap = if s.limit is .Some(limit) { limit.count } else { m.library.tracks.len() }
+    let .Some(members) = memberships(m, s) else { return 0 }
+    let rules = folded_rules(s)
+    rules.sort_by { a, b => (a is .Text { .. }).cmp(b is .Text { .. }) }
+    let count: u64 = 0
+    for t in m.library.tracks {
+        if count == cap { break }
+        if matches(t, rules, s.all, m.now_ms, members) { count += 1 }
+    }
+    count
+}
 
 fn smart_rows(m: Model, s: Smart) -> Vec<Row> {
+    let .Some(members) = memberships(m, s) else { return [] }
+    evaluate(m, s, members)
+}
+
+priv fn memberships(m: Model, s: Smart) -> Option<Map<ListId, Set<TrackId>>> {
     let members: Map<ListId, Set<TrackId>> = Map.new()
     if s.live {
         let stack: Vec<Visit> = []
         references(s, mut stack)
-        let .Some(order) = dependencies(m.library, stack, .None) else { return [] }
+        let .Some(order) = dependencies(m.library, stack, .None) else { return .None }
         for i in order {
             let p = m.library.lists[i]
             let ids: Set<TrackId> = Set.new()
@@ -215,7 +240,7 @@ fn smart_rows(m: Model, s: Smart) -> Vec<Row> {
             members.insert(p.id, ids)
         }
     }
-    evaluate(m, s, members)
+    .Some(members)
 }
 
 fn smart_body(m: Model, move s: Smart) -> Body {

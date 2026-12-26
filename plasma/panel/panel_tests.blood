@@ -270,3 +270,103 @@ test "an open smart playlist and its count keep up as songs are heard and skippe
     demo.tell(mut a, .Player(.Next))
     assert a.counts[a.counts.len() - 1] == kept - 1
 }
+
+test "rating in a filtered library updates the sort, rolling dates and smart queue" {
+    let a = demo.many(12)
+    let first = a.rows[0].track
+    let second = a.rows[1].track
+    demo.tell(mut a, .Player(.Rate { tracks: [first, second, second], stars: 4 }))
+    let top = a.player.library.lists[1].id
+    assert a.counts[1] == 2
+    demo.tell(mut a, .PlayList(top))
+    assert a.player.live.cued is .Some(cue) && cue.item.track == second
+    choose_source(mut a, .Music)
+    demo.tell(mut a, .Search("Marrow"))
+    let kept = a.rows.clone()
+    demo.tell(mut a, .Player(.Host(.Clock { now_ms: a.player.now_ms + 31 * 86400000 })))
+    demo.tell(mut a, .Player(.Rate { tracks: [second], stars: 0 }))
+    assert a.counts[0] == 0 && a.counts[1] == 1
+    assert a.player.live.cued.is_none() && a.player.queue.order.len() == 1
+    assert a.rows == kept && a.total == 12 && a.rows.len() == 2
+    let s = a.player.settings.clone()
+    s.sort = player.Sort { column: .Rating, down: true }
+    demo.tell(mut a, .Player(.Settings(s)))
+    let last = a.rows[1].track
+    demo.tell(mut a, .Player(.Rate { tracks: [last], stars: 5 }))
+    assert a.rows[0].track == last && a.rows.len() == 2
+}
+
+test "rating resets the anchor of a reverse range to the first selected row" {
+    let a = demo.many(12)
+    pick_only(mut a, 6)
+    pick_range(mut a, 2)
+    demo.tell(mut a, .Player(.Rate { tracks: [a.rows[0].track], stars: 3 }))
+    pick_range(mut a, 4)
+    assert picks(a) == [2, 3, 4]
+}
+
+test "a smart list sees the replacement in a limited child and a snapshot stays frozen" {
+    let a = demo.many(12)
+    let first = a.rows[0].track
+    let second = a.rows[1].track
+    demo.tell(mut a, .Player(.Rate { tracks: [first], stars: 4 }))
+    let best = player.Smart {
+        rules: [.Number { field: .Rating, op: .Above(0) }]
+        limit: .Some(player.Limit { count: 1, unit: .Items, by: .HighestRated })
+    }
+    demo.tell(mut a, .Player(.NewSmart { name: "Best", smart: best }))
+    let list = a.player.library.lists[4].id
+    let four = player.Smart { rules: [.Playlist { list, inside: true }, .Number { field: .Rating, op: .Is(4) }] }
+    demo.tell(mut a, .Player(.NewSmart { name: "Four", smart: four.clone() }))
+    four.live = false
+    demo.tell(mut a, .Player(.NewSmart { name: "Frozen", smart: four }))
+    choose_source(mut a, .List(list))
+    assert a.rows[0].track == first && a.counts[5] == 1
+    demo.tell(mut a, .Player(.Rate { tracks: [second], stars: 5 }))
+    assert a.rows[0].track == second && a.total == 1
+    assert a.counts[5] == 0 && a.counts[6] == 1
+}
+
+test "rating can change a time budget even when every song still matches" {
+    let a = demo.many(2)
+    a.player.library.tracks[0].file.duration_ms = 30000
+    a.player.library.tracks[1].file.duration_ms = 90000
+    let ids = a.player.library.tracks.map { t => t.id }
+    demo.tell(mut a, .Player(.Rate { tracks: [ids[0]], stars: 4 }))
+    let smart = player.Smart {
+        rules: [.Number { field: .Seconds, op: .Above(0) }]
+        limit: .Some(player.Limit { count: 1, unit: .Minutes, by: .HighestRated })
+    }
+    demo.tell(mut a, .Player(.NewSmart { name: "One minute", smart }))
+    assert a.counts[4] == 1
+    demo.tell(mut a, .Player(.Rate { tracks: [ids[1]], stars: 5 }))
+    assert a.counts[4] == 0
+}
+
+test "a rating after cancelling a deferred scan includes the pending rows" {
+    let a = demo.many(12)
+    let root = a.player.library.roots[0].clone()
+    let id = root.id
+    let file = a.player.library.tracks[0].file.clone()
+    file.place.path = "Later.flac"
+    demo.tell(mut a, .Player(.Host(.RootOpened(root))))
+    demo.tell(mut a, .Player(.Host(.Scanned { root: id, files: [file] })))
+    assert a.rows.len() == 12
+    demo.tell(mut a, .Player(.CancelScan))
+    demo.tell(mut a, .Player(.Rate { tracks: [a.rows[0].track], stars: 5 }))
+    assert a.rows.len() == 13 && a.counts[1] == 1 && a.counts[3] == 13
+}
+
+test "the join counts the outgoing song once even when the last position was early" {
+    let a = demo.many(12)
+    demo.tell(mut a, .Player(.Start { source: .Music, rows: a.rows.clone(), at: 0 }))
+    for (i, ms) in [(0u64, 79000u64), (1, 80000)] {
+        let track = a.rows[i].track
+        demo.tell(mut a, .Player(.Host(.Loaded { track, duration_ms: 100000 })))
+        demo.tell(mut a, .Player(.Host(.Position { track, ms, heard_ms: ms })))
+        let next = a.rows[i + 1]
+        demo.tell(mut a, .Player(.Host(.Advanced { track: next.track })))
+        assert a.player.queue.current == .Some(next)
+        assert a.counts[2] == i + 1 && a.counts[3] == 11 - i
+    }
+}
