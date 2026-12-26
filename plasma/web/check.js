@@ -98,12 +98,15 @@ function instrument(film) {
   }
   window.drop = (...files) => {
     const dataTransfer = new DataTransfer()
-    for (const [name, seconds, lastModified] of files) dataTransfer.items.add(new File([wav(seconds)], name, { lastModified }))
+    for (const [name, seconds, lastModified] of files) {
+      const bytes = name.endsWith('.mp4') ? new Uint8Array(film) : wav(seconds)
+      dataTransfer.items.add(new File([bytes], name, { lastModified }))
+    }
     dispatchEvent(new DragEvent('drop', { dataTransfer, cancelable: true }))
   }
   window.rows = list => [...document.querySelectorAll('[role="listbox"][aria-label="' + list + '"] [role="option"]')]
   window.btn = pattern => [...document.querySelectorAll('#surface button')].find(b => pattern.test(b.ariaLabel))
-  window.showDirectoryPicker = async () => {
+  window.showDirectoryPicker = async ({ title = 'Ivory Orbit' } = {}) => {
     const root = await navigator.storage.getDirectory()
     const dir = await root.getDirectoryHandle('Observatory', { create: true })
     const album = await dir.getDirectoryHandle('Satellite', { create: true })
@@ -117,7 +120,7 @@ function instrument(film) {
     const utf8 = text => [...new TextEncoder().encode(text)]
     const frame = (name, bytes) => [...utf8(name), 0, 0, bytes.length >> 8, bytes.length & 255, 0, 0, ...bytes]
     const tags = [
-      ...frame('TIT2', [3, ...utf8('Ivory Orbit')]),
+      ...frame('TIT2', [3, ...utf8(title)]),
       ...frame('TPE1', [3, ...utf8('Northern Glass')]),
       ...frame('APIC', [0, ...utf8('image/png'), 0, 3, 0, ...png]),
     ]
@@ -232,6 +235,7 @@ try {
   assert.equal(await run(`dispatchEvent(new KeyboardEvent('keydown',{key:'r',ctrlKey:true,cancelable:true}))`), true)
   await idle()
   console.info('WebGPU recovery, resize, scale, appearance, reduced motion, three modes, full screen by key and button and when refused, shortcuts held behind a sheet, browser shortcut, 0 idle frames')
+  let videoFacts
   if (!basic) {
     const { nodes } = await call('Accessibility.getFullAXTree')
     assert(nodes.some(n => n.role?.value === 'button' && /choose.*folder/i.test(n.name?.value)), 'Choose folder in accessibility tree')
@@ -239,6 +243,7 @@ try {
     await key('Enter', 'Enter')
     await until('events.some(e => e.type === "Done" && e.unread === 1)')
     assert.deepEqual(await run('events.flatMap(e => e.files?.map(f => f.path) ?? []).sort()'), ['Red Signal.mp4', 'Satellite/Ivory Orbit.wav'])
+    videoFacts = await run('events.flatMap(e => e.files ?? []).find(f => f.path === "Red Signal.mp4").facts')
     await run('document.querySelector("#surface").focus()')
     await key('c','KeyC')
     await until('navigator.mediaSession.metadata?.artist === "Northern Glass" && navigator.mediaSession.metadata.artwork.length === 1 && document.querySelector("#cover").width === 48')
@@ -343,8 +348,14 @@ try {
   await visit(isolated.url.href + '?offline')
   if (!basic) {
     await until('btn(/reconnect/i)')
+    await run('showDirectoryPicker({ title: "Amber Orbit" }).then(() => {})')
     await run('btn(/reconnect/i).click()')
     await until('events.some(e => e.type === "Done" && e.root === 1)')
+    const rescanned = await run('events.flatMap(e => e.files ?? [])')
+    assert.equal(rescanned.length, 2)
+    assert.deepEqual(rescanned.find(f => f.path === 'Red Signal.mp4').facts, videoFacts)
+    assert.equal(rescanned.find(f => f.path === 'Satellite/Ivory Orbit.wav').facts.title, 'Amber Orbit')
+    assert.equal(await run('events.find(e => e.type === "Done").unread'), 1)
     assert.equal(await run('navigator.mediaSession.playbackState'), 'paused')
     await run('window.originalAdd = IDBObjectStore.prototype.add; IDBObjectStore.prototype.add = () => {throw new DOMException("full","QuotaExceededError")}')
     await mode(2)
@@ -373,6 +384,10 @@ try {
     await run('library((store, versions) => versions.forEach(version => store.put("broken", [version, 0])))')
     await visit(isolated.url.href + '?empty')
     await until('document.querySelector("#error").textContent.includes("an empty library") && btn(/choose.*folder/i)')
+    const names = Array.from({ length: 65 }, (_, i) => i % 32 === 0 ? i + '.mp4' : i + '.wav')
+    await run(`drop(...${JSON.stringify(names)}.map((name, i) => [name, 0.1, i + 1]))`)
+    await until('events.some(e => e.type === "Done" && e.unread === 0)')
+    assert.deepEqual(await run('events.flatMap(e => e.files?.map(f => f.path.split("/").at(-1)) ?? [])'), names, 'mixed files keep drop order across batches')
     console.info('Saved reload, reconnect, quota failure and retry, stale writer refused while closing, damaged copy retained, older copy opened')
   }
   await call('Network.emulateNetworkConditions', {offline:false, latency:0, downloadThroughput:-1, uploadThroughput:-1})
