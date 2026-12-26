@@ -2,10 +2,6 @@ namespace player
 
 pub fn position(m: Model, id: TrackId) -> Option<u64> { m.library.index.lookup(id) }
 
-pub fn matches_stamp(file: Found, bytes: u64, modified_ms: u64) -> bool {
-    modified_ms != 0 && file.bytes == bytes && file.modified_ms == modified_ms
-}
-
 pub fn tags(t: Track) -> view Tags {
     if t.edits is .Some(e) { return e }
     t.file.tags
@@ -160,10 +156,8 @@ priv fn access_notice(m: Model) -> Option<Notice> {
 
 priv fn open_root(mut m: Model, move root: Root) {
     let id = root.id
-    let changed = false
     let found = for i in 0..m.library.roots.len() {
         if m.library.roots[i].id == id {
-            changed = m.library.roots[i].key != root.key
             m.library.roots[i] = root.clone()
             break true
         }
@@ -171,10 +165,8 @@ priv fn open_root(mut m: Model, move root: Root) {
 
     if !found { m.library.roots.push(root) }
     m.library.pending.clear()
-    for t in mut m.library.tracks {
-        if t.file.place.root != id { continue }
-        if changed { t.file.modified_ms = 0 }
-        let _ = m.library.pending.insert(t.id)
+    for t in m.library.tracks {
+        if t.file.place.root == id { let _ = m.library.pending.insert(t.id) }
     }
     m.scan = .Some(Scan { root: id })
     m.notice = access_notice(m)
@@ -205,10 +197,7 @@ priv fn scan_event(mut m: Model, move event: Event) -> bool {
             let .Some(s) = m.scan else { return false }
             if s.root != root { return false }
             for t in mut m.library.tracks {
-                if m.library.pending.contains(t.id) {
-                    t.fault = .Missing
-                    t.file.modified_ms = 0
-                }
+                if m.library.pending.contains(t.id) { t.fault = .Missing }
             }
             index_order(mut m.library)
             if s.added > 0 || unread > 0 { m.notice = .Some(.Added { tracks: s.added, unread }) }

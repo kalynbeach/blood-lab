@@ -110,13 +110,7 @@ async function open({ wasm, handle }, send, resize) {
     restore: text => !!wasm.plasma_restore(handle, ...write(text)),
     snapshot: () => read(wasm.plasma_save(handle)), notify, warning,
   })
-  const files = library({
-    roots: json(wasm.plasma_roots(handle)), ...store, notify, warning,
-    lookup(root, { path, bytes, modified }) {
-      const facts = wasm.plasma_known(handle, BigInt(root), BigInt(bytes), BigInt(modified), ...write(path))
-      return facts ? json(facts) : null
-    },
-  })
+  const files = library({ roots: json(wasm.plasma_roots(handle)), ...store, notify, warning })
   const audio = playback({ resolve: files.resolve, notify, warning, video })
   const display = media({
     video, notify, resolve: files.resolve,

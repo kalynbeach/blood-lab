@@ -1,5 +1,4 @@
 const read = { mode: 'read' }
-const directoryKey = () => 'directory:' + crypto.randomUUID()
 
 async function* children(entry, prefix = '') {
   if (entry.isFile) {
@@ -14,7 +13,7 @@ async function* children(entry, prefix = '') {
   }
 }
 
-export function library({ roots, handles, lookup, notify, warning }) {
+export function library({ roots, handles, notify, warning }) {
   const folders = new Map(roots.map(folder => [folder.root, folder]))
   const session = new Map()
   const queue = []
@@ -48,20 +47,12 @@ export function library({ roots, handles, lookup, notify, warning }) {
   }
   function start() {
     if (worker || !queue.length) return
-    const { folder, entries, handle, rescan } = queue.shift()
+    const { folder, entries, handle } = queue.shift()
     const { root } = folder
     const active = worker = new Worker('./scan.js', { type: 'module' })
     worker.onmessage = ({ data }) => {
       if (worker !== active) return
       if (data.type === 'Interrupted') return worker.onerror()
-      if (data.type === 'Lookup') {
-        try {
-          worker.postMessage(data.files.map(file => file && lookup(root, file)))
-        } catch {
-          worker.postMessage([])
-        }
-        return
-      }
       if (folder === loose()) for (const { path } of data.files ?? []) indexed.add(path)
       notify({ ...data, root })
       if (data.type === 'Done') {
@@ -77,7 +68,7 @@ export function library({ roots, handles, lookup, notify, warning }) {
       warning('The folder scan stopped. Reopen the folder to try again.')
     }
     notify({ type: 'Opened', ...folder })
-    worker.postMessage({ handle, entries, loose: folder === loose(), rescan })
+    worker.postMessage({ handle, entries, loose: folder === loose() })
   }
 
   async function add(name, entries, handle, known) {
@@ -87,9 +78,7 @@ export function library({ roots, handles, lookup, notify, warning }) {
         if (other && await other.isSameEntry(handle).catch(() => false)) { known = folder; break }
       }
     }
-    const rescan = !!handle && !!known?.key?.startsWith('directory:')
-    const folder = { name, root: known?.root ?? next++, key: rescan ? known.key : directoryKey() }
-    scan(folder, entries, handle, rescan)
+    scan(known ? { ...known, name } : { name, root: next++, key: 'folder:' + crypto.randomUUID() }, entries, handle)
   }
   function addFiles(files) {
     const folder = loose() ?? { name: 'Files', root: next++, key: 'files:' + crypto.randomUUID() }
@@ -97,7 +86,7 @@ export function library({ roots, handles, lookup, notify, warning }) {
     for (const file of files) entries.set(file.size + '-' + file.lastModified + '/' + file.name, file)
     scan(folder, entries, null)
   }
-  function scan(folder, entries, handle, rescan = false) {
+  function scan(folder, entries, handle) {
     const { root, key } = folder
     folders.set(root, folder)
     permission.set(root, 'granted')
@@ -105,7 +94,7 @@ export function library({ roots, handles, lookup, notify, warning }) {
     else handles.delete(key)
     if (entries) session.set(root, entries)
     else session.delete(root)
-    queue.push({ folder, entries, handle, rescan })
+    queue.push({ folder, entries, handle })
     start()
   }
   function input(directory, known) {
@@ -126,7 +115,7 @@ export function library({ roots, handles, lookup, notify, warning }) {
     if (!window.showDirectoryPicker) return input(true, known)
     try {
       const handle = await window.showDirectoryPicker(read)
-      await add(handle.name, null, handle, known && { root: known.root })
+      await add(handle.name, null, handle, known && { ...known, key: 'folder:' + crypto.randomUUID() })
     } catch (error) {
       if (error.name !== 'AbortError') input(true, known)
     }

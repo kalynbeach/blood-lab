@@ -55,16 +55,13 @@ test "rescan relinks the same place and refreshes only unedited fields" {
     assert t.file.bytes == 9999 && t.file.tags.artist == "Rust" && t.id == id
     assert t.rating == 4 && t.plays == 7 && t.added_ms == 345600000
     assert artist(t) == "Kítes" && title(t) == "Void 10" && album(t) == "Smoke"
-    assert m.library.tracks[1].fault == .Missing && m.library.tracks[1].file.modified_ms == 0
-    assert !matches_stamp(m.library.tracks[1].file, 7000, 0)
-    assert matches_stamp(m.library.tracks[0].file, 9999, 55)
+    assert m.library.tracks[1].fault == .Missing
     assert rows(m, .Music, Filter { search: "Kites smoke" }, Sort {}).len() == 1
     library_msg(mut m, .Host(.RootOpened(sample_root())))
     library_msg(mut m, .Host(.Scanned { root, files: [found_file("Arc/Void 2.flac", Tags {})] }))
     library_msg(mut m, .CancelScan)
     library_msg(mut m, .Host(.ScanDone { root, unread: 3 }))
     assert m.scan.is_none() && m.notice.is_none()
-    assert m.library.tracks[0].file.modified_ms == 0 && m.library.tracks[1].file.modified_ms == 55
     assert m.library.tracks[0].fault == .None && m.library.tracks[1].fault == .None
 }
 
