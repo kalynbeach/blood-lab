@@ -1,11 +1,28 @@
 import { $ } from "bun"
 import { readdir, mkdir, rename, rm, mkdtemp } from "node:fs/promises"
 import { resolve } from "node:path"
+import { buildAudio } from "../web_audio/build.ts"
 
 const root = resolve(import.meta.dir, "../..")
 const dist = resolve(import.meta.dir, "dist")
 const linker = Bun.env.BLOOD_WASM_LD ?? "/opt/homebrew/opt/lld@22/bin/wasm-ld"
+const assetsOnly = Bun.argv.includes("--assets-only")
+const stamp = Bun.file(resolve(root, ".blood/web-wasm"))
+
+async function inputs() {
+  const files = ["workspace.blood", "package.lock", "plasma/web/build.ts", "plasma/web_audio/build.ts"]
+  for await (const name of new Bun.Glob("plasma/**/*.blood").scan({ cwd: root })) files.push(name)
+  const hash = new Bun.CryptoHasher("sha256")
+  hash.update(await $`blood --version`.cwd(root).text()).update(linker)
+  for (const name of files.sort()) {
+    hash.update(JSON.stringify(name)).update(Bun.SHA256.hash(await Bun.file(resolve(root, name)).bytes()))
+  }
+  return hash.digest("hex")
+}
+
 await $`blood pkg fetch`.cwd(root)
+const source = await inputs()
+if (assetsOnly && !await stamp.exists()) throw Error("Run bun plasma/web/build.ts first")
 const lock = await Bun.file(resolve(root, "package.lock")).text()
 const entry = lock.split("LockedDep {").find(dep => dep.includes('name: "ui.web"'))
 const hash = entry?.match(/blake3:(\w+)/)?.[1]
@@ -23,7 +40,8 @@ async function adapt(name: string, edits: [string, string][]) {
 }
 
 try {
-  await $`BLOOD_WASM_LD=${linker} blood build web --target wasm32 --emit cdylib -o ${out}/surface.wasm`.cwd(root)
+  if (assetsOnly) await Bun.write(resolve(out, "surface.wasm"), Bun.file(resolve(dist, "surface.wasm")))
+  else await $`BLOOD_WASM_LD=${linker} blood build web --target wasm32 --emit cdylib -o ${out}/surface.wasm`.cwd(root)
   await adapt("window.js", [["get dead()", "wasm: e, handle, get dead()"]])
   await adapt("render.js", [
     ["renderer(back, fail, overlay = null)", "renderer(back, fail, overlay = null, useGPU = true)"],
@@ -55,7 +73,7 @@ try {
   for (const file of ["abi.js", "editor.js", "trap.js"]) await Bun.write(resolve(out, file), Bun.file(resolve(ui, file)))
   const site = resolve(import.meta.dir, "site")
   for (const file of await readdir(site)) await Bun.write(resolve(out, file), Bun.file(resolve(site, file)))
-  await $`bun ${resolve(import.meta.dir, "../web_audio/build.ts")} ${resolve(out, "audio")}`.cwd(root)
+  await buildAudio(resolve(out, "audio"), assetsOnly ? resolve(dist, "audio/web_audio.wasm") : undefined)
   const fonts = resolve(import.meta.dir, "../panel/fonts")
   await Bun.write(resolve(out, "departure-mono.woff2"), Bun.file(resolve(fonts, "DepartureMono-Regular.woff2")))
   await Bun.write(resolve(out, "departure-mono-ofl.txt"), Bun.file(resolve(fonts, "OFL.txt")))
@@ -70,11 +88,16 @@ try {
     .filter(file => file.isFile()).map(file => resolve(file.parentPath, file.name).slice(out.length + 1)).sort()
   const release: Record<string, string> = {}
   for (const name of assets) release[name] = "sha256-" + new Bun.CryptoHasher("sha256").update(await Bun.file(resolve(out, name)).bytes()).digest("base64")
+  const signature = JSON.stringify([source, release["surface.wasm"], release["audio/web_audio.wasm"]])
+  if (source !== await inputs() || (assetsOnly && signature !== await stamp.text())) {
+    throw Error("Wasm inputs or outputs changed. Run bun plasma/web/build.ts")
+  }
   const worker = await Bun.file(resolve(import.meta.dir, "offline.js")).text()
   const version = new Bun.CryptoHasher("sha256").update(JSON.stringify(release)).update(worker).digest("hex").slice(0, 20)
   await Bun.write(resolve(out, "offline.js"), `const version = "${version}"\nconst assets = ${JSON.stringify(release)}\n${worker}`)
   await rm(dist, { recursive: true, force: true })
   await rename(out, dist)
+  if (!assetsOnly) await Bun.write(stamp, signature)
   console.info(`Plasma ${version} · ${assets.length} assets in plasma/web/dist`)
 } finally {
   await rm(out, { recursive: true, force: true })
