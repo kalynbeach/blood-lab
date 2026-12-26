@@ -1,4 +1,5 @@
 import { CUT, MISSES, READ, WRITTEN } from "./audio/ring.js"
+import { openSource, Shelf } from "./audio/sources.js"
 import { playback } from "./playback.js"
 
 const RAMP = 1440
@@ -136,6 +137,39 @@ function level(heard, hz, from, frames) {
 }
 
 window.proof = {
+  async index(name) {
+    const shelf = new Shelf(await WebAssembly.compileStreaming(fetch("./audio/web_audio.wasm")))
+    const song = new File(Array(96).fill(file(name)), name)
+    async function read(short) {
+      let reads = 0, largest = 0, shortReads = 0
+      const input = {
+        name, size: song.size,
+        slice(at, end) {
+          reads++
+          largest = Math.max(largest, end - at)
+          if (short && end - at > 65536) {
+            shortReads++
+            return song.slice(at, end - 1)
+          }
+          return song.slice(at, end)
+        },
+      }
+      const source = await openSource(input, shelf, () => { throw new Error("expected streaming") })
+      try {
+        source.seek(Math.floor(source.frames * 0.9))
+        const { left, right } = await source.read()
+        const pcm = new Uint8Array(await new Blob([left, right]).arrayBuffer())
+        return { frames: source.frames, reads, largest, shortReads, pcm }
+      } finally {
+        shelf.retire(source, true)
+      }
+    }
+    const normal = await read(false), short = await read(true)
+    const same = normal.frames === short.frames && normal.pcm.length === short.pcm.length &&
+      normal.pcm.some(Boolean) && normal.pcm.every((byte, i) => byte === short.pcm[i])
+    return { same, reads: normal.reads, largest: normal.largest, fallbackReads: short.reads, shortReads: short.shortReads }
+  },
+
   async gapless(a, b, whole, frames) {
     await ready()
     load(1, a)

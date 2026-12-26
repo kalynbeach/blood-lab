@@ -121,6 +121,10 @@ const scenarios: Record<string, Scenario> = {
   "render 44.1 wav split": { call: 'render(["a44.wav", "b44.wav"])', pass: sameRender },
   "render 44.1 flac whole": { call: 'render(["whole44.flac"])', pass: sameRender },
   "render 44.1 flac split": { call: 'render(["a44.flac", "b44.flac"])', pass: sameRender },
+  "mp3 index": {
+    call: 'index("a.mp3")',
+    pass: r => r.same && r.largest <= 4 * 1024 * 1024 && r.reads < r.fallbackReads && r.shortReads === 1,
+  },
   "mp3 48": { call: `compressed("a.mp3", "b.mp3", "whole.wav", ${SPLIT}, ${FRAMES})`, pass: trimmed },
   "mp3 44.1": { call: `compressed("a44.mp3", "b44.mp3", "whole44.wav", ${SPLIT48}, ${FRAMES48})`, pass: trimmed },
   "aac 44.1": { call: `compressed("a44.m4a", "b44.m4a", "whole44.wav", ${SPLIT48}, ${FRAMES48})`, pass: trimmed },
