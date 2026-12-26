@@ -7,9 +7,6 @@ const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), "Library/Caches
 if (!await Bun.file(shell).exists()) throw new Error("Set CHROMIUM_HEADLESS_SHELL to chrome-headless-shell")
 const built = process.argv.find(part => part.startsWith("--built="))?.slice(8)
 const wanted = process.argv.slice(2).filter(part => !part.startsWith("--"))
-const work = await mkdtemp(join(tmpdir(), "plasma-audio-"))
-const media = join(work, "media")
-const site = join(work, "site")
 
 function wav(rate: number, bits: 16 | 32, frames: number, sample: (i: number, channel: number) => number) {
   const size = frames * bits / 4
@@ -42,37 +39,63 @@ const tone = (i: number) => 0.1 * Math.sin(2 * Math.PI * 1000 * i / 48000)
 const SPLIT = 96123, FRAMES = 200321
 const later = music(48000, 40)
 
+function fixtures() {
+  const files = new Set<string>()
+  for (const name of chosen) {
+    const { call, gesture } = scenarios[name]!
+    for (const [, ...args] of gesture ? [call, gesture.call] : [call]) {
+      for (const arg of args.flat()) if (typeof arg === "string") files.add(arg)
+    }
+  }
+  if (files.has("tone.webm")) files.add("tone.wav")
+  if (files.has("center.flac")) files.add("whole.wav")
+  if (files.has("hollow.flac")) files.add("a44.flac")
+  for (const name of ["a", "b"]) {
+    if (files.has(name + ".mp3")) files.add(name + ".wav")
+    if (files.has(name + "44.mp3") || files.has(name + "44.m4a")) files.add(name + "44.wav")
+  }
+  for (const name of ["whole44", "a44", "b44"]) if (files.has(name + ".flac")) files.add(name + ".wav")
+  return files
+}
+
 async function prepare() {
   await $`mkdir -p ${media} ${site}`.quiet()
   const save = (name: string, bytes: Uint8Array) => Bun.write(join(media, name), bytes)
-  const whole = music(48000)
-  await save("whole.wav", wav(48000, 32, FRAMES, whole))
-  await save("a.wav", wav(48000, 32, SPLIT, whole))
-  await save("b.wav", wav(48000, 32, FRAMES - SPLIT, (i, c) => whole(i + SPLIT, c)))
-  await save("c.wav", wav(48000, 32, FRAMES - SPLIT, later))
-  await save("late.wav", wav(48000, 32, FRAMES, (i, c) => i < SPLIT ? whole(i, c) : later(i - SPLIT, c)))
-  const cd = music(44100)
-  await save("whole44.wav", wav(44100, 16, FRAMES, cd))
-  await save("a44.wav", wav(44100, 16, SPLIT, cd))
-  await save("b44.wav", wav(44100, 16, FRAMES - SPLIT, (i, c) => cd(i + SPLIT, c)))
-  await save("index.wav", wav(48000, 32, 48000 * 60, (i, c) => c ? 0.25 : i * 2 ** -22 * 0.25))
-  await save("tone.wav", wav(48000, 32, 48000 * 12, tone))
-  await save("broken.wav", new TextEncoder().encode("not a sound file ".repeat(400)))
-  await save("loud.wav", wav(48000, 32, 48000 * 4, i => i < 48000 ? tone(i) : 14 * tone(i)))
-  for (const name of ["whole44", "a44", "b44"]) await $`flac -s -f ${name}.wav`.cwd(media).quiet()
-  const hollow = await Bun.file(join(media, "a44.flac")).bytes()
-  let sound = 4
-  for (let last = false; !last; sound += 4 + (hollow[sound + 1]! << 16 | hollow[sound + 2]! << 8 | hollow[sound + 3]!)) last = hollow[sound]! > 127
-  await save("hollow.flac", hollow.fill(0, sound))
-  for (const name of ["a", "b"]) {
-    await $`ffmpeg -v error -y -i ${name}.wav -c:a pcm_s16le ${name}16.wav`.cwd(media).quiet()
-    await $`lame --quiet -b 256 ${name}16.wav ${name}.mp3`.cwd(media).quiet()
-    await $`lame --quiet -V 2 ${name}44.wav ${name}44.mp3`.cwd(media).quiet()
-    await $`afconvert -f m4af -d aac -b 256000 ${name}44.wav ${name}44.m4a`.cwd(media).quiet()
+  const files = fixtures()
+  const whole = music(48000), cd = music(44100)
+  const sources = {
+    "whole.wav": () => wav(48000, 32, FRAMES, whole),
+    "a.wav": () => wav(48000, 32, SPLIT, whole),
+    "b.wav": () => wav(48000, 32, FRAMES - SPLIT, (i, c) => whole(i + SPLIT, c)),
+    "c.wav": () => wav(48000, 32, FRAMES - SPLIT, later),
+    "late.wav": () => wav(48000, 32, FRAMES, (i, c) => i < SPLIT ? whole(i, c) : later(i - SPLIT, c)),
+    "whole44.wav": () => wav(44100, 16, FRAMES, cd),
+    "a44.wav": () => wav(44100, 16, SPLIT, cd),
+    "b44.wav": () => wav(44100, 16, FRAMES - SPLIT, (i, c) => cd(i + SPLIT, c)),
+    "index.wav": () => wav(48000, 32, 48000 * 60, (i, c) => c ? 0.25 : i * 2 ** -22 * 0.25),
+    "tone.wav": () => wav(48000, 32, 48000 * 12, tone),
+    "broken.wav": () => new TextEncoder().encode("not a sound file ".repeat(400)),
+    "loud.wav": () => wav(48000, 32, 48000 * 4, i => i < 48000 ? tone(i) : 14 * tone(i)),
   }
-  await $`ffmpeg -v error -y -i whole.wav -af ${"pan=5.1|c2=c0"} -c:a flac center.flac`.cwd(media).quiet()
-  await $`ffmpeg -v error -y -f lavfi -i testsrc=size=320x180:rate=30:duration=12 -i tone.wav -c:v libvpx -b:v 400k -c:a libopus -b:a 192k tone.webm`.cwd(media).quiet()
-  const long = ["wav", "flac", "mp3"].filter(kind => chosen.includes(`stream ${kind}`))
+  for (const [name, generate] of Object.entries(sources)) if (files.has(name)) await save(name, generate())
+  for (const name of ["whole44", "a44", "b44"]) if (files.has(name + ".flac")) await $`flac -s -f ${name}.wav`.cwd(media).quiet()
+  if (files.has("hollow.flac")) {
+    const hollow = await Bun.file(join(media, "a44.flac")).bytes()
+    let sound = 4
+    for (let last = false; !last; sound += 4 + (hollow[sound + 1]! << 16 | hollow[sound + 2]! << 8 | hollow[sound + 3]!)) last = hollow[sound]! > 127
+    await save("hollow.flac", hollow.fill(0, sound))
+  }
+  for (const name of ["a", "b"]) {
+    if (files.has(name + ".mp3")) {
+      await $`ffmpeg -v error -y -i ${name}.wav -c:a pcm_s16le ${name}16.wav`.cwd(media).quiet()
+      await $`lame --quiet -b 256 ${name}16.wav ${name}.mp3`.cwd(media).quiet()
+    }
+    if (files.has(name + "44.mp3")) await $`lame --quiet -V 2 ${name}44.wav ${name}44.mp3`.cwd(media).quiet()
+    if (files.has(name + "44.m4a")) await $`afconvert -f m4af -d aac -b 256000 ${name}44.wav ${name}44.m4a`.cwd(media).quiet()
+  }
+  if (files.has("center.flac")) await $`ffmpeg -v error -y -i whole.wav -af ${"pan=5.1|c2=c0"} -c:a flac center.flac`.cwd(media).quiet()
+  if (files.has("tone.webm")) await $`ffmpeg -v error -y -f lavfi -i testsrc=size=320x180:rate=30:duration=12 -i tone.wav -c:v libvpx -b:v 400k -c:a libopus -b:a 192k tone.webm`.cwd(media).quiet()
+  const long = ["wav", "flac", "mp3"].filter(kind => files.has(`long.${kind}`))
   if (long.length) {
     await $`ffmpeg -v error -y -f lavfi -i ${"aevalsrc=0.2*sin(2*PI*t*(200+t/9))|0.2*sin(2*PI*330*t):s=44100:d=2700"} -c:a pcm_s16le long.wav`.cwd(media).quiet()
     if (long.includes("flac")) await $`flac -s -f -1 long.wav`.cwd(media).quiet()
@@ -95,7 +118,15 @@ const serve = (isolated: boolean) => Bun.serve({
 })
 
 type Pass = (result: any) => boolean
-type Scenario = { call: string, pass: Pass, origin?: number, isolated?: false, gesture?: { call: string, pass: Pass } }
+type Fixture = `${string}.${"wav" | "flac" | "mp3" | "m4a" | "webm"}`
+type Call = [method: string, ...args: (Fixture | Fixture[] | number | boolean)[]]
+type Step = { call: Call, pass: Pass }
+type Scenario = Step & { origin?: number, isolated?: false, gesture?: Step }
+
+function expression([method, ...args]: Call) {
+  return `proof.${method}(...${JSON.stringify(args)})`
+}
+
 const exact: Pass = r => r.aligned && r.compared > 0 && r.wrong === 0 && r.after === 0 && r.misses === 0
 const trimmed: Pass = r => [r.early, r.beforeJoin, r.acrossJoin, r.afterJoin, r.end].every(x => x.lag === 0 && x.match > 0.9999) && r.firstFrame <= 1 && Math.abs(r.framesPastEnd) <= 1 && r.misses === 0
 const fresh: Pass = r => r.stale === 0 && r.landed && r.misses === 0
@@ -113,49 +144,55 @@ const sameRender: Pass = r => r.misses === 0 && r.sha === (render ||= r.sha)
 const WRAP = 2 ** 31 - 60000
 const SPLIT48 = Math.round(SPLIT * 160 / 147), FRAMES48 = Math.round(FRAMES * 160 / 147)
 const scenarios: Record<string, Scenario> = {
-  codecs: { call: "codecs()", pass: r => r.mp3 && r["mp4a.40.2"] },
-  gapless: { call: `gapless("a.wav", "b.wav", "whole.wav", ${FRAMES})`, pass: exact },
-  "gapless past 2^31": { call: `gapless("a.wav", "b.wav", "whole.wav", ${FRAMES})`, pass: exact, origin: WRAP },
-  "gapless past 2^32": { call: `gapless("a.wav", "b.wav", "whole.wav", ${FRAMES})`, pass: exact, origin: -60000 },
-  "render 44.1 wav whole": { call: 'render(["whole44.wav"])', pass: sameRender },
-  "render 44.1 wav split": { call: 'render(["a44.wav", "b44.wav"])', pass: sameRender },
-  "render 44.1 flac whole": { call: 'render(["whole44.flac"])', pass: sameRender },
-  "render 44.1 flac split": { call: 'render(["a44.flac", "b44.flac"])', pass: sameRender },
-  "mp3 48": { call: `compressed("a.mp3", "b.mp3", "whole.wav", ${SPLIT}, ${FRAMES})`, pass: trimmed },
-  "mp3 44.1": { call: `compressed("a44.mp3", "b44.mp3", "whole44.wav", ${SPLIT48}, ${FRAMES48})`, pass: trimmed },
-  "aac 44.1": { call: `compressed("a44.m4a", "b44.m4a", "whole44.wav", ${SPLIT48}, ${FRAMES48})`, pass: trimmed },
-  "late cue": { call: `lateCue("a.wav", "b.wav", "c.wav", "late.wav", ${Math.round(SPLIT / 48)}, ${FRAMES}, 420, 3)`, pass: exact },
-  "cue after the join is rendered": { call: `lateCue("a.wav", "b.wav", "c.wav", "late.wav", ${Math.round(SPLIT / 48)}, ${FRAMES}, 150, 3)`, pass: r => exact(r) && !r.order.includes("Advanced 2") },
-  "withdrawn join": { call: `withdrawn("a.wav", "b.wav", ${Math.floor(SPLIT / 48)}, 0)`, pass: withdrawn },
-  "withdrawn fade": { call: `withdrawn("a.wav", "b.wav", ${Math.floor(SPLIT / 48)}, 1000)`, pass: withdrawn },
-  "withdrawn in the last block": { call: `lastBlock("a.wav", "b.wav", "c.wav", ${SPLIT}, 128)`, pass: replaced },
-  "withdrawn on the last frame": { call: `lastBlock("a.wav", "b.wav", "c.wav", ${SPLIT}, 1)`, pass: replaced },
-  storm: { call: `storm("index.wav", ${48000 * 60})`, pass: fresh },
-  "storm past 2^31": { call: `storm("index.wav", ${48000 * 60})`, pass: fresh, origin: WRAP },
-  "seek wav": { call: 'seekExact("whole.wav", "whole.wav", 1234)', pass: exact },
-  "seek mp3": { call: 'seekCompressed("a.mp3", "whole.wav", 700)', pass: inPlace },
-  "surround flac": { call: 'seekCompressed("center.flac", "whole.wav", 1500)', pass: inPlace },
-  "equalizer audio": { call: 'equalizer("tone.wav", false)', pass: shaped },
-  "equalizer video": { call: 'equalizer("tone.webm", true)', pass: r => shaped(r) && r.picture[0] === 320 },
-  busy: { call: 'busy("tone.wav")', pass: steady },
-  "busy past 2^31": { call: 'busy("tone.wav")', pass: steady, origin: WRAP },
-  controls: { call: 'controls("tone.wav")', pass: r => r.waited === 1000 && r.stillPaused && r.sought === 3000 && r.moved > 3300 && r.recovered === "running" && r.quietAfterHalt },
-  broken: { call: 'broken("a.wav", "broken.wav")', pass: refused },
-  "broken sound": { call: 'broken("a.wav", "hollow.flac")', pass: refused },
-  "broken sound before a cue": { call: 'silent("hollow.flac", "a.wav")', pass: r => r.order.join() === "Loaded 1,Failed 1,Loaded 2,Ended 2" },
-  limiter: { call: 'limiter("loud.wav")', pass: r => !r.before && r.litAt >= 48000 - 2048 && r.litAt < 48000 + 9600 && r.held && !r.afterCut },
-  flood: { call: 'flood("a.wav", "tone.webm")', pass: r => r.most <= 2 && r.started < 10 && r.order.join() === "Loaded 1,Advanced 2" },
-  crossfade: { call: 'crossfade("a.wav", "b.wav", 1000)', pass: r => Math.abs(r.frames - (FRAMES - 48000)) <= 1 && r.misses === 0 },
-  rebuild: { call: 'rebuild("tone.wav")', pass: r => r.replaced && r.oldState === "closed" && r.playing && r.soundAfter },
-  locked: { call: 'lockedStart("tone.wav")', pass: r => r.contexts === 0 && r.position === 0, gesture: { call: "lockedEnd()", pass: r => r.contexts === 2 && r.position > 0 } },
-  "video after a song": { call: 'lockedStart("tone.wav")', pass: r => r.contexts === 0, gesture: { call: 'thenVideo("tone.webm")', pass: r => !r.activation && r.position > 500 } },
-  "no isolation": { call: 'plain("tone.wav")', pass: r => !r.isolated && r.position > 0 && r.warnings.length === 1 && r.copyHeardSilent, isolated: false },
-  "stream wav": { call: 'stream("long.wav", 25)', pass: streamed },
-  "stream flac": { call: 'stream("long.flac", 25)', pass: streamed },
-  "stream mp3": { call: 'stream("long.mp3", 25)', pass: streamed },
+  codecs: { call: ["codecs"], pass: r => r.mp3 && r["mp4a.40.2"] },
+  gapless: { call: ["gapless", "a.wav", "b.wav", "whole.wav", FRAMES], pass: exact },
+  "gapless past 2^31": { call: ["gapless", "a.wav", "b.wav", "whole.wav", FRAMES], pass: exact, origin: WRAP },
+  "gapless past 2^32": { call: ["gapless", "a.wav", "b.wav", "whole.wav", FRAMES], pass: exact, origin: -60000 },
+  "render 44.1 wav whole": { call: ["render", ["whole44.wav"]], pass: sameRender },
+  "render 44.1 wav split": { call: ["render", ["a44.wav", "b44.wav"]], pass: sameRender },
+  "render 44.1 flac whole": { call: ["render", ["whole44.flac"]], pass: sameRender },
+  "render 44.1 flac split": { call: ["render", ["a44.flac", "b44.flac"]], pass: sameRender },
+  "mp3 48": { call: ["compressed", "a.mp3", "b.mp3", "whole.wav", SPLIT, FRAMES], pass: trimmed },
+  "mp3 44.1": { call: ["compressed", "a44.mp3", "b44.mp3", "whole44.wav", SPLIT48, FRAMES48], pass: trimmed },
+  "aac 44.1": { call: ["compressed", "a44.m4a", "b44.m4a", "whole44.wav", SPLIT48, FRAMES48], pass: trimmed },
+  "late cue": { call: ["lateCue", "a.wav", "b.wav", "c.wav", "late.wav", Math.round(SPLIT / 48), FRAMES, 420, 3], pass: exact },
+  "cue after the join is rendered": { call: ["lateCue", "a.wav", "b.wav", "c.wav", "late.wav", Math.round(SPLIT / 48), FRAMES, 150, 3], pass: r => exact(r) && !r.order.includes("Advanced 2") },
+  "withdrawn join": { call: ["withdrawn", "a.wav", "b.wav", Math.floor(SPLIT / 48), 0], pass: withdrawn },
+  "withdrawn fade": { call: ["withdrawn", "a.wav", "b.wav", Math.floor(SPLIT / 48), 1000], pass: withdrawn },
+  "withdrawn in the last block": { call: ["lastBlock", "a.wav", "b.wav", "c.wav", SPLIT, 128], pass: replaced },
+  "withdrawn on the last frame": { call: ["lastBlock", "a.wav", "b.wav", "c.wav", SPLIT, 1], pass: replaced },
+  storm: { call: ["storm", "index.wav", 48000 * 60], pass: fresh },
+  "storm past 2^31": { call: ["storm", "index.wav", 48000 * 60], pass: fresh, origin: WRAP },
+  "seek wav": { call: ["seekExact", "whole.wav", "whole.wav", 1234], pass: exact },
+  "seek mp3": { call: ["seekCompressed", "a.mp3", "whole.wav", 700], pass: inPlace },
+  "surround flac": { call: ["seekCompressed", "center.flac", "whole.wav", 1500], pass: inPlace },
+  "equalizer audio": { call: ["equalizer", "tone.wav", false], pass: shaped },
+  "equalizer video": { call: ["equalizer", "tone.webm", true], pass: r => shaped(r) && r.picture[0] === 320 },
+  busy: { call: ["busy", "tone.wav"], pass: steady },
+  "busy past 2^31": { call: ["busy", "tone.wav"], pass: steady, origin: WRAP },
+  controls: { call: ["controls", "tone.wav"], pass: r => r.waited === 1000 && r.stillPaused && r.sought === 3000 && r.moved > 3300 && r.recovered === "running" && r.quietAfterHalt },
+  broken: { call: ["broken", "a.wav", "broken.wav"], pass: refused },
+  "broken sound": { call: ["broken", "a.wav", "hollow.flac"], pass: refused },
+  "broken sound before a cue": { call: ["silent", "hollow.flac", "a.wav"], pass: r => r.order.join() === "Loaded 1,Failed 1,Loaded 2,Ended 2" },
+  limiter: { call: ["limiter", "loud.wav"], pass: r => !r.before && r.litAt >= 48000 - 2048 && r.litAt < 48000 + 9600 && r.held && !r.afterCut },
+  flood: { call: ["flood", "a.wav", "tone.webm"], pass: r => r.most <= 2 && r.started < 10 && r.order.join() === "Loaded 1,Advanced 2" },
+  crossfade: { call: ["crossfade", "a.wav", "b.wav", 1000], pass: r => Math.abs(r.frames - (FRAMES - 48000)) <= 1 && r.misses === 0 },
+  rebuild: { call: ["rebuild", "tone.wav"], pass: r => r.replaced && r.oldState === "closed" && r.playing && r.soundAfter },
+  locked: { call: ["lockedStart", "tone.wav"], pass: r => r.contexts === 0 && r.position === 0, gesture: { call: ["lockedEnd"], pass: r => r.contexts === 2 && r.position > 0 } },
+  "video after a song": { call: ["lockedStart", "tone.wav"], pass: r => r.contexts === 0, gesture: { call: ["thenVideo", "tone.webm"], pass: r => !r.activation && r.position > 500 } },
+  "no isolation": { call: ["plain", "tone.wav"], pass: r => !r.isolated && r.position > 0 && r.warnings.length === 1 && r.copyHeardSilent, isolated: false },
+  "stream wav": { call: ["stream", "long.wav", 25], pass: streamed },
+  "stream flac": { call: ["stream", "long.flac", 25], pass: streamed },
+  "stream mp3": { call: ["stream", "long.mp3", 25], pass: streamed },
 }
 
 const chosen = Object.keys(scenarios).filter(name => !wanted.length || wanted.some(part => name.startsWith(part)))
+if (!chosen.length) throw new Error(`No audio scenarios match ${wanted.join(", ")}`)
+
+const work = await mkdtemp(join(tmpdir(), "plasma-audio-"))
+const media = join(work, "media")
+const site = join(work, "site")
+
 const servers = [serve(true), serve(false)]
 let browser: Bun.Subprocess<"ignore", "ignore", "pipe"> | undefined
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => browser?.kill())
@@ -220,13 +257,13 @@ try {
       if (!passed) process.exitCode = 1
     }
     try {
-      const result = await evaluate(`proof.${scenario.call}`, !scenario.gesture)
+      const result = await evaluate(expression(scenario.call), !scenario.gesture)
       if (sampling) clearInterval(sampling)
       const grown = sizes.length ? sizes.at(-1)! - sizes[1]! : 0
       judge(name, sampling ? { ...result, residentMiB: sizes } : result, scenario.pass(result) && grown < 4 && (!sampling || sizes.length > 3))
       if (scenario.gesture) {
         for (const type of ["mousePressed", "mouseReleased"]) await call("Input.dispatchMouseEvent", { type, x: 200, y: 200, button: "left", clickCount: 1 })
-        const after = await evaluate(`proof.${scenario.gesture.call}`, false)
+        const after = await evaluate(expression(scenario.gesture.call), false)
         judge(name + " after a gesture", after, scenario.gesture.pass(after))
       }
     } catch (error) {
