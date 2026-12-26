@@ -148,12 +148,32 @@ test "a saved library is listed and counted as soon as it is opened" {
     assert a.rows == was.rows && a.counts == was.counts && a.total == was.total && a.rows.len() > 20
 }
 
-test "a menu or a sheet too tall for the window stays inside it and scrolls to its last row" {
+priv fn crates() -> Bench {
     let a = demo.app()
     for i in 0..40u64 { demo.tell(mut a, .Player(.NewList { name: "Crate ${i + 1}", tracks: [] })) }
     a.w = 760.0
     a.h = 520.0
-    let b = bench(a)
+    bench(a)
+}
+
+test "the new playlist button scrolls and clips with its plus" {
+    let b = crates()
+    let row = b.at("Night drive")
+    b.wheel(row.x + 20.0, row.y, SOURCE)
+    let plus = scene(b.rig.a).icons.find { i => i.glyph is .Plus } ?? fail std.NotFound {}
+    assert plus.x == row.x + row.w - 17.0 && plus.y == row.y - SOURCE - 12.0
+    let button = b.at("New Playlist")
+    assert button.x + button.w / 2.0 == plus.x && button.y + button.h / 2.0 == plus.y
+    b.click(plus.x, plus.y)
+    assert b.rig.a.sheet is .Name(_)
+    b.key(ESCAPE)
+    b.wheel(row.x + 20.0, row.y, 5000.0)
+    assert !b.has("New Playlist")
+    assert !scene(b.rig.a).icons.any { i => i.glyph is .Plus }
+}
+
+test "a menu or a sheet too tall for the window stays inside it and scrolls to its last row" {
+    let b = crates()
     demo.tell(mut b.rig.a, .Open(menu_at(.AddTo, 300.0, 300.0)))
     b.scene.invalidate()
     b.wait(0.1)
