@@ -31,6 +31,10 @@ The producer reads at most the free space reported for each mixer slot. It alone
 
 ExtAudioFile handles ordinary audio and labelled multichannel downmixing. For unlabelled channels, the first two carry left and right and each remaining channel contributes equally to both. MP3 timing comes from Core Audio or validated Xing or Info metadata. Files with no timing metadata can retain encoder delay or padding. AVAssetReader aligns movie audio to presentation time and fills a short tail with silence up to the asset duration.
 
+For indexed native FLAC, a seek can start Core Audio near the target. The decoder checks fixed 4,096-sample blocks, 44.1 or 48 kHz, one or two channels, and 16 or 24 bits. It validates the frame sequence and checksums from a nearby seek point through the requested block, plus the final frame.
+
+The new start must fall on a whole output frame. At 44.1 kHz, every 147 source frames become 160 output frames. Starting on a multiple of 147 blocks keeps rounding at EOF consistent with the original file. Core Audio must report the expected length and position in source frames and fill the first request. Otherwise playback starts from the ordinary decoder, already positioned at the same target. This includes short first reads near the end of a resampled file.
+
 ## Snapshot safety
 
 The ring stores 16,384 stereo frames. Its producer may write at most 8,192 frames ahead of the played cursor. Each stereo pair is a single lock-free atomic 64-bit word. The producer publishes complete frames before advancing the head. The callback reads a published head, drains up to it, and publishes the tail. Cuts rewind only the unread head. The tail never goes backward.
@@ -47,6 +51,15 @@ for sanitizer in address thread; do
         -framework AudioToolbox -framework CoreAudio -o "$TMPDIR/output-$sanitizer"
     "$TMPDIR/output-$sanitizer"
 done
+```
+
+From the same directory, compare indexed FLAC reads against Core Audio through EOF and exercise fallback after an invalid seek point, a mismatched decoder position or a short first read.
+
+```sh
+clang -O2 -g -Wall -Wextra -Werror -fobjc-arc -fsanitize=address,undefined tests/flac.m \
+    -framework AudioToolbox -framework AVFoundation -framework CoreMedia -framework Foundation \
+    -o "$TMPDIR/flac"
+"$TMPDIR/flac"
 ```
 
 The hardware path pins the output unit to the selected default device and checks the route, nominal rate and callback heartbeat on the producer. A change or a stalled unit causes a restart at the same ring cursor. Two seconds after a pause or halt the unit closes, so a paused player never keeps the Mac awake, and Play opens it again. Losing a headphone route pauses playback. Bluetooth audio is treated as a headphone route, which can also pause on disconnecting a Bluetooth speaker. These checks simulate route changes. Hardware behavior and audible quality require separate listening tests.
