@@ -207,40 +207,13 @@ pub fn matching(m: Model, s: Smart) -> u64 {
     let cap = if s.limit is .Some(limit) { limit.count } else { m.library.tracks.len() }
     let .Some(members) = memberships(m, s) else { return 0 }
     let rules = folded_rules(s)
+    rules.sort_by { a, b => (a is .Text { .. }).cmp(b is .Text { .. }) }
     let count: u64 = 0
     for t in m.library.tracks {
         if count == cap { break }
         if matches(t, rules, s.all, m.now_ms, members) { count += 1 }
     }
     count
-}
-
-pub fn recount(m: Model, s: Smart, previous: u64) -> u64 {
-    if !s.live { return previous }
-    if m.live.stats is .Many { return matching(m, s) }
-    for rule in s.rules {
-        if rule is .Playlist { .. } | .Date { op: .InLastDays(_) | .NotInLastDays(_), .. } { return matching(m, s) }
-    }
-    let .One(before) = m.live.stats else { return previous }
-    let .Some(at) = position(m, before.id) else { return matching(m, s) }
-    let members: Map<ListId, Set<TrackId>> = Map.new()
-    let rules = folded_rules(s)
-    let was = matches(before, rules, s.all, m.now_ms, members)
-    let now = matches(m.library.tracks[at], rules, s.all, m.now_ms, members)
-    if s.limit is .Some(limit) {
-        if limit.unit != .Items {
-            if was != now || (now && limit.by is .HighestRated | .MostPlayed | .LeastPlayed | .RecentlyPlayed) {
-                return matching(m, s)
-            }
-            return previous
-        }
-        if previous == limit.count {
-            if was && !now { return matching(m, s) }
-            return previous
-        }
-    }
-    if was == now { return previous }
-    if now { previous + 1 } else { previous - 1 }
 }
 
 fn smart_rows(m: Model, s: Smart) -> Vec<Row> {

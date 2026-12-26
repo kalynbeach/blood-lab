@@ -230,10 +230,7 @@ fn library_on(mut m: Model, move msg: Msg, mut out: Vec<Cmd>) {
         .Rate { tracks, stars } => {
             if stars > 5 { return }
             for id in tracks {
-                if position(m, id) is .Some(i) {
-                    changing_stats(mut m, i)
-                    m.library.tracks[i].rating = stars
-                }
+                if position(m, id) is .Some(i) { m.library.tracks[i].rating = stars }
             }
         }
         .Edit { tracks, tags } => {
