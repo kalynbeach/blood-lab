@@ -64,11 +64,19 @@ window.draw = async (name, samples, count) => {
   device.queue.submit([encoder.finish()])
   await pixels.mapAsync(GPUMapMode.READ)
   const source = new Uint8Array(pixels.getMappedRange())
-  const out = new Uint8Array(w*h*4)
-  for (let y = 0; y < h; y++) out.set(source.subarray(y*stride, y*stride + w*4), y*w*4)
-  await fetch(name + (count ? '.count' : '.webgpu'), { method: 'POST', body: out })
+  let loops = 0
+  if (count) {
+    for (let y = 0; y < h; y++) {
+      const start = y*stride
+      for (let i = start; i < start + w*4; i += 4) loops = Math.max(loops, source[i])
+    }
+  } else {
+    const out = new Uint8Array(w*h*4)
+    for (let y = 0; y < h; y++) out.set(source.subarray(y*stride, y*stride + w*4), y*w*4)
+    await fetch(name + '.webgpu', { method: 'POST', body: out })
+  }
   for (const b of [pixels, resolve, read]) b.destroy()
   querySet.destroy()
   texture.destroy()
-  return { times, compile }
+  return { times, compile, loops }
 }

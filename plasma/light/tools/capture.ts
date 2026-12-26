@@ -45,26 +45,23 @@ export async function capture(folder: string, names: string[], samples = 0): Pro
     const web = await withChrome(async open => {
       const run = async (count: boolean) => {
         const page: Page = await open(server.url.href, 400, 300, 1)
-        const out: Record<string, { times: number[], compile: number }> = {}
+        const out: Record<string, { times: number[], loops: number }> = {}
         for (const name of names) out[name] = await page.run(`draw(${JSON.stringify(name)}, ${count ? 1 : total}, ${count})`)
         page.close()
         return out
       }
-      const times = await run(false)
-      await run(true)
-      return times
+      return { frames: await run(false), counts: await run(true) }
     })
     const out: Record<string, Capture> = {}
     for (const name of names) {
-      const [a, b, count] = await Promise.all(['metal', 'webgpu', 'count'].map(host => rgba(folder, name, host)))
-      let apart = 0, differing = 0, loops = 0
-      for (let i = 0; i < a!.length; i++) {
-        const d = Math.abs(a![i]! - b![i]!)
+      const [a, b] = await Promise.all([rgba(folder, name, 'metal'), rgba(folder, name, 'webgpu')])
+      let apart = 0, differing = 0
+      for (let i = 0; i < a.length; i++) {
+        const d = Math.abs(a[i]! - b[i]!)
         if (d > apart) apart = d
         if (d > 2) differing++
-        if (i % 4 === 0 && count![i]! > loops) loops = count![i]!
       }
-      out[name] = { metal: timing(JSON.parse(await Bun.file(`${folder}/${name}.metal.times`).text())), webgpu: timing(web[name]!.times), apart, differing, loops }
+      out[name] = { metal: timing(JSON.parse(await Bun.file(`${folder}/${name}.metal.times`).text())), webgpu: timing(web.frames[name]!.times), apart, differing, loops: web.counts[name]!.loops }
     }
     return out
   } finally {
