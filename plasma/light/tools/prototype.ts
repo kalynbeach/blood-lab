@@ -37,6 +37,7 @@ const extract = `(() => {
 })()`
 
 export async function prototype(folder: string, cases: Case[]) {
+  if (!cases.length) return
   await withChrome(async open => {
     for (const c of cases) {
       const view = await open(`file://${page}?t=4&${c.query}#${c.mode}`, 1300, 900, c.scale ?? 2)
@@ -46,7 +47,7 @@ export async function prototype(folder: string, cases: Case[]) {
       await Bun.write(`${folder}/${c.name}.json`, JSON.stringify(shot))
       await Bun.write(`${folder}/${c.name}.prototype`, Buffer.from(pixels, 'base64'))
       await view.shot(`${folder}/${c.name}.page.png`, clip)
-      view.close()
+      await view.close()
     }
   })
 }
