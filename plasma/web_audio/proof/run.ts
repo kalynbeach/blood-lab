@@ -145,6 +145,7 @@ const scenarios: Record<string, Scenario> = {
   "broken sound before a cue": { call: 'silent("hollow.flac", "a.wav")', pass: r => r.order.join() === "Loaded 1,Failed 1,Loaded 2,Ended 2" },
   limiter: { call: 'limiter("loud.wav")', pass: r => !r.before && r.litAt >= 48000 - 2048 && r.litAt < 48000 + 9600 && r.held && !r.afterCut },
   flood: { call: 'flood("a.wav", "tone.webm")', pass: r => r.most <= 2 && r.started < 10 && r.order.join() === "Loaded 1,Advanced 2" },
+  superseded: { call: 'superseded("a.mp3")', pass: r => r.reason === "superseded" && r.reads === 1 && r.reused && r.sound },
   crossfade: { call: 'crossfade("a.wav", "b.wav", 1000)', pass: r => Math.abs(r.frames - (FRAMES - 48000)) <= 1 && r.misses === 0 },
   rebuild: { call: 'rebuild("tone.wav")', pass: r => r.replaced && r.oldState === "closed" && r.playing && r.soundAfter },
   locked: { call: 'lockedStart("tone.wav")', pass: r => r.contexts === 0 && r.position === 0, gesture: { call: "lockedEnd()", pass: r => r.contexts === 2 && r.position > 0 } },
