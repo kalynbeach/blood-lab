@@ -67,7 +67,7 @@ class Reader {
 
   numbers(count) { return this.blood.doubles(this.out, count) }
 
-  async open(file) {
+  async open(file, isClosed) {
     const { e } = this.blood
     const name = new TextEncoder().encode(file.name)
     this.file = file
@@ -75,6 +75,7 @@ class Reader {
     this.handle = e.source_new(this.input, name.length, file.size)
     let bytes = new Uint8Array()
     for (;;) {
+      if (isClosed?.()) throw new Unplayable("superseded")
       const length = this.load(bytes)
       const status = e.source_open(this.handle, length ? this.input : 0, length, this.out, 256)
       if (status === FAILED) throw new Unplayable("format")
@@ -336,10 +337,10 @@ class Whole {
   close() { this.left = this.right = null }
 }
 
-export async function openSource(file, shelf, decodeWhole) {
+export async function openSource(file, shelf, decodeWhole, isClosed) {
   const reader = shelf.take()
   try {
-    const shape = await reader.open(file)
+    const shape = await reader.open(file, isClosed)
     if (shape.kind === 1) return new Plain(reader, shape)
     let refusal = new Unplayable("codec")
     if (shape.kind === 2) {
