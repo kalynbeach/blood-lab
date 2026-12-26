@@ -23,10 +23,20 @@ export async function png(file: string, { w, h, data }: Image) {
 export const canvas = (w: number, h: number): Image => ({ w, h, data: new Uint8Array(w*h*4).fill(255) })
 
 export function paste(onto: Image, from: Image, x: number, y: number, part = { x: 0, y: 0, w: from.w, h: from.h }, zoom = 1) {
-  for (let j = 0; j < part.h*zoom; j++) {
-    for (let i = 0; i < part.w*zoom; i++) {
-      const s = ((part.y + Math.floor(j/zoom))*from.w + part.x + Math.floor(i/zoom))*4
-      onto.data.set(from.data.subarray(s, s + 4), ((y + j)*onto.w + x + i)*4)
+  for (let j = 0; j < part.h; j++) {
+    const start = ((part.y + j)*from.w + part.x)*4
+    const row = from.data.subarray(start, start + part.w*4)
+    const dest = ((y + j*zoom)*onto.w + x)*4
+    if (zoom === 1) {
+      onto.data.set(row, dest)
+      continue
+    }
+    for (let i = 0; i < part.w; i++) {
+      const pixel = row.subarray(i*4, i*4 + 4)
+      for (let k = 0; k < zoom; k++) onto.data.set(pixel, dest + (i*zoom + k)*4)
+    }
+    for (let k = 1; k < zoom; k++) {
+      onto.data.copyWithin(dest + k*onto.w*4, dest, dest + part.w*zoom*4)
     }
   }
 }
