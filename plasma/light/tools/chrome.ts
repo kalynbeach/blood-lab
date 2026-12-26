@@ -6,7 +6,7 @@ const flags = ['--remote-debugging-port=0', '--mute-audio', '--hide-scrollbars',
 
 type Clip = { x: number, y: number, width: number, height: number }
 
-export type Page = { run: <T>(code: string) => Promise<T>, shot: (file: string, clip: Clip) => Promise<void>, close: () => void }
+export type Page = { run: <T>(code: string) => Promise<T>, shot: (file: string, clip: Clip) => Promise<void>, close: () => Promise<void> }
 
 export async function withChrome<T>(work: (open: (url: string, w: number, h: number, scale: number) => Promise<Page>) => Promise<T>): Promise<T> {
   const profile = mkdtempSync(tmpdir() + '/plasma-light-')
@@ -52,7 +52,11 @@ export async function withChrome<T>(work: (open: (url: string, w: number, h: num
           return result.value
         },
         shot: async (file, clip) => { await Bun.write(file, Buffer.from((await call('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 1 } })).data, 'base64')) },
-        close: () => socket.close(),
+        close: async () => {
+          const closed = new Promise<void>(done => { socket.onclose = () => done() })
+          await call('Page.close')
+          await closed
+        },
       }
     })
   } finally {
