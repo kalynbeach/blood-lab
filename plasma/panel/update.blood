@@ -87,13 +87,13 @@ fn source_total(a: App) -> u64 {
 }
 
 fn edit_search(mut a: App, move text: str) {
-    let previous = std.mem.replace(mut a.filter.search, move text)
     a.scroll[lane(.Table)] = 0.0
-    if a.source != .Music || a.player.scan.is_some() || a.waiting || a.total != a.player.library.tracks.len() {
+    if a.source != .Music {
+        a.filter.search = move text
         refresh(mut a)
         return
     }
-    if player.search_music(a.player, a.rows, previous, mut a.filter) is .Some(listing) {
+    if player.search_music(a.player, a.rows, a.basis, mut a.filter, move text) is .Some(listing) {
         apply_listing(mut a, move listing)
         return
     }
@@ -101,6 +101,7 @@ fn edit_search(mut a: App, move text: str) {
 }
 
 priv fn settle_listing(mut a: App) {
+    a.basis = player.search_basis(a.player, a.source, a.filter)
     a.picked.anchor = 0
     if a.picked.count > 0 {
         for i in 0..a.picked.marks.len() {

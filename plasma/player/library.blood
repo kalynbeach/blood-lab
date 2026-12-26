@@ -84,6 +84,7 @@ priv fn refresh_file(mut t: Track, move file: Found) {
 fn place_key(p: Place) -> str { "${p.root.raw}:${p.path}" }
 
 pub fn reindex(mut lib: Library) {
+    lib.revision += 1
     lib.index.clear()
     lib.places.clear()
     lib.keys.clear()
@@ -210,6 +211,7 @@ priv fn scan_event(mut m: Model, move event: Event) -> bool {
 }
 
 fn library_on(mut m: Model, move msg: Msg, mut out: Vec<Cmd>) {
+    m.library.revision += 1
     if m.library.keys.len() != m.library.tracks.len() { reindex(mut m.library) }
     match move msg {
         .ChooseFolder => { out.push(.ChooseFolder); return }

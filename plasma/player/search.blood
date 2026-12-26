@@ -226,11 +226,20 @@ priv fn scan_music(m: Model, terms: [str], all: bool) -> Option<Listing> {
     .Some(listing_of(m, result, move choices))
 }
 
-pub fn search_music(m: Model, shown: Vec<Item>, previous: str, mut filter: Filter) -> Option<Listing> {
+@derive(Eq)
+pub struct SearchBasis { revision: u64, sort: Sort, text: str }
+
+pub fn search_basis(m: Model, source: Source, filter: Filter) -> Option<SearchBasis> {
+    if source != .Music || m.settings.sort.column is .Plays | .Played || m.library.keys.len() != m.library.tracks.len()
+        || !filter.genres.is_empty() || !filter.artists.is_empty() || !filter.albums.is_empty() { return .None }
+    .Some(SearchBasis { revision: m.library.revision, sort: m.settings.sort, text: filter.search.clone() })
+}
+
+pub fn search_music(m: Model, shown: Vec<Item>, basis: Option<SearchBasis>, mut filter: Filter, move text: str) -> Option<Listing> {
+    let current = basis.is_some() && basis == search_basis(m, .Music, filter)
+    let previous = std.mem.replace(mut filter.search, move text)
+    if !current { return .Some(listing(m, .Music, mut filter, m.settings.sort)) }
     let n = m.library.tracks.len()
-    if m.library.keys.len() != n || !filter.genres.is_empty() || !filter.artists.is_empty() || !filter.albums.is_empty() {
-        return .Some(listing(m, .Music, mut filter, m.settings.sort))
-    }
     let all = shown.len() == n
     if all && previous.starts_with(filter.search) { return .None }
     let terms = search_terms(filter.search)

@@ -281,3 +281,14 @@ test "search sees a retagged file before the pending scan refresh" {
     demo.tell(mut a, .Search("needle drop"))
     assert a.rows.len() == 1 && a.rows[0].track == a.player.library.tracks[0].id
 }
+
+test "search finds a newly matching track even when the panel missed the edit" {
+    let a = demo.app()
+    demo.tell(mut a, .Search("needle"))
+    assert a.rows.is_empty()
+    let id = a.player.library.tracks[0].id
+    let out: Vec<player.Cmd> = []
+    player.on(mut a.player, .Edit { tracks: [id], tags: player.TagEdit { title: .Some("Needle Drop") } }, mut out)
+    demo.tell(mut a, .Search("needle drop"))
+    assert a.rows == [player.Item { track: id }] && a.choices.albums == ["Low Tide Radio"]
+}
