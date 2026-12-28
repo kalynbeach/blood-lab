@@ -4,7 +4,7 @@ Find the sets and tracks that reference a sample, inspect a saved arrangement, o
 
 ## Try the fixture
 
-Use an Apple silicon Mac, the Xcode command line tools, Blood 0.0.22 and system Ruby. Run these commands from this directory. The first build fetches Blood's pinned XML package.
+Use an Apple silicon Mac, the Xcode command line tools, Blood 0.0.25 and system Ruby. Run these commands from this directory. The first build fetches Blood's pinned XML package.
 
 ```sh
 ./build.sh
