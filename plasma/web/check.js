@@ -99,7 +99,7 @@ function instrument(film) {
   window.drop = (...files) => {
     const dataTransfer = new DataTransfer()
     for (const [name, seconds, lastModified] of files) {
-      const bytes = name.endsWith('.mp4') ? new Uint8Array(film) : wav(seconds)
+      const bytes = name.endsWith('.mp4') ? new Uint8Array(film) : seconds ? wav(seconds) : new Uint8Array()
       dataTransfer.items.add(new File([bytes], name, { lastModified }))
     }
     dispatchEvent(new DragEvent('drop', { dataTransfer, cancelable: true }))
@@ -385,9 +385,16 @@ try {
     await visit(isolated.url.href + '?empty')
     await until('document.querySelector("#error").textContent.includes("an empty library") && btn(/choose.*folder/i)')
     const names = Array.from({ length: 65 }, (_, i) => i % 32 === 0 ? i + '.mp4' : i + '.wav')
-    await run(`drop(...${JSON.stringify(names)}.map((name, i) => [name, 0.1, i + 1]))`)
-    await until('events.some(e => e.type === "Done" && e.unread === 0)')
-    assert.deepEqual(await run('events.flatMap(e => e.files?.map(f => f.path.split("/").at(-1)) ?? [])'), names, 'mixed files keep drop order across batches')
+    const files = names.map((name, i) => [name, (i + 1) / 64, i + 1])
+    files.splice(32, 0, ['notes.txt', 0, 100])
+    files.splice(16, 0, ['bad.wav', 0, 101])
+    await run(`drop(...${JSON.stringify(files)})`)
+    await until('events.some(e => e.type === "Done")')
+    assert.equal(await run('events.find(e => e.type === "Done").unread'), 1)
+    const imported = await run('events.flatMap(e => e.files?.map(f => [f.path.split("/").at(-1), f.facts.duration]) ?? [])')
+    assert.deepEqual(imported, names.map((name, i) => [name, name.endsWith('.mp4') ? videoFacts.duration : Math.round((i + 1) * 1000 / 64)]), 'mixed files keep drop order and their own facts around an unreadable one')
+    const seen = await run('events.filter(e => e.type === "Batch").map(e => e.seen)')
+    assert.deepEqual([seen[0], seen.at(-1)], [1, 66])
     console.info('Saved reload, reconnect, quota failure and retry, stale writer refused while closing, damaged copy retained, older copy opened')
   }
   await call('Network.emulateNetworkConditions', {offline:false, latency:0, downloadThroughput:-1, uploadThroughput:-1})
