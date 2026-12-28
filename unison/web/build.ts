@@ -10,22 +10,24 @@ const brand = resolve(root, "brand")
 const linker = Bun.env.BLOOD_WASM_LD ?? "/opt/homebrew/opt/lld@22/bin/wasm-ld"
 
 await $`blood pkg fetch`.cwd(root).quiet()
-const lock = await Bun.file(resolve(root, "package.lock")).text()
-const hash = lock.split("LockedDep {").find(dep => dep.includes('name: "ui.web"'))?.match(/blake3:(\w+)/)?.[1]
-if (!hash) throw Error("Missing ui.web in package.lock")
-const ui = resolve(root, ".blood/pkgs", hash, "js")
+const { cache_path } = await $`blood pkg info ui.web --json`.cwd(import.meta.dir).json()
+if (!cache_path) throw Error("Missing ui.web in the package cache")
+const ui = resolve(cache_path, "js")
 
 const ADAPTED: Record<string, [string, string][]> = {
   "window.js": [["get dead()", "wasm: e, handle, get dead()"]],
   "render.js": [
     ["typeof navigator !== 'undefined' && navigator.gpu", "false"],
     ["const decoder =", "import { paintVectors, topBand } from './vectors.js'\nimport { paintText } from './text.js'\n\nconst decoder ="],
-    ["const top = Math.max(maxQ, runsInfo.maxBand)", "const over = inkCtx === overlayInk\n      const top = Math.max(maxQ, runsInfo.maxBand, topBand(frame, over))"],
-    ["if (hasRunBand(runsInfo, b)) paintRunBand(inkCtx, runBuckets?.[b], scale)", "paintVectors(inkCtx, frame, b, over, scale)\n        if (hasRunBand(runsInfo, b)) paintRunBand(inkCtx, runBuckets?.[b], scale)"],
+    ["const strokePart = scanStrokes(frame.strokes, strokeCount, fbClipCount)\n    const data =", "const strokePart = scanStrokes(frame.strokes, 0, fbClipCount)\n    const data ="],
+    ["if (!qTotal && !sTotal && !hasRuns) return", "if (!qTotal && !sTotal && !runsInfo) return"],
+    ["if (!sTotal && !hasRuns) {", "if (!sTotal && !runsInfo) {"],
+    ["const top = Math.max(qMax, sMax, hasRuns ? runsInfo.maxBand : 0)", "const top = Math.max(qMax, sMax, hasRuns ? runsInfo.maxBand : 0, topBand(frame, wantOverlay))"],
+    ["if (hasRuns && hasRunBand(runsInfo, b)) paintRunBand(target, runBuckets?.[b], scale)", "paintVectors(target, frame, b, wantOverlay, scale)\n        if (hasRuns && hasRunBand(runsInfo, b)) paintRunBand(target, runBuckets?.[b], scale)"],
     ["if (showShapes && showLabels && baseInterleave) {", "if (showShapes && showLabels && baseInk) {"],
     ["if (showShapes && showLabels && ovInterleave) {", "if (showShapes && showLabels && overlayInk) {"],
     ["align: rawAlign & 3,", "align: rawAlign & 3, flags: rawAlign,"],
-    ["ink.fillText(text, x + (align & 3) * w / 2, Math.round((y + h / 2) * scale) / scale, w)", "paintText(ink, r, scale)"],
+    ["ink.fillText(text, tx, cy)", "paintText(ink, r, scale)"],
     ["[FACE.tabularMono]:", "[FACE.user]: '400 {s}px \"Departure Mono\",ui-monospace,monospace',\n  [FACE.tabularMono]:"],
   ],
   "host.js": [
