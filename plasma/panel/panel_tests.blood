@@ -296,6 +296,15 @@ test "rating in a filtered library updates the sort, rolling dates and smart que
     assert a.rows[0].track == last && a.rows.len() == 2
 }
 
+test "rating resets the anchor of a reverse range to the first selected row" {
+    let a = demo.many(12)
+    pick_only(mut a, 6)
+    pick_range(mut a, 2)
+    demo.tell(mut a, .Player(.Rate { tracks: [a.rows[0].track], stars: 3 }))
+    pick_range(mut a, 4)
+    assert picks(a) == [2, 3, 4]
+}
+
 test "a smart list sees the replacement in a limited child and a snapshot stays frozen" {
     let a = demo.many(12)
     let first = a.rows[0].track
@@ -316,6 +325,22 @@ test "a smart list sees the replacement in a limited child and a snapshot stays 
     demo.tell(mut a, .Player(.Rate { tracks: [second], stars: 5 }))
     assert a.rows[0].track == second && a.total == 1
     assert a.counts[5] == 0 && a.counts[6] == 1
+}
+
+test "rating can change a time budget even when every song still matches" {
+    let a = demo.many(2)
+    a.player.library.tracks[0].file.duration_ms = 30000
+    a.player.library.tracks[1].file.duration_ms = 90000
+    let ids = a.player.library.tracks.map { t => t.id }
+    demo.tell(mut a, .Player(.Rate { tracks: [ids[0]], stars: 4 }))
+    let smart = player.Smart {
+        rules: [.Number { field: .Seconds, op: .Above(0) }]
+        limit: .Some(player.Limit { count: 1, unit: .Minutes, by: .HighestRated })
+    }
+    demo.tell(mut a, .Player(.NewSmart { name: "One minute", smart }))
+    assert a.counts[4] == 1
+    demo.tell(mut a, .Player(.Rate { tracks: [ids[1]], stars: 5 }))
+    assert a.counts[4] == 0
 }
 
 test "a rating after cancelling a deferred scan includes the pending rows" {

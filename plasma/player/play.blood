@@ -586,9 +586,9 @@ fn settle(mut m: Model) {
 fn count_play(mut m: Model, track: Option<TrackId>) {
     let .Some(id) = track else { return }
     let .Some(i) = position(m, id) else { return }
-    changing_stats(mut m, i)
     m.library.tracks[i].plays += 1
     m.library.tracks[i].played_ms = m.now_ms
+    m.live.play_tallies += 1
     reconcile(mut m)
 }
 
@@ -596,8 +596,8 @@ fn count_skip(mut m: Model, track: Option<TrackId>) {
     let .Some(id) = track else { return }
     if current_track(m) == track { return }
     let .Some(i) = position(m, id) else { return }
-    changing_stats(mut m, i)
     m.library.tracks[i].skips += 1
     m.library.tracks[i].skipped_ms = m.now_ms
+    m.live.skip_tallies += 1
     reconcile(mut m)
 }
