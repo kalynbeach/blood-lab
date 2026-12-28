@@ -23,11 +23,9 @@ async function inputs() {
 await $`blood pkg fetch`.cwd(root)
 const source = await inputs()
 if (assetsOnly && !await stamp.exists()) throw Error("Run bun plasma/web/build.ts first")
-const lock = await Bun.file(resolve(root, "package.lock")).text()
-const entry = lock.split("LockedDep {").find(dep => dep.includes('name: "ui.web"'))
-const hash = entry?.match(/blake3:(\w+)/)?.[1]
-if (!hash) throw Error("Missing ui.web in package.lock")
-const ui = resolve(root, ".blood/pkgs", hash, "js")
+const { cache_path } = await $`blood pkg info ui.web --json`.cwd(import.meta.dir).json()
+if (!cache_path) throw Error("Missing ui.web in the package cache")
+const ui = resolve(cache_path, "js")
 const out = await mkdtemp(dist + "-")
 
 async function adapt(name: string, edits: [string, string][]) {
