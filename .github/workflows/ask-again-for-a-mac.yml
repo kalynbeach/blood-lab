@@ -1,0 +1,46 @@
+name: Ask again for a Mac
+
+on:
+  workflow_run:
+    workflows: [Plasma for Mac]
+    types: [requested]
+
+permissions:
+  actions: write
+
+jobs:
+  ask:
+    name: Ask each minute until a Mac is free
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          ACTIONS: repos/${{ github.repository }}/actions
+          RUN: ${{ github.event.workflow_run.id }}
+          WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SOURCE: ${{ github.event.workflow_run.head_repository.id }}
+        run: |
+          newest() {
+            gh api -X GET "$ACTIONS/workflows/$WORKFLOW/runs" -f branch="$BRANCH" -f event="$EVENT" \
+              --jq "[.workflow_runs[] | select(.head_repository.id == $SOURCE)][0].id"
+          }
+          for request in {2..20}; do
+            sleep 55
+            status=$(gh api "$ACTIONS/runs/$RUN" --jq .status) || continue
+            [[ $status == queued ]] || { echo "Nothing to ask for: the run is $status"; exit; }
+            latest=$(newest) || continue
+            [[ $latest == "$RUN" ]] || { echo "Run $latest replaced this one"; exit; }
+            gh api -X POST "$ACTIONS/runs/$RUN/cancel" --silent || continue
+            for attempt in {1..30}; do
+              sleep 2
+              latest=$(newest) || continue
+              [[ $latest == "$RUN" ]] || { echo "Run $latest replaced this one"; exit; }
+              gh api -X POST "$ACTIONS/runs/$RUN/rerun" --silent 2>/dev/null && continue 2
+            done
+            echo "::error::GitHub did not restart run $RUN. Restart it by hand"
+            exit 1
+          done
+          echo "Still no Mac. The last request stays in GitHub's queue"
