@@ -316,6 +316,7 @@ try {
     await key(' ', 'Space')
     await until('navigator.mediaSession.playbackState === "paused"')
     const place = 'events.findLast(e => e.type === "Position")'
+    await until('document.querySelector("video").paused && ' + place + '.ms === Math.round(document.querySelector("video").currentTime * 1000)')
     const { heard } = await run(place)
     await click(680, 704)
     await until(place + '.ms > 3000 && !document.querySelector("video").seeking')
