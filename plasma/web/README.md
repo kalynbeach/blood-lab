@@ -2,6 +2,8 @@
 
 From the workspace root run `bun plasma/web/build.ts`, then `bun plasma/web/serve.ts`. The server binds loopback and uses `PORT` or 4173. Set `BLOOD_WASM_LD` if wasm-ld is outside the Homebrew LLVM 22 install.
 
+After a full build, use `bun plasma/web/build.ts --assets-only` to iterate on the site, audio scripts, offline worker, fonts or icons. It checks both Wasm files against the last full build and regenerates the offline manifest. Run the full build again after changing Blood sources, packages, build scripts or tools, and before publishing.
+
 Serve `plasma/web/dist/` over HTTPS with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, and serve wasm as `application/wasm`.
 
 The worker caches only the built shell. The build writes a hash of every file into `offline.js`, and an install that meets a file from another release is refused whole. A file missing from the cache is fetched only if it still matches its hash, so a page never mixes two releases. Do not let a host rewrite the files. A new release activates after the last tab using the previous version closes. Keep the origin and port stable to retain the library and directory handles. Music plays through `plasma/web_audio`.
