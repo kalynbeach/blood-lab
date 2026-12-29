@@ -88,7 +88,7 @@ const embed=false
 if(!embed)document.body.classList.add('page')
 const WINDOW="@WINDOW@",SOUND="@SOUND@",VEIL="@VEIL@",RIPPLE="@RIPPLE@",PHASE="@PHASE@",LATTICE="@LATTICE@",ORB="@ORB@"
 const q=new URLSearchParams(location.search),MODES=['library','compact','stage']
-const S={mode:location.hash.slice(1)||'library',theme:q.get('theme')||'dark',color:q.get('color')||'blue',viz:q.get('viz')||'veil',play:!q.has('paused'),pos:258,cur:0,sel:3,vol:.72,shuffle:true,repeat:false,browser:!q.has('eq')||location.hash!=='#library',eqx:q.has('eq'),queue:q.has('queue'),eqc:true,list:true,state:q.get('state')||'',pre:0,preset:'Custom',eqOn:true,eq:[3,5,6,7,5.5,1,-4,-5,-2,4.5],q:'',src:'Music',genre:'',artist:'',album:''}
+const S={mode:location.hash.slice(1)||'library',theme:q.get('theme')||'dark',color:q.get('color')||'blue',viz:q.get('viz')||'veil',play:!q.has('paused'),pos:258,cur:0,sel:3,vol:.72,shuffle:true,repeat:false,browser:!q.has('eq'),eqx:q.has('eq'),queue:q.has('queue'),eqc:true,list:true,state:q.get('state')||'',pre:0,preset:'Custom',eqOn:true,eq:[3,5,6,7,5.5,1,-4,-5,-2,4.5],q:'',src:'Music',genre:'',artist:'',album:''}
 const still=matchMedia('(prefers-reduced-motion: reduce)').matches
 const RAW=`death forms 10-02-25|Kalyn Beach|||MP3|13:46|5|31
 death forms - sword saint vibe 05-15-25|Kalyn Beach|||MP3|3:16|4|18
@@ -172,21 +172,26 @@ function dial(el,cx,cy,r,kind){const d={el,at:[cx,cy,r,kind],hot:0,press:0,over:
  el.onpointerenter=el.onpointermove=e=>{const b=win.getBoundingClientRect(),k=win.offsetWidth/b.width;ptr[0]=(e.clientX-b.left)*k;ptr[1]=(e.clientY-b.top)*k;d.over=1;settle()};el.onpointerleave=()=>{d.over=d.down=0;settle()};el.onpointerdown=()=>{d.down=1;settle()};el.onpointerup=el.onpointercancel=()=>{d.down=0;settle()};return el}
 function round(n,label,cx,cy,r,fn){const b=dial(btn('ic',svg(n,r*.98),label,fn),cx,cy,r,S.mode==='stage'&&S.theme==='dark'?2:1);upd.push(()=>b.disabled=S.state==='first');return b}
 function toggle(n,label,cx,cy,bed=1,fn,ic=n){const b=put(btn('ic tog'+(bed?' bed':''),svg(ic,17),label,fn||(()=>{S[n]=!S[n];refresh()})),cx-15,cy-15,30,30);b.title=label;upd.push(()=>b.setAttribute('aria-pressed',S[n]))}
-const pause=()=>{S.play=!S.play;refresh()}
+const pause=()=>{if(S.state==='first')return;S.play=!S.play;refresh()}
 function playButton(cx,cy,r){const b=dial(btn('ic play','','Play',pause),cx,cy,r,3);upd.push(()=>{b.innerHTML=svg(S.play?'pause':'play',r*.96);b.setAttribute('aria-label',S.play?'Pause':'Play');b.disabled=S.state==='first'})}
-function slider(cls,label,l,t,w,h,get,set,{vert,min=0,max=1,step=.05,text}={}){
+function slider(cls,label,l,t,w,h,get,set,{vert,min=0,max=1,step=.05,text,clocked,disabled}={}){
  const e=div(cls,l,t,w,h);e.tabIndex=0;e.setAttribute('role','slider');e.setAttribute('aria-label',label);e.setAttribute('aria-valuemin',min);e.setAttribute('aria-valuemax',max);if(vert)e.setAttribute('aria-orientation','vertical')
  e.innerHTML='<div class="fill"></div><div class="bead"></div>';const f=e.children[0],c=e.children[1]
- upd.push(()=>{const v=get(),k=(v-min)/(max-min);if(vert){const y=6+(1-k)*(h-12),m=h/2;c.style.top=y+'px';f.style.top=Math.min(y,m)+'px';f.style.height=Math.abs(y-m)+'px'}else{c.style.left=k*w+'px';f.style.width=k*w+'px'}e.setAttribute('aria-valuenow',+v.toFixed(2));if(text)e.setAttribute('aria-valuetext',text(v))})
+ const draw=()=>{const v=get(),k=(v-min)/(max-min);if(vert){const y=6+(1-k)*(h-12),m=h/2;c.style.top=y+'px';f.style.top=Math.min(y,m)+'px';f.style.height=Math.abs(y-m)+'px'}else{c.style.left=k*w+'px';f.style.width=k*w+'px'}e.setAttribute('aria-valuenow',+v.toFixed(2));if(text)e.setAttribute('aria-valuetext',text(v))}
+ upd.push(draw)
+ if(disabled){e.tabIndex=-1;e.setAttribute('aria-disabled','true');return e}
+ if(clocked){let last=-1;live.push(()=>{const t=Math.floor(S.pos*2);if(t!==last){last=t;draw()}})}
  const at=ev=>{const r=e.getBoundingClientRect();let k=vert?1-(ev.clientY-r.top-6*r.height/h)/(r.height*(h-12)/h):(ev.clientX-r.left)/r.width;k=Math.max(0,Math.min(1,k));let v=min+k*(max-min);if(vert&&Math.abs(v)<.5)v=0;set(v);refresh()}
  e.onpointerdown=ev=>{e.setPointerCapture(ev.pointerId);at(ev)};e.onpointermove=ev=>{if(e.hasPointerCapture(ev.pointerId))at(ev)}
  e.onkeydown=ev=>{const d={ArrowRight:1,ArrowUp:1,ArrowLeft:-1,ArrowDown:-1}[ev.key];if(d){ev.preventDefault();ev.stopPropagation();set(Math.max(min,Math.min(max,get()+d*step)));refresh()}}
  if(vert)e.ondblclick=()=>{set(0);refresh()};return e}
-function seek(l,y,w,bed){L.seek=[l,y,w];L.bed=bed;return slider('line ghost','Seek',l,y-9,w,18,()=>S.pos/T[S.cur].sec,v=>{S.pos=Math.min(v*T[S.cur].sec,T[S.cur].sec-.1)},{step:.02,text:()=>mmss(S.pos)+' of '+T[S.cur].time})}
+function seek(l,y,w,bed){L.seek=[l,y,w];L.bed=bed;const disabled=S.state==='first';return slider('line ghost','Seek',l,y-9,w,18,()=>disabled?0:S.pos/T[S.cur].sec,v=>{S.pos=Math.min(v*T[S.cur].sec,T[S.cur].sec-.1)},{step:.02,clocked:true,disabled,text:()=>disabled?'No track loaded':mmss(S.pos)+' of '+T[S.cur].time})}
 const volume=(l,cy,w,bed=1)=>{{put(Object.assign(document.createElement('div'),{className:'ic'+(bed?' bed':''),innerHTML:svg('vol',16)}),l-24,cy-8,16,16)}slider('line'+(bed?' bed':''),'Volume',l,cy-9,w,18,()=>S.vol,v=>S.vol=v,{text:v=>Math.round(v*100)+'%'})}
 function frame(w){const d=div('lights',18,15);d.innerHTML='<span></span><span></span><span></span>';d.setAttribute('aria-hidden','true');const m=div('modes',0,8);m.style.left='auto';m.style.right='10px';m.setAttribute('role','group');m.setAttribute('aria-label','Mode');if(w>600&&S.mode!=='stage')div('name',w/2-60,12,120).textContent='Plasma';for(const n of MODES){const b=btn('',n[0].toUpperCase()+n.slice(1),'',()=>go(n));b.setAttribute('aria-pressed',S.mode===n);m.append(b)}}
 const play=i=>{S.cur=i;S.pos=0;S.play=true;refresh()}
-const step=d=>play(S.shuffle&&d>0?(S.cur*7+5)%T.length:(S.cur+d+T.length)%T.length)
+const shuffled=T.slice()
+for(let i=shuffled.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[shuffled[i],shuffled[j]]=[shuffled[j],shuffled[i]]}
+function step(d){const order=S.shuffle?shuffled:T;play(order[(order.indexOf(T[S.cur])+d+order.length)%order.length].i)}
 function text(cls,l,t,w,get,align){const d=div(cls,l,t,w);d.style.cssText+=';white-space:nowrap;overflow:hidden;text-overflow:ellipsis';if(align)d.style.textAlign=align;let was;const f=()=>{const v=get();if(v!==was)d.textContent=was=v};live.push(f);return d}
 function clockface(l,t,h){const c=put(cv(h*2.16+42,h+4),l,t);let was;live.push(()=>{const s=mmss(S.state==='first'?0:S.pos).padStart(5,'0')+S.theme+S.color;if(s===was)return;was=s;c.x.clearRect(0,0,c.w,c.h);seg(c.x,s.slice(0,5),1.5,2,h)})}
 function spectrum(l,t,w,h,n,soft,bed=1){const c=put(cv(w,h),l,t);c.setAttribute('aria-hidden','true');live.push(()=>{const x=c.x,bw=w/n,gr=x.createLinearGradient(0,0,0,h);x.clearRect(0,0,w,h);const hue=bed?P.lit:P.accent;gr.addColorStop(0,hue);gr.addColorStop(1,soft?'transparent':hue);for(let i=0;i<n;i++){const f=i/n,v=band(f,clock)*h*.94,pk=Math.min(h-1,Math.max(v,band(f,clock-.12)*h*.92,band(f,clock-.24)*h*.88)+2);x.fillStyle=gr;x.globalAlpha=soft?.38:.75;x.fillRect(i*bw,h-v,soft?bw-1:1,v);x.globalAlpha=soft?.7:1;x.fillStyle=bed?P.bedink:P.accent;x.fillRect(i*bw,h-pk,soft?bw-1:1,1)}x.globalAlpha=1})}
@@ -198,12 +203,13 @@ function eqBox(x,y,w,h,bed){
  spectrum(at(1)-st/2,y+34,st*10,fh-4,40,1,bed)
  ;['Pre',...HZ].forEach((f,i)=>{const X=at(i);slider('fader'+c,i?f+' hertz':'Preamp',X-13,y+30,26,fh,()=>i?S.eq[i-1]:S.pre,v=>{if(i){S.eq[i-1]=v;S.preset='Custom'}else S.pre=v;S.eqOn=true},{vert:1,min:-12,max:12,step:.5,text:v=>v.toFixed(1)+' dB'});const d=div('px '+dim,X-19,y+h-17,38);d.style.textAlign='center';d.textContent=f})}
 function rowsIn(list,set,num=1){set.forEach((tr,n)=>{const r=document.createElement('div');r.tabIndex=0;r.innerHTML=(num?`<span class="px" style="width:18px">${n+1}</span>`:'')+`<span class="t"></span><span class="px">${tr.time}</span>`;r.querySelector('.t').textContent=tr.title;r.onclick=()=>{S.sel=tr.i;refresh()};r.ondblclick=()=>play(tr.i);r.onkeydown=e=>{if(e.key==='Enter')play(tr.i)};list.append(r);upd.push(()=>r.className='row'+(S.cur===tr.i?' play':'')+(S.sel===tr.i?' sel':''))})}
-function queueBox(x,y,w,h){const d=div('list',x,y,w,h),next=[8,17,3].map(i=>T[i]),h1=document.createElement('div'),h2=document.createElement('div');h1.className=h2.className='cap';h1.textContent='Up next';h2.textContent='Playing from Music';d.append(h1);rowsIn(d,next,0);d.append(h2);rowsIn(d,T.slice(1,16).filter(t=>!next.includes(t)),0)}
+function queueBox(x,y,w,h){if(S.state==='first')return;const d=div('list',x,y,w,h),next=[8,17,3].map(i=>T[i]),h1=document.createElement('div'),h2=document.createElement('div');h1.className=h2.className='cap';h1.textContent='Up next';h2.textContent='Playing from Music';d.append(h1);rowsIn(d,next,0);d.append(h2);rowsIn(d,T.slice(1,16).filter(t=>!next.includes(t)),0)}
 const word=()=>S.state==='first'?'Idle':S.state==='missing'?'Missing':S.play?'Playing':'Paused'
 function banner(x,y,w){if(S.state!=='missing')return;const b=div('banner',x,y,w,38);b.setAttribute('role','alert');b.innerHTML='<span></span>';b.firstChild.textContent=`Can't find "${T[S.cur].title}". The file may have been moved or its drive disconnected.`;b.append(btn('','Locate Folder...','',()=>{}),btn('','Dismiss','',()=>{S.state='';S.play=true;go(S.mode)}))}
 function welcome(x,y,w){const d=div('welcome',x,y,w);d.innerHTML='<h2>Your music, untouched.</h2><p>Add a folder to get started. Plasma reads your files in place and never moves, renames, or retags them.</p>';const r=document.createElement('div');r.append(btn('main','Choose Music Folder...','',()=>{S.state='';S.play=true;go(S.mode)}),btn('','Add Files...','',()=>{}));d.append(r)}
 const line=t=>t.artist+(t.album?', '+t.album:'')
 function library(){
+ if(S.eqx)S.browser=false
  const W=1180,H=760;win.w=W;win.h=H;frame(W)
  const cy=86,lx=208,lw=742;panel(lx,46,lw,80,10,DEEP,14,.40)
  round('prev','Previous track',42,cy,18,()=>step(-1));playButton(104,cy,29);round('next','Next track',166,cy,18,()=>step(1))

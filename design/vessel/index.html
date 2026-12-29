@@ -2833,8 +2833,7 @@ button {
     elapsed: 258,
     volume: 78,
     muted: false,
-    prevVolume: 78,
-    shuffle: false,
+    order: TRACKS,
     repeat: false,
     source: "all",
     artistFilter: null,
@@ -3406,6 +3405,11 @@ button {
           track.rating = track.rating === i ? i - 1 : i;
           renderLibraryTracks();
           renderSources();
+          renderBrowser();
+          if (e.detail === 0) {
+            const updated = tbody.querySelector('[data-track-id="' + track.id + '"]');
+            (updated?.querySelectorAll(".star-btn")[i - 1] ?? tbody.firstElementChild ?? document.getElementById("lib-search")).focus();
+          }
         });
         stars.appendChild(sb);
       }
@@ -3420,10 +3424,11 @@ button {
         renderLibraryTracks();
         renderCompactPlaylist();
       });
-      row.addEventListener("dblclick", () => {
-        playTrack(track.id);
+      row.addEventListener("dblclick", (e) => {
+        if (!e.target.closest("button")) playTrack(track.id);
       });
       row.addEventListener("keydown", (e) => {
+        if (e.target !== row) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           playTrack(track.id);
@@ -3434,6 +3439,7 @@ button {
           if (next) {
             state.selectedId = next.id;
             renderLibraryTracks();
+            renderCompactPlaylist();
             const nextEl = tbody.querySelector(`[data-track-id="${next.id}"]`);
             if (nextEl) nextEl.focus();
           }
@@ -3554,10 +3560,11 @@ button {
     });
 
     document.querySelectorAll('[data-action="shuffle"]').forEach(btn => {
-      btn.classList.toggle("is-on", state.shuffle);
-      btn.setAttribute("aria-pressed", state.shuffle ? "true" : "false");
+      const shuffled = state.order !== TRACKS;
+      btn.classList.toggle("is-on", shuffled);
+      btn.setAttribute("aria-pressed", shuffled ? "true" : "false");
       const cv = btn.querySelector("canvas");
-      if (cv) drawIcon(cv, "shuffle", Number(cv.dataset.size || 11), state.shuffle ? "#FFFDF8" : cv.dataset.color);
+      if (cv) drawIcon(cv, "shuffle", Number(cv.dataset.size || 11), shuffled ? "#FFFDF8" : cv.dataset.color);
     });
 
     document.querySelectorAll('[data-action="repeat"]').forEach(btn => {
@@ -3586,14 +3593,9 @@ button {
   }
 
   function stepTrack(dir) {
-    const idx = TRACKS.findIndex(t => t.id === state.playingId);
-    let nextIdx;
-    if (state.shuffle) {
-      nextIdx = (idx + 3) % TRACKS.length;
-    } else {
-      nextIdx = (idx + dir + TRACKS.length) % TRACKS.length;
-    }
-    state.playingId = TRACKS[nextIdx].id;
+    const order = state.order;
+    const idx = order.findIndex(t => t.id === state.playingId);
+    state.playingId = order[(idx + dir + order.length) % order.length].id;
     state.elapsed = 0;
     state.isPlaying = true;
     syncNowPlayingUI();
@@ -4078,7 +4080,6 @@ button {
 
   let simTime = 3.4;
   let lastFrame = performance.now();
-  let secondAccum = 0;
 
   function drawLiveFrame(t) {
     computeAudioBands(t);
@@ -4098,25 +4099,20 @@ button {
   function loop(now) {
     const dt = Math.min(0.05, (now - lastFrame) / 1000);
     lastFrame = now;
-    if (!state.reducedMotion) {
-      simTime += dt;
-      if (state.isPlaying) {
-        secondAccum += dt;
-        if (secondAccum >= 1) {
-          secondAccum -= 1;
-          const tr = getTrack(state.playingId);
-          state.elapsed += 1;
-          if (state.elapsed >= tr.duration) {
-            if (state.repeat) state.elapsed = 0;
-            else stepTrack(1);
-          }
-          syncNowPlayingUI();
-        }
-      }
-      drawLiveFrame(simTime);
-      requestAnimationFrame(loop);
-    }
+    simTime += dt;
+    drawLiveFrame(simTime);
+    requestAnimationFrame(loop);
   }
+
+  setInterval(() => {
+    if (!state.isPlaying) return;
+    state.elapsed += 1;
+    if (state.elapsed >= getTrack(state.playingId).duration) {
+      if (state.repeat) state.elapsed = 0;
+      else return stepTrack(1);
+    }
+    syncNowPlayingUI();
+  }, 1000);
 
   /* ==================== EVENT WIRING ==================== */
   document.querySelectorAll("[data-scene-target]").forEach(btn => {
@@ -4128,6 +4124,7 @@ button {
       state.isPlaying = !state.isPlaying;
       syncNowPlayingUI();
       renderLibraryTracks();
+      renderCompactPlaylist();
       if (state.reducedMotion) drawLiveFrame(simTime);
     });
   });
@@ -4138,6 +4135,7 @@ button {
       state.elapsed = 0;
       syncNowPlayingUI();
       renderLibraryTracks();
+      renderCompactPlaylist();
       if (state.reducedMotion) drawLiveFrame(simTime);
     });
   });
@@ -4152,7 +4150,16 @@ button {
 
   document.querySelectorAll('[data-action="shuffle"]').forEach(btn => {
     btn.addEventListener("click", () => {
-      state.shuffle = !state.shuffle;
+      if (state.order === TRACKS) {
+        const order = TRACKS.filter(t => t.id !== state.playingId);
+        for (let i = order.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [order[i], order[j]] = [order[j], order[i]];
+        }
+        state.order = [getTrack(state.playingId), ...order];
+      } else {
+        state.order = TRACKS;
+      }
       syncNowPlayingUI();
     });
   });
@@ -4166,13 +4173,7 @@ button {
 
   document.querySelectorAll('[data-action="mute"]').forEach(btn => {
     btn.addEventListener("click", () => {
-      if (state.muted) {
-        state.muted = false;
-        state.volume = Math.max(12, state.prevVolume);
-      } else {
-        state.prevVolume = state.volume;
-        state.muted = true;
-      }
+      state.muted = !state.muted;
       syncNowPlayingUI();
     });
   });

@@ -2645,9 +2645,11 @@ void main() {
 }
     </script>
     <script>
+    function lattice() {
       const query = new URLSearchParams(location.search)
       const canvas = document.querySelector("canvas")
       const gl = canvas.getContext("webgl2", {antialias:false, alpha:false, preserveDrawingBuffer:true})
+      if (!gl) return canvas.replaceWith("Lattice requires WebGL 2.")
       const program = gl.createProgram()
       function attach(type, source) {
         const shader = gl.createShader(type)
@@ -2677,7 +2679,12 @@ void main() {
       gl.uniform1f(uniform("DARK"), light ? 0 : 1)
       gl.uniform3fv(uniform("INK"), ink)
       gl.uniform3fv(uniform("INK2"), pair)
-      const level = Math.max(0, Math.min(1, Number(query.get("level") ?? 0.85)))
+      function number(name, fallback) {
+        const value = Number(query.get(name) ?? fallback)
+        return Number.isFinite(Math.fround(value)) ? value : fallback
+      }
+      const level = Math.max(0, Math.min(1, number("level", 0.85)))
+      const fixed = number("t", 4)
       gl.uniform1f(uniform("LEVEL"), level)
       const time = uniform("TIME"), bass = uniform("BASS"), mid = uniform("MID"), high = uniform("HIGH")
       function draw(t) {
@@ -2696,7 +2703,7 @@ void main() {
       function render() {
         cancelAnimationFrame(frame)
         const live = !query.has("t") && level > 0 && !reduced.matches
-        draw(live ? (performance.now()-start)*.001 : Number(query.get("t") ?? 4))
+        draw(live ? (performance.now()-start)*.001 : fixed)
         if (live) frame = requestAnimationFrame(render)
       }
       function resize() {
@@ -2711,6 +2718,8 @@ void main() {
       reduced.addEventListener("change", render)
       addEventListener("resize", resize)
       resize()
+    }
+    lattice()
     </script>
   </body>
 </html>
