@@ -349,7 +349,7 @@ try {
       return await run('framesDrawn') - before
     }
     assert(await drawn() < 8, 'the equalizer holds still with reduced motion')
-    await call('Emulation.setEmulatedMedia', { features: [{name:'prefers-color-scheme',value:'dark'}] })
+    await call('Emulation.setEmulatedMedia', { features: [{name:'prefers-color-scheme',value:'dark'}, {name:'prefers-reduced-motion',value:'no-preference'}] })
     await until('document.body.dataset.motion !== "reduced"')
     assert(await drawn() > 12, 'the equalizer moves without WebGPU')
     await call('Emulation.setEmulatedMedia', { features: [{name:'prefers-color-scheme',value:'dark'}, {name:'prefers-reduced-motion',value:'reduce'}] })
