@@ -5,6 +5,8 @@ const FAILED = 0, READ = 1, READY = 2, PACKETS = 3
 const BLOCK = 65536
 const FLIGHT = 32
 const GATHER = 65536
+const INDEX_PAGE = 65536
+const READ_AHEAD = 4 * 1024 * 1024
 export const DECKS = 2
 const LONGEST_WHOLE_MS = 600_000
 const LARGEST_WHOLE = 64 * 1024 * 1024
@@ -67,20 +69,36 @@ class Reader {
 
   numbers(count) { return this.blood.doubles(this.out, count) }
 
-  async open(file) {
+  async open(file, isClosed) {
     const { e } = this.blood
     const name = new TextEncoder().encode(file.name)
     this.file = file
     this.load(name)
     this.handle = e.source_new(this.input, name.length, file.size)
     let bytes = new Uint8Array()
+    let buffer = bytes, base = 0, previousEnd = -1, ahead = READ_AHEAD
     for (;;) {
+      if (isClosed?.()) throw new Unplayable("superseded")
       const length = this.load(bytes)
       const status = e.source_open(this.handle, length ? this.input : 0, length, this.out, 256)
       if (status === FAILED) throw new Unplayable("format")
       if (status === READY) return this.shape()
       const [at, size] = this.numbers(2)
-      bytes = await slice(file, at, size)
+      if (at < base || at + size > base + buffer.length) {
+        const gap = at - previousEnd
+        const sequential = size === INDEX_PAGE && previousEnd >= 0 && gap >= 0 && gap < INDEX_PAGE
+        const count = sequential ? Math.min(ahead, file.size - at) : size
+        base = at
+        try {
+          buffer = await slice(file, at, count)
+        } catch (error) {
+          if (count === size) throw error
+          ahead = INDEX_PAGE
+          buffer = await slice(file, at, size)
+        }
+      }
+      bytes = buffer.subarray(at - base, at - base + size)
+      previousEnd = size === INDEX_PAGE ? at + size : -1
     }
   }
 
@@ -336,10 +354,10 @@ class Whole {
   close() { this.left = this.right = null }
 }
 
-export async function openSource(file, shelf, decodeWhole) {
+export async function openSource(file, shelf, decodeWhole, isClosed) {
   const reader = shelf.take()
   try {
-    const shape = await reader.open(file)
+    const shape = await reader.open(file, isClosed)
     if (shape.kind === 1) return new Plain(reader, shape)
     let refusal = new Unplayable("codec")
     if (shape.kind === 2) {

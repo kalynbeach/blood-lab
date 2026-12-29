@@ -33,7 +33,7 @@ pub enum Msg {
     Delete(ListId)
     AddTo { list: ListId, tracks: Vec<TrackId>, repeats: bool }
     RemoveFrom { list: ListId, entries: Vec<EntryId> }
-    MoveIn { list: ListId, from: u64, to: u64 }
+    MoveIn { list: ListId, entries: Vec<EntryId>, before: u64 }
     Unrepeat(ListId)
     Band { index: u64, db: f32 }
     Preamp(f32)

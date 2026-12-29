@@ -3,7 +3,7 @@
 #include <pthread.h>
 #include <stdio.h>
 
-enum { FRAMES = 10000000 };
+enum { FRAMES = 128 * CAPACITY + 257 };
 static _Atomic bool done;
 
 static void *consume(void *context) {
@@ -30,6 +30,19 @@ static void *produce(void *context) {
     return NULL;
 }
 
+static bool check_snapshot(uint64_t h) {
+    float lr[2 * HISTORY];
+    uint64_t before = plasma_audio_played(h);
+    if (!plasma_audio_copy_heard(h, lr, 2 * HISTORY)) return false;
+    float last = lr[2 * HISTORY - 2];
+    assert(last >= before && last <= plasma_audio_played(h));
+    for (unsigned i = 0; i < HISTORY; ++i) {
+        float frame = fmaxf(0, last - (HISTORY - 1 - i));
+        assert(lr[2 * i] == frame && lr[2 * i + 1] == -frame);
+    }
+    return true;
+}
+
 static void stress(void) {
     uint64_t h = plasma_audio_create(FAST);
     plasma_audio_play(h, true);
@@ -38,17 +51,12 @@ static void stress(void) {
     assert(!pthread_create(&reader, NULL, consume, (void *)h));
     size_t snapshots = 0;
     do {
-        float lr[4096];
-        if (!plasma_audio_copy_heard(h, lr, 4096)) continue;
-        for (unsigned i = 0; i < 4096; i += 2) {
-            assert(lr[i] == -lr[i + 1]);
-            if (i && lr[i]) assert(lr[i] == lr[i - 2] + 1);
-        }
-        ++snapshots;
+        if (check_snapshot(h)) ++snapshots;
     } while (!done);
     assert(!pthread_join(writer, NULL));
     assert(!pthread_join(reader, NULL));
     assert(snapshots > 0);
+    assert(plasma_audio_played(h) == FRAMES && check_snapshot(h));
     printf("%zu coherent snapshots across %d frames\n", snapshots, FRAMES);
     plasma_audio_dispose(h);
 }

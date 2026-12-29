@@ -12,6 +12,7 @@ struct Film {
     playing: bool = false
     rolling: bool = false
     seek_ms: Option<u64> = .None
+    shown_ns: i64 = -1
 }
 
 fn Film.open(track: player.TrackId, path: str, at_ms: u64, play: bool) -> Option<Film> needs { FilmHost } {
@@ -69,10 +70,13 @@ fn Film.lag_ms(f: Film, heard_ms: u64) -> i64 needs { FilmHost } {
     FilmHost.position_ns(f.handle, FilmHost.now_ns()) / 1000000 - heard_ms.to_i64()
 }
 
-fn Film.show(f: Film, mut window: ui.Window) -> Option<ui.Size> needs { FilmHost, ui.WindowHost, ui.MacUnsafeHost } {
+fn Film.behind_ms(f: Film) -> i64 needs { FilmHost } { (FilmHost.position_ns(f.handle, FilmHost.now_ns()) - f.shown_ns) / 1000000 }
+
+fn Film.show(mut f: Film, mut window: ui.Window, refresh_ns: u64) -> Option<ui.Size> needs { FilmHost, ui.WindowHost, ui.MacUnsafeHost } {
     let shown: [i64; 1] = [-1]
-    let buffer = FilmHost.frame(f.handle, FilmHost.now_ns(), mut shown)
+    let buffer = FilmHost.frame(f.handle, std.num.max(refresh_ns, FilmHost.now_ns()), mut shown)
     if buffer == 0 || !window.bind_external(ui.ExternalSlot { raw: panel.VIDEO }, .PixelBuffer, buffer, true) { return .None }
+    f.shown_ns = shown[0]
     let size = ui.PixelSize.unpack(FilmHost.size(f.handle))
     .Some(ui.Size { w: size.w.to_f32(), h: size.h.to_f32() })
 }
