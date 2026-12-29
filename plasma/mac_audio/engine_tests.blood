@@ -86,14 +86,6 @@ test "the open descriptor reads to EOF after deletion and a new open reports mis
     }
 }
 
-priv fn heard_by(e: Engine, end: u64) -> Option<player.Event> needs { std.sys.Clock } {
-    while std.sys.Clock.now() < end {
-        if e.poll() is .Some(event) { return .Some(event) }
-        std.sys.Clock.sleep(std.time.millis(1))
-    }
-    .None
-}
-
 test "the window posts a command storm and receives distinct missing and corrupt failures" {
     provide { Native, std.tasks.PoolTasks, std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
@@ -108,24 +100,26 @@ test "the window posts a command storm and receives distinct missing and corrupt
             let worker = fork { Engine.run(e) }
             defer std.tasks.Task.join_ok(move worker)
             defer e.shutdown()
-            for i in 0u64..334 {
-                e.send(load(i + 1, false), path)
-                e.send(.Seek(i), "")
+            for id in 1u64..=32 {
+                e.send(load(id, false), path)
+                for ms in 1u64..=30 { e.send(.Seek(ms), "") }
                 e.send(.Halt, "")
             }
             e.send(load(500, true), dir.join("Absent.wav")?)
             e.send(load(501, true), bad)
-            let missing = false
-            let corrupt = false
-            let end = std.sys.Clock.now() + 8000000000
-            while !corrupt && heard_by(e, end) is .Some(event) {
-                if event is .Failed { track, fault } {
-                    if track.raw == 500 { missing = fault == .Missing }
-                    if track.raw == 501 { corrupt = fault == .Unsupported }
+            let loaded = 0u64
+            loop {
+                let .Ok(event) = e.events.recv_timeout(2000000000) else { assert false; break }
+                if event is .Loaded { track, .. } {
+                    loaded += 1
+                    assert track.raw == loaded
+                } else if event is .Failed { track, fault } {
+                    assert track.raw == 500 && fault == .Missing
+                    break
                 }
             }
-            assert missing && corrupt
-            assert !e.unplugged()
+            assert loaded == 32
+            assert e.events.recv_timeout(2000000000) is .Ok(.Failed { track, fault }) && track.raw == 501 && fault == .Unsupported
         }
     }
 }

@@ -61,6 +61,12 @@ function instrument(film) {
   window.requestAnimationFrame = cb => frame(time => { framesDrawn++; cb(time) })
   if (location.search.includes('still')) Object.defineProperty(navigator, 'gpu', { value: undefined })
   if (navigator.gpu) {
+    window.submissions = 0
+    const submit = GPUQueue.prototype.submit
+    GPUQueue.prototype.submit = function (...args) {
+      submit.apply(this, args)
+      submissions++
+    }
     const request = GPUAdapter.prototype.requestDevice
     GPUAdapter.prototype.requestDevice = async function (...args) {
       return window.device = await request.apply(this, args)
@@ -98,12 +104,15 @@ function instrument(film) {
   }
   window.drop = (...files) => {
     const dataTransfer = new DataTransfer()
-    for (const [name, seconds, lastModified] of files) dataTransfer.items.add(new File([wav(seconds)], name, { lastModified }))
+    for (const [name, seconds, lastModified] of files) {
+      const bytes = name.endsWith('.mp4') ? new Uint8Array(film) : seconds ? wav(seconds) : new Uint8Array()
+      dataTransfer.items.add(new File([bytes], name, { lastModified }))
+    }
     dispatchEvent(new DragEvent('drop', { dataTransfer, cancelable: true }))
   }
   window.rows = list => [...document.querySelectorAll('[role="listbox"][aria-label="' + list + '"] [role="option"]')]
   window.btn = pattern => [...document.querySelectorAll('#surface button')].find(b => pattern.test(b.ariaLabel))
-  window.showDirectoryPicker = async () => {
+  window.showDirectoryPicker = async ({ title = 'Ivory Orbit' } = {}) => {
     const root = await navigator.storage.getDirectory()
     const dir = await root.getDirectoryHandle('Observatory', { create: true })
     const album = await dir.getDirectoryHandle('Satellite', { create: true })
@@ -117,7 +126,7 @@ function instrument(film) {
     const utf8 = text => [...new TextEncoder().encode(text)]
     const frame = (name, bytes) => [...utf8(name), 0, 0, bytes.length >> 8, bytes.length & 255, 0, 0, ...bytes]
     const tags = [
-      ...frame('TIT2', [3, ...utf8('Ivory Orbit')]),
+      ...frame('TIT2', [3, ...utf8(title)]),
       ...frame('TPE1', [3, ...utf8('Northern Glass')]),
       ...frame('APIC', [0, ...utf8('image/png'), 0, 3, 0, ...png]),
     ]
@@ -191,8 +200,16 @@ try {
     })()`)
   }
   async function idle() {
-    await Bun.sleep(1500)
-    const count = await run('framesDrawn')
+    const deadline = performance.now() + 1500
+    let count = await run('framesDrawn')
+    while (performance.now() + 350 < deadline) {
+      await Bun.sleep(350)
+      const next = await run('framesDrawn')
+      if (next === count) return
+      count = next
+    }
+    await Bun.sleep(Math.max(0, deadline - performance.now()))
+    count = await run('framesDrawn')
     await Bun.sleep(350)
     assert.equal(await run('framesDrawn'), count, 'idle frames')
   }
@@ -232,6 +249,7 @@ try {
   assert.equal(await run(`dispatchEvent(new KeyboardEvent('keydown',{key:'r',ctrlKey:true,cancelable:true}))`), true)
   await idle()
   console.info('WebGPU recovery, resize, scale, appearance, reduced motion, three modes, full screen by key and button and when refused, shortcuts held behind a sheet, browser shortcut, 0 idle frames')
+  let videoFacts
   if (!basic) {
     const { nodes } = await call('Accessibility.getFullAXTree')
     assert(nodes.some(n => n.role?.value === 'button' && /choose.*folder/i.test(n.name?.value)), 'Choose folder in accessibility tree')
@@ -239,6 +257,7 @@ try {
     await key('Enter', 'Enter')
     await until('events.some(e => e.type === "Done" && e.unread === 1)')
     assert.deepEqual(await run('events.flatMap(e => e.files?.map(f => f.path) ?? []).sort()'), ['Red Signal.mp4', 'Satellite/Ivory Orbit.wav'])
+    videoFacts = await run('events.flatMap(e => e.files ?? []).find(f => f.path === "Red Signal.mp4").facts')
     await run('document.querySelector("#surface").focus()')
     await key('c','KeyC')
     await until('navigator.mediaSession.metadata?.artist === "Northern Glass" && navigator.mediaSession.metadata.artwork.length === 1 && document.querySelector("#cover").width === 48')
@@ -269,6 +288,7 @@ try {
     await until('document.querySelector("video").videoWidth === 64')
     await mode(3)
     await until('!document.querySelector("video").hidden && events.some(e => e.type === "Position" && e.ms > 500)')
+    const beforeFilm = await run('submissions')
     const [red, green, blue] = await shade(0.5, 0.4)
     assert(red > 200 && green < 60 && blue < 60, 'film on screen: ' + [red, green, blue])
     assert.deepEqual((await shade(0.02, 0.4)).slice(0, 3), [0, 0, 0], 'black beside the film')
@@ -280,7 +300,9 @@ try {
     await until(place + '.ms > 3000 && !document.querySelector("video").seeking')
     await Bun.sleep(100)
     assert((await run(place)).heard - heard < 100, 'a seek is not time listened')
+    assert.equal(await run('submissions'), beforeFilm, 'no lighting submissions behind the film')
     await mode(1)
+    await until(`submissions > ${beforeFilm} && document.querySelector("video").hidden`)
     await run('drop(["Take.wav", 1, 1000], ["Take.wav", 2, 2000])')
     await until('events.filter(e => e.type === "Done").length === 2')
     await run('drop(["Take.wav", 2, 2000], ["Take.wav", 1, 3000])')
@@ -343,8 +365,14 @@ try {
   await visit(isolated.url.href + '?offline')
   if (!basic) {
     await until('btn(/reconnect/i)')
+    await run('showDirectoryPicker({ title: "Amber Orbit" }).then(() => {})')
     await run('btn(/reconnect/i).click()')
     await until('events.some(e => e.type === "Done" && e.root === 1)')
+    const rescanned = await run('events.flatMap(e => e.files ?? [])')
+    assert.equal(rescanned.length, 2)
+    assert.deepEqual(rescanned.find(f => f.path === 'Red Signal.mp4').facts, videoFacts)
+    assert.equal(rescanned.find(f => f.path === 'Satellite/Ivory Orbit.wav').facts.title, 'Amber Orbit')
+    assert.equal(await run('events.find(e => e.type === "Done").unread'), 1)
     assert.equal(await run('navigator.mediaSession.playbackState'), 'paused')
     await run('window.originalAdd = IDBObjectStore.prototype.add; IDBObjectStore.prototype.add = () => {throw new DOMException("full","QuotaExceededError")}')
     await mode(2)
@@ -373,6 +401,17 @@ try {
     await run('library((store, versions) => versions.forEach(version => store.put("broken", [version, 0])))')
     await visit(isolated.url.href + '?empty')
     await until('document.querySelector("#error").textContent.includes("an empty library") && btn(/choose.*folder/i)')
+    const names = Array.from({ length: 65 }, (_, i) => i % 32 === 0 ? i + '.mp4' : i + '.wav')
+    const files = names.map((name, i) => [name, (i + 1) / 64, i + 1])
+    files.splice(32, 0, ['notes.txt', 0, 100])
+    files.splice(16, 0, ['bad.wav', 0, 101])
+    await run(`drop(...${JSON.stringify(files)})`)
+    await until('events.some(e => e.type === "Done")')
+    assert.equal(await run('events.find(e => e.type === "Done").unread'), 1)
+    const imported = await run('events.flatMap(e => e.files?.map(f => [f.path.split("/").at(-1), f.facts.duration]) ?? [])')
+    assert.deepEqual(imported, names.map((name, i) => [name, name.endsWith('.mp4') ? videoFacts.duration : Math.round((i + 1) * 1000 / 64)]), 'mixed files keep drop order and their own facts around an unreadable one')
+    const seen = await run('events.filter(e => e.type === "Batch").map(e => e.seen)')
+    assert.deepEqual([seen[0], seen.at(-1)], [1, 66])
     console.info('Saved reload, reconnect, quota failure and retry, stale writer refused while closing, damaged copy retained, older copy opened')
   }
   await call('Network.emulateNetworkConditions', {offline:false, latency:0, downloadThroughput:-1, uploadThroughput:-1})

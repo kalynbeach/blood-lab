@@ -33,7 +33,7 @@ enum Presence { Screen, Offscreen }
 struct Heard { track: player.TrackId, ms: u64, heard_ms: u64, at_ns: u64 }
 
 @derive(Copy, Eq)
-struct Tally { ui: u64 = 0, light: u64 = 0, presents: u64 = 0, loads: u64 = 0, joins: u64 = 0 }
+struct Tally { ui: u64 = 0, light: u64 = 0, presents: u64 = 0, drops: u64 = 0, loads: u64 = 0, joins: u64 = 0 }
 
 struct Desk {
     face: Face
@@ -46,6 +46,7 @@ struct Desk {
     dir: str
     born_ns: u64
     now_ns: u64
+    refresh_ns: u64 = 0
     scope_ns: u64
     shown: bool = true
     look: Look = Look {}
@@ -215,7 +216,10 @@ fn Desk.lively(d: Desk) -> bool { d.stirring() || !d.scope.still || panel.moving
 
 priv fn Desk.drawing(d: Desk) -> bool { d.shown && (d.lively() || d.scene.wants_frame()) }
 
+fn Desk.pace(mut d: Desk, ev: ui.engine.HostEvent) { if ev.kind == ui.engine.EV_TICK { d.refresh_ns = ev.t_ns } }
+
 fn Desk.meet(mut d: Desk, ev: ui.engine.HostEvent) needs { Hosts } {
+    d.pace(ev)
     match ev.kind {
         ui.engine.EV_QUIT => if ev.mods & 1 != 0 || d.presence is .Offscreen { d.quit = true } else { d.hide() }
         ui.EV_REOPEN => if !d.shown { d.show() }
@@ -403,7 +407,7 @@ priv fn Desk.roll_film(mut d: Desk) -> bool needs { Paint } {
     if d.film is .Some(now) {
         let f = now
         f.follow(heard, stalled)
-        let size = f.show(mut d.window)
+        let size = f.show(mut d.window, d.refresh_ns)
         d.film = .Some(f)
         if size is .Some(s) {
             if d.face.app.picture != Option<ui.Size>.Some(s) { d.scene.invalidate() }
@@ -440,15 +444,17 @@ fn Desk.frame(mut d: Desk) needs { Paint } {
     d.face.touched = false
     if !(kind is .Idle) { d.drawn.ui += 1 }
     if lit && !panel.screening(d.face.app) && d.glow.draw(panel.scene(d.face.app), d.scope) { d.drawn.light += 1 }
+    if kind is .Idle && rolled { d.window.encode(d.scene, .Paint) }
     if kind is .Idle && (lit || rolled) { kind = .Paint }
     let active = d.drawing()
     let waiting = match d.presence { .Screen => d.window.has_pending_submit() || d.window.needs_active_disarm(active), .Offscreen => d.window.has_pending_offscreen() }
     if kind is .Idle && !waiting { return }
     d.drawn.presents += 1
-    match d.presence {
-        .Screen => { let _ = d.window.present(mut d.scene, kind, active) }
-        .Offscreen => { let _ = d.window.present_offscreen(mut d.scene, kind, active) }
+    let spent_us = match d.presence {
+        .Screen => d.window.present(mut d.scene, kind, active)
+        .Offscreen => d.window.present_offscreen(mut d.scene, kind, active)
     }
+    if spent_us == 0 { d.drawn.drops += 1 }
 }
 
 priv fn Desk.save_soon(mut d: Desk, clerk: Clerk) needs { Hosts } {
