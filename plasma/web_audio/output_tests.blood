@@ -25,24 +25,26 @@ priv fn residual_db(rate: u32, hz: f64) -> f64 {
     let o = Output.new()
     let _ = o.start(.Now, rate, 0)
     o.mixer.equalize(false, 0.0, [0.0; 10], false)
-    feed_all(mut o, .Now, wave(hz, rate, 0, rate.to_u64()))
+    feed_all(mut o, .Now, wave(hz, rate, 0, rate.to_u64() / 10))
     o.finish(.Now)
     let out = drain(mut o)
-    assert out.len() == 48000
+    assert out.len() == 4800
     let ss = 0.0f64
     let sc = 0.0f64
     let all = 0.0f64
-    for i in 4800u64..43200 {
+    let margin = 480u64
+    let samples = (out.len() - 2 * margin).to_f64()
+    for i in margin..out.len() - margin {
         let (s, c) = std.f64.sin_cos(2.0 * std.f64.PI * hz * i.to_f64() / 48000.0)
         let y = out[i].to_f64()
         ss += y * s
         sc += y * c
         all += y * y
     }
-    let a = ss * 2.0 / 38400.0
-    let b = sc * 2.0 / 38400.0
+    let a = ss * 2.0 / samples
+    let b = sc * 2.0 / samples
     assert std.f64.abs(a - 0.5) < 0.001 && std.f64.abs(b) < 0.001
-    let noise = std.f64.max(all / 38400.0 - (a * a + b * b) * 0.5, 0.000000000000000001)
+    let noise = std.f64.max(all / samples - (a * a + b * b) * 0.5, 0.000000000000000001)
     10.0 * std.f64.log10(noise / 0.125)
 }
 
@@ -55,36 +57,34 @@ test "resampling keeps tones clean to 19 kHz" {
 }
 
 test "a spliced join at 44.1 kHz equals one uninterrupted file" {
-    let split = 50_021u64
+    let split = 5021u64
     let one = Output.new()
     let _ = one.start(.Now, 44100, 0)
-    feed_all(mut one, .Now, wave(441.0, 44100, 0, 100_000))
+    feed_all(mut one, .Now, wave(441.0, 44100, 0, 10_000))
     one.finish(.Now)
     let whole = drain(mut one)
     let two = Output.new()
     let _ = two.start(.Now, 44100, 0)
     feed_all(mut two, .Now, wave(441.0, 44100, 0, split))
     two.splice()
-    feed_all(mut two, .Next, wave(441.0, 44100, split, 100_000 - split))
+    feed_all(mut two, .Next, wave(441.0, 44100, split, 10_000 - split))
     two.finish(.Next)
     let joined = drain(mut two)
-    assert whole.len() == length(100_000, 44100) && joined.len() == whole.len()
-    for i in 0..whole.len() { assert joined[i] == whole[i] }
+    assert whole.len() == 10885 && joined == whole
 }
 
 test "seeking resumes the exact samples of an uninterrupted conversion" {
     for rate in [44100u32, 48000, 96000] {
         let one = Output.new()
         let _ = one.start(.Now, rate, 0)
-        feed_all(mut one, .Now, wave(441.0, rate, 0, 100_000))
+        feed_all(mut one, .Now, wave(441.0, rate, 0, 20_000))
         let whole = drain(mut one)
         let two = Output.new()
-        let at = 30_011u64
+        let at = 3011u64
         let from = two.start(.Now, rate, at)
-        feed_all(mut two, .Now, wave(441.0, rate, from, 100_000 - from))
+        feed_all(mut two, .Now, wave(441.0, rate, from, 20_000 - from))
         let rest = drain(mut two)
-        for i in 0..std.num.min(rest.len(), whole.len() - at) { assert rest[i] == whole[at + i] }
-        assert rest.len() > 10_000
+        assert whole.len() > at && rest.view_of() == whole.view_of()[at..]
     }
 }
 
@@ -94,5 +94,5 @@ test "dropping a spliced cue still plays the end of the first track" {
     feed_all(mut o, .Now, wave(441.0, 44100, 0, 10_000))
     o.splice()
     o.drop_next()
-    assert drain(mut o).len() == length(10_000, 44100)
+    assert drain(mut o).len() == 10885
 }

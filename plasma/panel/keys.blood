@@ -44,18 +44,22 @@ fn press(mut a: App, pane: Pane, key: ui.KeyIn, mods: ui.Mods, mut out: Vec<play
             reveal(mut a, .Side, rows[to].y, SOURCE)
         }
         .Genre | .Artist | .Album => {
-            let (names, picked) = match pane {
-                .Genre => (a.choices.genres.clone(), a.filter.genres.clone())
-                .Artist => (a.choices.artists.clone(), a.filter.artists.clone())
-                _ => (a.choices.albums.clone(), a.filter.albums.clone())
+            let size = page(a, pane)
+            let to = match pane {
+                .Genre => choice_step(a.choices.genres, a.filter.genres, key, size)
+                .Artist => choice_step(a.choices.artists, a.filter.artists, key, size)
+                _ => choice_step(a.choices.albums, a.filter.albums, key, size)
             }
-            let now: u64 = 0
-            for i in 0..names.len() { if picked.contains(names[i]) { now = i + 1 } }
-            let to = step(now, names.len() + 1, key, page(a, pane))
             choose(mut a, pane, to, false)
             reveal(mut a, pane, to.to_f32() * CHOICE, CHOICE)
         }
     }
+}
+
+priv fn choice_step(names: Vec<str>, picked: Vec<str>, key: ui.KeyIn, page: u64) -> u64 {
+    let now = if picked.is_empty() { 0u64 } else { names.len() }
+    while now > 0 && !picked.contains(names[now - 1]) { now -= 1 }
+    step(now, names.len() + 1, key, page)
 }
 
 priv fn step(now: u64, count: u64, key: ui.KeyIn, page: u64) -> u64 {

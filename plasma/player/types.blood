@@ -133,6 +133,7 @@ pub struct Sort { pub column: Column = .Artist, pub down: bool = false }
 @derive(Copy, Eq, bind.Pack)
 pub enum Source { Music, List(ListId) }
 
+@derive(Eq)
 pub struct Filter {
     pub search: str = ""
     pub genres: Vec<str> = []
@@ -211,6 +212,7 @@ pub struct Settings {
 }
 
 pub struct Library {
+    revision: u64 = 0
     pub roots: Vec<Root> = []
     pub tracks: Vec<Track> = []
     pub lists: Vec<Playlist> = []
@@ -263,7 +265,8 @@ pub struct Live {
     pub cued: Option<Cue> = .None
     pub promised: Set<TrackId> = Set.new()
     pub failed: Vec<TrackId> = []
-    pub tallies: u64 = 0
+    pub play_tallies: u64 = 0
+    pub skip_tallies: u64 = 0
 }
 
 impl bind.Pack for Live {
