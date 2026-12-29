@@ -67,7 +67,16 @@ Run `bun resonance/check.ts` on an Apple silicon Mac. Set `CHROMIUM_HEADLESS_SHE
 
 Both hosts must save the same experiment after a 40 Hz sweep and reproduce their own exports after reopening it. The script compares every decoded RGBA channel of the two 3200 × 3200 stills. The mean absolute difference must stay below one 8-bit level. See `resonance/build/proof/web/comparison.json` for the mean and maximum and `resonance/build/proof/` for captures.
 
-The Mac check inspects the actual control layer around the release point after dragging A. Its PNG snapshots use a separate bitmap context. When changing the Mac renderer, also open the app, check that the toolbar sits above the plate and drag A off center. The ring should follow the pointer after resizing, too.
+CI builds each affected host once. A change to the shared model runs both jobs. The Linux job also runs the Blood checks. Documentation and example screenshots alone trigger neither job. After building the corresponding host, run its interaction check from the repository root.
+
+```sh
+(cd resonance && build/Resonance.app/Contents/MacOS/Resonance --window-proof)
+bun resonance/web/check.js --smoke
+```
+
+The Mac check needs a logged-in desktop session. It sends synthetic mouse events to the view under the pointer in a background window. ScreenCaptureKit captures only that window. The check looks for bright grains and the gold ring at the expected position before and after a drag and resize. It writes captures to `resonance/build/proof/window`. The hidden window in `check.ts` tests export and replay separately.
+
+Chromium checks the same landmarks in screenshots, tunes the frequency with the keyboard, saves the experiment and reopens it in the standalone file. CI retains screenshots only on failure. These checks do not cover physical input devices or system file panels.
 
 For just the model and controls, run `cd resonance && blood check && blood test && blood lint`. To render a saved file without opening a window, use the built binary.
 

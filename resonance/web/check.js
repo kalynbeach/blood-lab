@@ -5,7 +5,10 @@ import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { serve } from "./serve.ts"
 
-const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell")
+const linux = process.platform === "linux"
+const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), linux
+  ? ".cache/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-linux64/chrome-headless-shell"
+  : "Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell")
 if (!await Bun.file(shell).exists()) throw Error("Set CHROMIUM_HEADLESS_SHELL to chrome-headless-shell")
 const portable = Bun.argv.includes("--portable")
 const out = join(import.meta.dir, "../build/proof", portable ? "portable" : "web")
@@ -14,7 +17,9 @@ const profile = await mkdtemp(join(tmpdir(), "resonance-web-"))
 const downloads = join(profile, "files")
 await mkdir(downloads)
 const server = portable ? null : serve(0)
-const browser = Bun.spawn([shell, "--remote-debugging-port=0", "--mute-audio", "--enable-gpu", "--use-angle=metal",
+const gpu = linux ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : ["--use-angle=metal"]
+if (linux && Bun.env.GITHUB_ACTIONS) gpu.push("--no-sandbox")
+const browser = Bun.spawn([shell, "--remote-debugging-port=0", "--mute-audio", "--enable-gpu", ...gpu,
   "--ignore-gpu-blocklist", "--window-size=1300,860", "--user-data-dir=" + profile, "about:blank"], { stderr: "pipe" })
 const timeout = setTimeout(() => browser.kill(), 60000)
 const errors = []
@@ -27,7 +32,9 @@ async function connect() {
     line += new TextDecoder().decode(bytes)
     if (/ws:\/\/\S+/.test(line)) break
   }
-  const port = new URL(line.match(/ws:\/\/\S+/)[0]).port
+  const endpoint = line.match(/ws:\/\/\S+/)?.[0]
+  if (!endpoint) throw Error("Chromium did not start: " + line)
+  const port = new URL(endpoint).port
   const pages = await (await fetch("http://127.0.0.1:" + port + "/json/list")).json()
   const socket = new WebSocket(pages.find(p => p.type === "page").webSocketDebuggerUrl)
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject })
@@ -50,8 +57,7 @@ async function connect() {
   })
 }
 
-try {
-  const call = await connect()
+async function check(call) {
   await call("Page.enable")
   await call("Runtime.enable")
   await call("Page.setInterceptFileChooserDialog", { enabled: true })
@@ -84,11 +90,32 @@ try {
     }
     await frames()
   }
-  async function capture(name) {
+  async function capture(name, driver) {
     await frames()
     const { data } = await call("Page.captureScreenshot", { format: "png" })
     await Bun.write(join(out, name + ".png"), Buffer.from(data, "base64"))
     console.info(name, await run("document.querySelector('main').ariaLabel"))
+    if (!driver) return
+    await inspect(join(out, name + ".png"))
+    const { gold, grains } = await run(`(async () => {
+      const bitmap = await createImageBitmap(document.querySelector("#inspect").files[0])
+      const ctx = new OffscreenCanvas(innerWidth, innerHeight).getContext("2d")
+      ctx.drawImage(bitmap, 0, 0, innerWidth, innerHeight)
+      bitmap.close()
+      const { data } = ctx.getImageData(0, 0, innerWidth, innerHeight)
+      const [x, y] = ${JSON.stringify(driver)}
+      let gold = 0, grains = 0
+      for (let row = 120; row < innerHeight - 180; row++) {
+        for (let col = 150; col < innerWidth - 450; col++) {
+          const i = 4 * (row * innerWidth + col)
+          if (Math.abs(col - x) <= 10 && Math.abs(row - y) <= 10 && data[i] > 200 && data[i+2] < 150) gold++
+          if (data[i] > 140 && data[i+2] > 165) grains++
+        }
+      }
+      return { gold, grains }
+    })()`)
+    assert.ok(gold > 30, name + ": driver A missing at " + driver)
+    assert.ok(grains > 1000, name + ": no visible plate")
   }
   let lastDownload = 0
   async function download(name, suffix) {
@@ -169,11 +196,31 @@ try {
     assert.ok(summary.mean < 1, "Mean channel difference reached a full 8-bit level")
   }
 
-  await call("Page.navigate", { url: server?.url.href ?? pathToFileURL(join(import.meta.dir, "../build/Resonance.html")).href })
-  await until(() => run("document.querySelector('#notice')?.hidden && document.querySelector('main').ariaLabel !== 'Resonance'"), "first frame")
-  assert.ok(await run("document.querySelector('#notice a').href === location.href"), "Reload must return to the instrument")
-  await run(`document.body.insertAdjacentHTML("beforeend", '<input id="inspect" type="file" multiple hidden>')`)
-  await capture("initial")
+  const offline = pathToFileURL(join(import.meta.dir, "../build/Resonance.html")).href
+  async function open(url) {
+    await call("Page.navigate", { url })
+    await until(() => run("document.querySelector('#notice')?.hidden && document.querySelector('main').ariaLabel !== 'Resonance'"), "first frame")
+    assert.ok(await run("document.querySelector('#notice a').href === location.href"), "Reload must return to the instrument")
+    await run(`document.body.insertAdjacentHTML("beforeend", '<input id="inspect" type="file" multiple hidden>')`)
+  }
+  await open(server?.url.href ?? offline)
+  await capture("initial", [489, 392])
+  if (Bun.argv.includes("--smoke")) {
+    const start = await save("start")
+    await key("ArrowRight")
+    await drag(489, 392, 60, 111)
+    await capture("moved", [549, 503])
+    const moved = await save("moved")
+    assert.ok(Math.abs(moved.plate.hz - start.plate.hz - 1) < 0.001)
+    await call("Emulation.setDeviceMetricsOverride", { width: 960, height: 680, deviceScaleFactor: 1, mobile: false })
+    await capture("small", [361, 379])
+    await open(offline)
+    await capture("offline", [319, 302])
+    await reopen(join(out, "moved.resonance.json"))
+    await capture("import", [361, 379])
+    assert.deepEqual(await save("import"), moved)
+    return
+  }
   await key("?")
   const initial = await save("initial")
   await key("?")
@@ -256,7 +303,7 @@ try {
   const moved = await save("drag")
   assert.notEqual(moved.plate.ax, initial.plate.ax)
   assert.notEqual(moved.plate.ay, initial.plate.ay)
-  await capture("drag")
+  await capture("drag", [559, 428])
   await drag(96, 745, 100, 0)
   const tuned = await save("dial")
   assert.ok(Math.abs(tuned.plate.hz - moved.plate.hz - 10) < 0.001)
@@ -311,6 +358,10 @@ try {
     await compareExports(resolve(Bun.argv[3]), join(out, "swept-plate.png"))
   }
   assert.deepEqual(errors, [])
+}
+
+try {
+  await check(await connect())
 } finally {
   clearTimeout(timeout)
   browser.kill()

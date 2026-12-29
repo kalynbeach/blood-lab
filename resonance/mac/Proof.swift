@@ -28,6 +28,25 @@ private func checkDriver(_ view: Instrument, at point: CGPoint) throws {
 }
 
 @MainActor
+func drag(_ window: NSWindow, _ start: CGPoint, _ end: CGPoint) throws {
+    guard let view = window.contentView,
+          let target = view.hitTest(view.convert(start, to: nil))
+    else { throw Failure("Cannot locate the drag target.") }
+    for kind in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+        let input = kind == .leftMouseDown ? start : end
+        let point = view.convert(input, to: nil)
+        guard let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+        else { throw Failure("Cannot create a pointer event.") }
+        switch kind {
+        case .leftMouseDown: target.mouseDown(with: event)
+        case .leftMouseDragged: target.mouseDragged(with: event)
+        default: target.mouseUp(with: event)
+        }
+    }
+}
+
+@MainActor
 func proof(_ folder: URL) throws {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let size = CGSize(width: 1300, height: 860)
@@ -48,20 +67,6 @@ func proof(_ folder: URL) throws {
             timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: value, charactersIgnoringModifiers: value,
             isARepeat: repeating, keyCode: code) else { throw Failure("Cannot create a key event.") }
         view.keyDown(with: event)
-    }
-    func drag(_ start: CGPoint, _ end: CGPoint) throws {
-        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
-            let input = kind == .leftMouseDown ? start : end
-            let point = CGPoint(x: input.x, y: view.bounds.height - input.y)
-            guard let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
-                timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
-            else { throw Failure("Cannot create a pointer event.") }
-            switch kind {
-            case .leftMouseDown: view.mouseDown(with: event)
-            case .leftMouseDragged: view.mouseDragged(with: event)
-            default: view.mouseUp(with: event)
-            }
-        }
     }
     @discardableResult
     func capture(_ name: String, viewport: CGSize = size) throws -> Frame {
@@ -112,9 +117,9 @@ func proof(_ folder: URL) throws {
     try Data("{".utf8).write(to: bad, options: .atomic)
     guard try !lab.open(bad), try lab.save() == saved else { throw Failure("Invalid file changed the experiment.") }
     try capture("error")
-    try drag(CGPoint(x: 96, y: 745), CGPoint(x: 196, y: 745))
+    try drag(window, CGPoint(x: 96, y: 745), CGPoint(x: 196, y: 745))
     let destination = CGPoint(x: 549, y: 503)
-    try drag(CGPoint(x: 489, y: 393), destination)
+    try drag(window, CGPoint(x: 489, y: 393), destination)
     let moved = try state().plate
     guard abs(moved.hz - swept.plate.hz - 10) < 0.001, moved.ax > 0.55, moved.ay > 0.55
     else { throw Failure("Dial or plate drag failed.") }

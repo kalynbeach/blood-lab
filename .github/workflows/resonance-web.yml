@@ -1,0 +1,58 @@
+name: Resonance for web
+
+on:
+  pull_request:
+    paths: &paths
+      - package.lock
+      - resonance/package.lock
+      - resonance/**/*.blood
+      - resonance/blood-lint.json
+      - resonance/build.ts
+      - resonance/brand/icon-192.png
+      - resonance/web/**
+      - .github/workflows/resonance-web.yml
+      - .github/actions/setup/**
+      - "!**/*.md"
+      - "!**/.gitignore"
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: resonance-web-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Resonance Blood and browser
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    env:
+      BLOOD_WASM_LD: /usr/bin/wasm-ld-22
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          browser: true
+      - name: Check, test and lint the Resonance workspace
+        working-directory: resonance
+        run: |
+          blood check
+          blood test
+          blood lint
+      - run: bun resonance/build.ts web
+      - name: Verify the rendered plate and reopen the experiment offline
+        id: browser
+        run: bun resonance/web/check.js --smoke
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ failure() && steps.browser.outcome == 'failure' }}
+        with:
+          name: resonance-browser
+          path: resonance/build/proof/web/*.png
+          retention-days: 7
+          if-no-files-found: ignore

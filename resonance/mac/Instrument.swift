@@ -77,7 +77,11 @@ final class Instrument: NSView {
         do { try redraw() }
         catch {
             link?.invalidate()
-            if NSApp.activationPolicy() == .regular { NSAlert(error: error).runModal() }
+            guard NSApp.activationPolicy() == .regular else {
+                fputs("Resonance: \(error.localizedDescription)\n", stderr)
+                exit(1)
+            }
+            NSAlert(error: error).runModal()
             NSApp.terminate(nil)
         }
     }

@@ -18,10 +18,13 @@ enum Resonance {
                 guard args.count == 3 else { throw Failure("Usage: Resonance --render experiment.json still.png") }
                 try render(URL(fileURLWithPath: args[2]), to: URL(fileURLWithPath: args[3]))
             default:
-                guard app.activationPolicy() == .regular else { throw Failure("Expected --proof or --render.") }
-                let delegate = try Application(size: CGSize(width: 1300, height: 860))
+                let testing = args.first == "--window-proof"
+                guard app.activationPolicy() == .regular || (testing && args.count == 1)
+                else { throw Failure("Expected --proof, --window-proof or --render.") }
+                let delegate = try Application(size: CGSize(width: 1300, height: 860), testing: testing)
                 app.delegate = delegate
                 withExtendedLifetime(delegate) { app.run() }
+                if testing { throw Failure("Window closed before verification completed.") }
             }
         } catch {
             if app.activationPolicy() == .regular { NSAlert(error: error).runModal() }
@@ -34,11 +37,13 @@ enum Resonance {
 private final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let instrument: Instrument
     let window: NSWindow
+    let testing: Bool
 
-    init(size: CGSize) throws {
+    init(size: CGSize, testing: Bool) throws {
+        self.testing = testing
         let screen = NSScreen.main?.visibleFrame.size ?? size
-        let initial = CGSize(width: min(screen.width, size.width), height: min(screen.height - 32, size.height))
-        instrument = try Instrument(size: initial, reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        let initial = testing ? size : CGSize(width: min(screen.width, size.width), height: min(screen.height - 32, size.height))
+        instrument = try Instrument(size: initial, reduced: testing || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         window = NSWindow(contentRect: instrument.bounds, styleMask: [.titled, .closable, .resizable, .miniaturizable],
                           backing: .buffered, defer: false)
         super.init()
@@ -54,6 +59,18 @@ private final class Application: NSObject, NSApplicationDelegate, NSWindowDelega
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if testing {
+            Task {
+                do {
+                    try await windowProof(window, instrument)
+                    exit(0)
+                } catch {
+                    fputs("Resonance: \(error.localizedDescription)\n", stderr)
+                    exit(1)
+                }
+            }
+            return
+        }
         let bar = NSMenu()
         func menu(_ title: String) -> NSMenu {
             let result = NSMenu(title: title)
