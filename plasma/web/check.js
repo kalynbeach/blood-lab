@@ -4,11 +4,18 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serve } from './serve.ts'
 
-const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), 'Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell')
+const linux = process.platform === 'linux'
+const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), linux
+  ? '.cache/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-linux64/chrome-headless-shell'
+  : 'Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell')
 if (!await Bun.file(shell).exists()) throw Error('Set CHROMIUM_HEADLESS_SHELL to chrome-headless-shell')
 const basic = Bun.argv.includes('--shell')
 const profile = await mkdtemp(join(tmpdir(), 'plasma-headless-'))
-const browser = Bun.spawn([shell, '--remote-debugging-port=0', '--mute-audio', '--use-angle=metal', '--enable-gpu',
+const gpu = linux
+  ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=opengles', '--force-webgpu-compat', '--use-gl=angle', '--use-angle=gl']
+  : ['--use-angle=metal']
+if (linux && Bun.env.GITHUB_ACTIONS) gpu.push('--no-sandbox')
+const browser = Bun.spawn([shell, '--remote-debugging-port=0', '--mute-audio', ...gpu, '--enable-gpu',
   '--ignore-gpu-blocklist', '--window-size=1180,760', '--user-data-dir=' + profile, 'about:blank'], { stderr: 'pipe' })
 const isolated = serve(0), plain = serve(0, false)
 let another = true
@@ -30,7 +37,9 @@ async function connect() {
     endpoint += new TextDecoder().decode(bytes)
     if (/ws:\/\/\S+/.test(endpoint)) break
   }
-  const port = new URL(endpoint.match(/ws:\/\/\S+/)[0]).port
+  const url = endpoint.match(/ws:\/\/\S+/)?.[0]
+  if (!url) throw Error('Chromium did not start: ' + endpoint)
+  const port = new URL(url).port
   const pages = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()
   const socket = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl)
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject })
@@ -59,8 +68,25 @@ function instrument(film) {
   window.framesDrawn = 0
   const frame = requestAnimationFrame
   window.requestAnimationFrame = cb => frame(time => { framesDrawn++; cb(time) })
+  window.moves = ms => new Promise(done => {
+    const end = performance.now() + ms
+    let before = framesDrawn, streak = 0
+    const look = () => {
+      streak = framesDrawn > before ? streak + 1 : 0
+      before = framesDrawn
+      if (streak >= 12 || performance.now() > end) done(streak >= 12)
+      else frame(look)
+    }
+    frame(look)
+  })
   if (location.search.includes('still')) Object.defineProperty(navigator, 'gpu', { value: undefined })
   if (navigator.gpu) {
+    window.submissions = 0
+    const submit = GPUQueue.prototype.submit
+    GPUQueue.prototype.submit = function (...args) {
+      submit.apply(this, args)
+      submissions++
+    }
     const request = GPUAdapter.prototype.requestDevice
     GPUAdapter.prototype.requestDevice = async function (...args) {
       return window.device = await request.apply(this, args)
@@ -98,12 +124,15 @@ function instrument(film) {
   }
   window.drop = (...files) => {
     const dataTransfer = new DataTransfer()
-    for (const [name, seconds, lastModified] of files) dataTransfer.items.add(new File([wav(seconds)], name, { lastModified }))
+    for (const [name, seconds, lastModified] of files) {
+      const bytes = name.endsWith('.mp4') ? new Uint8Array(film) : seconds ? wav(seconds) : new Uint8Array()
+      dataTransfer.items.add(new File([bytes], name, { lastModified }))
+    }
     dispatchEvent(new DragEvent('drop', { dataTransfer, cancelable: true }))
   }
   window.rows = list => [...document.querySelectorAll('[role="listbox"][aria-label="' + list + '"] [role="option"]')]
   window.btn = pattern => [...document.querySelectorAll('#surface button')].find(b => pattern.test(b.ariaLabel))
-  window.showDirectoryPicker = async () => {
+  window.showDirectoryPicker = async ({ title = 'Ivory Orbit' } = {}) => {
     const root = await navigator.storage.getDirectory()
     const dir = await root.getDirectoryHandle('Observatory', { create: true })
     const album = await dir.getDirectoryHandle('Satellite', { create: true })
@@ -117,7 +146,7 @@ function instrument(film) {
     const utf8 = text => [...new TextEncoder().encode(text)]
     const frame = (name, bytes) => [...utf8(name), 0, 0, bytes.length >> 8, bytes.length & 255, 0, 0, ...bytes]
     const tags = [
-      ...frame('TIT2', [3, ...utf8('Ivory Orbit')]),
+      ...frame('TIT2', [3, ...utf8(title)]),
       ...frame('TPE1', [3, ...utf8('Northern Glass')]),
       ...frame('APIC', [0, ...utf8('image/png'), 0, 3, 0, ...png]),
     ]
@@ -191,8 +220,16 @@ try {
     })()`)
   }
   async function idle() {
-    await Bun.sleep(1500)
-    const count = await run('framesDrawn')
+    const deadline = performance.now() + 1500
+    let count = await run('framesDrawn')
+    while (performance.now() + 350 < deadline) {
+      await Bun.sleep(350)
+      const next = await run('framesDrawn')
+      if (next === count) return
+      count = next
+    }
+    await Bun.sleep(Math.max(0, deadline - performance.now()))
+    count = await run('framesDrawn')
     await Bun.sleep(350)
     assert.equal(await run('framesDrawn'), count, 'idle frames')
   }
@@ -232,6 +269,7 @@ try {
   assert.equal(await run(`dispatchEvent(new KeyboardEvent('keydown',{key:'r',ctrlKey:true,cancelable:true}))`), true)
   await idle()
   console.info('WebGPU recovery, resize, scale, appearance, reduced motion, three modes, full screen by key and button and when refused, shortcuts held behind a sheet, browser shortcut, 0 idle frames')
+  let videoFacts
   if (!basic) {
     const { nodes } = await call('Accessibility.getFullAXTree')
     assert(nodes.some(n => n.role?.value === 'button' && /choose.*folder/i.test(n.name?.value)), 'Choose folder in accessibility tree')
@@ -239,6 +277,7 @@ try {
     await key('Enter', 'Enter')
     await until('events.some(e => e.type === "Done" && e.unread === 1)')
     assert.deepEqual(await run('events.flatMap(e => e.files?.map(f => f.path) ?? []).sort()'), ['Red Signal.mp4', 'Satellite/Ivory Orbit.wav'])
+    videoFacts = await run('events.flatMap(e => e.files ?? []).find(f => f.path === "Red Signal.mp4").facts')
     await run('document.querySelector("#surface").focus()')
     await key('c','KeyC')
     await until('navigator.mediaSession.metadata?.artist === "Northern Glass" && navigator.mediaSession.metadata.artwork.length === 1 && document.querySelector("#cover").width === 48')
@@ -265,22 +304,27 @@ try {
     await key('Escape', 'Escape')
     await until('!btn(/play next/i)')
     await click(400, 351)
+    const opened = await run('events.length')
     await click(400, 351, { clickCount: 2 })
     await until('document.querySelector("video").videoWidth === 64')
     await mode(3)
-    await until('!document.querySelector("video").hidden && events.some(e => e.type === "Position" && e.ms > 500)')
+    await until(`!document.querySelector("video").hidden && document.querySelector("video").currentTime > .5 && events.slice(${opened}).some(e => e.type === "Position" && e.ms > 500)`)
+    const beforeFilm = await run('submissions')
     const [red, green, blue] = await shade(0.5, 0.4)
     assert(red > 200 && green < 60 && blue < 60, 'film on screen: ' + [red, green, blue])
     assert.deepEqual((await shade(0.02, 0.4)).slice(0, 3), [0, 0, 0], 'black beside the film')
     await key(' ', 'Space')
     await until('navigator.mediaSession.playbackState === "paused"')
     const place = 'events.findLast(e => e.type === "Position")'
+    await until('document.querySelector("video").paused && ' + place + '.ms === Math.round(document.querySelector("video").currentTime * 1000)')
     const { heard } = await run(place)
     await click(680, 704)
     await until(place + '.ms > 3000 && !document.querySelector("video").seeking')
     await Bun.sleep(100)
     assert((await run(place)).heard - heard < 100, 'a seek is not time listened')
+    assert.equal(await run('submissions'), beforeFilm, 'no lighting submissions behind the film')
     await mode(1)
+    await until(`submissions > ${beforeFilm} && document.querySelector("video").hidden`)
     await run('drop(["Take.wav", 1, 1000], ["Take.wav", 2, 2000])')
     await until('events.filter(e => e.type === "Done").length === 2')
     await run('drop(["Take.wav", 2, 2000], ["Take.wav", 1, 3000])')
@@ -319,17 +363,17 @@ try {
     await until('rows("Tracks").some(row => /2 of 5 stars/.test(row.ariaLabel))')
     await run('document.querySelector("#surface").focus()')
     await key('e', 'KeyE')
+    const playing = await run('events.length')
     await key('c', 'KeyC')
-    await until('events.some(e => e.type === "Position" && e.ms > 0)')
-    const drawn = async () => {
-      const before = await run('framesDrawn')
-      await Bun.sleep(500)
-      return await run('framesDrawn') - before
-    }
-    assert(await drawn() < 8, 'the equalizer holds still with reduced motion')
-    await call('Emulation.setEmulatedMedia', { features: [{name:'prefers-color-scheme',value:'dark'}] })
+    await until(`navigator.mediaSession.playbackState === "playing" && events.slice(${playing}).filter(e => e.type === "Position" && e.ms > 0).length >= 2`)
+    const drawn = await run(`new Promise(done => {
+      const before = framesDrawn
+      setTimeout(() => done(framesDrawn - before), 500)
+    })`)
+    assert(drawn < 8, 'the equalizer holds still with reduced motion: ' + drawn + ' frames')
+    await call('Emulation.setEmulatedMedia', { features: [{name:'prefers-color-scheme',value:'dark'}, {name:'prefers-reduced-motion',value:'no-preference'}] })
     await until('document.body.dataset.motion !== "reduced"')
-    assert(await drawn() > 12, 'the equalizer moves without WebGPU')
+    assert(await run('moves(3000)'), 'the equalizer moves without WebGPU')
     await call('Emulation.setEmulatedMedia', { features: [{name:'prefers-color-scheme',value:'dark'}, {name:'prefers-reduced-motion',value:'reduce'}] })
     await until('document.body.dataset.motion === "reduced"')
     await key('c', 'KeyC')
@@ -343,8 +387,14 @@ try {
   await visit(isolated.url.href + '?offline')
   if (!basic) {
     await until('btn(/reconnect/i)')
+    await run('showDirectoryPicker({ title: "Amber Orbit" }).then(() => {})')
     await run('btn(/reconnect/i).click()')
     await until('events.some(e => e.type === "Done" && e.root === 1)')
+    const rescanned = await run('events.flatMap(e => e.files ?? [])')
+    assert.equal(rescanned.length, 2)
+    assert.deepEqual(rescanned.find(f => f.path === 'Red Signal.mp4').facts, videoFacts)
+    assert.equal(rescanned.find(f => f.path === 'Satellite/Ivory Orbit.wav').facts.title, 'Amber Orbit')
+    assert.equal(await run('events.find(e => e.type === "Done").unread'), 1)
     assert.equal(await run('navigator.mediaSession.playbackState'), 'paused')
     await run('window.originalAdd = IDBObjectStore.prototype.add; IDBObjectStore.prototype.add = () => {throw new DOMException("full","QuotaExceededError")}')
     await mode(2)
@@ -373,16 +423,33 @@ try {
     await run('library((store, versions) => versions.forEach(version => store.put("broken", [version, 0])))')
     await visit(isolated.url.href + '?empty')
     await until('document.querySelector("#error").textContent.includes("an empty library") && btn(/choose.*folder/i)')
+    const names = Array.from({ length: 65 }, (_, i) => i % 32 === 0 ? i + '.mp4' : i + '.wav')
+    const files = names.map((name, i) => [name, (i + 1) / 64, i + 1])
+    files.splice(32, 0, ['notes.txt', 0, 100])
+    files.splice(16, 0, ['bad.wav', 0, 101])
+    await run(`drop(...${JSON.stringify(files)})`)
+    await until('events.some(e => e.type === "Done")')
+    assert.equal(await run('events.find(e => e.type === "Done").unread'), 1)
+    const imported = await run('events.flatMap(e => e.files?.map(f => [f.path.split("/").at(-1), f.facts.duration]) ?? [])')
+    assert.deepEqual(imported, names.map((name, i) => [name, name.endsWith('.mp4') ? videoFacts.duration : Math.round((i + 1) * 1000 / 64)]), 'mixed files keep drop order and their own facts around an unreadable one')
+    const seen = await run('events.filter(e => e.type === "Batch").map(e => e.seen)')
+    assert.deepEqual([seen[0], seen.at(-1)], [1, 66])
     console.info('Saved reload, reconnect, quota failure and retry, stale writer refused while closing, damaged copy retained, older copy opened')
   }
   await call('Network.emulateNetworkConditions', {offline:false, latency:0, downloadThroughput:-1, uploadThroughput:-1})
   await visit(plain.url.href + '?still')
   assert.equal(await run('crossOriginIsolated || !!navigator.gpu'), false)
   if (!basic) {
+    await plain.stop(true)
+    assert(await run(`(async () => {
+      const [name] = await caches.keys()
+      return (await caches.open(name)).delete('./surface.wasm')
+    })()`), 'evict surface.wasm before the offline scan and cover lookup')
     await run('btn(/choose.*folder/i).click()')
     await until('events.some(e => e.type === "Done" && e.unread === 1)')
     await run('document.querySelector("#surface").focus()')
     await key('c','KeyC')
+    await until('navigator.mediaSession.metadata?.artwork.length === 1 && document.querySelector("#cover").width === 48')
     await until('events.some(e => e.type === "Position" && e.ms > 0)')
     await key('c','KeyC')
     await until('navigator.mediaSession.playbackState === "paused"')

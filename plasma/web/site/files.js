@@ -13,7 +13,7 @@ async function* children(entry, prefix = '') {
   }
 }
 
-export function library({ roots, handles, notify, warning }) {
+export function library({ module, roots, handles, notify, warning }) {
   const folders = new Map(roots.map(folder => [folder.root, folder]))
   const session = new Map()
   const queue = []
@@ -48,9 +48,10 @@ export function library({ roots, handles, notify, warning }) {
   function start() {
     if (worker || !queue.length) return
     const { folder, entries, handle } = queue.shift()
-    const { root, key } = folder
-    worker = new Worker('./scan.js', { type: 'module' })
+    const { root } = folder
+    const active = worker = new Worker('./scan.js', { type: 'module' })
     worker.onmessage = ({ data }) => {
+      if (worker !== active) return
       if (data.type === 'Interrupted') return worker.onerror()
       if (folder === loose()) for (const { path } of data.files ?? []) indexed.add(path)
       notify({ ...data, root })
@@ -61,12 +62,13 @@ export function library({ roots, handles, notify, warning }) {
       }
     }
     worker.onerror = () => {
+      if (worker !== active) return
       cancel()
       notify({ type: 'Cancel' })
       warning('The folder scan stopped. Reopen the folder to try again.')
     }
     notify({ type: 'Opened', ...folder })
-    worker.postMessage({ handle, entries, loose: folder === loose() })
+    worker.postMessage({ module, handle, entries, loose: folder === loose() })
   }
 
   async function add(name, entries, handle, known) {

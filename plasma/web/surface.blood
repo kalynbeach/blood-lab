@@ -152,7 +152,14 @@ priv fn draw(m: Host, mut v: ui.View<panel.Msg>) {
 }
 
 priv fn update(mut m: Host, move msg: panel.Msg, move cmds: ui.Cmds<panel.Msg>) -> ui.Cmds<panel.Msg> {
-    if msg is .Player(.Edit { .. } | .Host(.RootOpened(_))) { m.refresh = true }
+    if msg is .Player(.Edit { .. }) { m.refresh = true }
+    if msg is .Player(.Host(.RootOpened(root))) {
+        let p: view player.Model = m.app.player
+        if p.queue.current is .Some(item) && player.position(p, item.track) is .Some(i)
+            && p.library.tracks[i].file.place.root == root.id {
+            m.refresh = true
+        }
+    }
     panel.on(mut m.app, move msg, mut m.commands, mut cmds)
     m.app.dark = match m.app.player.settings.theme {
         .Dark => true

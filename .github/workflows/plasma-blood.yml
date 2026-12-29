@@ -1,0 +1,40 @@
+name: Plasma Blood
+
+on:
+  pull_request:
+    paths: &paths
+      - workspace.blood
+      - package.lock
+      - blood-lint.json
+      - plasma/**/*.blood
+      - plasma/light/light.wgsl
+      - .github/workflows/plasma-blood.yml
+      - .github/actions/setup/**
+      - .github/test.ts
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plasma-blood-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check, lint and portable tests
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        id: setup
+      - run: blood check
+      - run: blood lint
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      - run: bun .github/test.ts
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}

@@ -89,10 +89,14 @@ pub fn Engine.run(e: view Engine) needs { Native } {
     let p = Producer { mixer: sound.Mixer.new() }
     defer p.release()
     let wait = false
+    let started = false
     let deferred: Option<Request> = .None
     while !e.commands.is_closed() {
-        let pending = if deferred.is_some() {
+        let pending: Option<Request> = if deferred.is_some() {
             std.mem.replace(mut deferred, .None)
+        } else if wait && !started {
+            let .Ok(request) = (try e.commands.recv()) else { break }
+            .Some(move request)
         } else if wait {
             e.commands.recv_timeout(if p.playing { e.busy } else { e.idle }).ok()
         } else { e.commands.try_recv().ok() }
@@ -109,6 +113,7 @@ pub fn Engine.run(e: view Engine) needs { Native } {
             }
             p.observe(e)
             p.apply(e, request)
+            started = started || p.playing
         }
         wait = !p.fill(e)
         if Native.tick(e.output) { wait = false }
