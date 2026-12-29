@@ -156,22 +156,27 @@ const fresh: Pass = r => r.stale === 0 && r.landed && r.misses === 0
 const inPlace: Pass = r => r.lag === 0 && r.match > 0.9999
 const withdrawn: Pass = r => r.order.join() === "Loaded 1,Ended 1" && r.endedAtMs === Math.floor(SPLIT / 48)
 const replaced: Pass = r => r.order.join() === "Loaded 1,Advanced 3,Ended 3" && r.misses === 0
-const refused: Pass = r => r.cueFailedWhilePlaying && r.sameTrackHeldToMs >= Math.floor(SPLIT / 48) && r.sameTrackOrder.join() === "Loaded 4,Failed 4"
+const refused: Pass = r => r.cueFailedWhilePlaying && !r.acceptedBad && r.sameTrackHeldToMs >= Math.floor(SPLIT / 48) && r.sameTrackOrder.join() === "Loaded 4,RepeatFailed 4"
 const near = (x: number, db: number) => Math.abs(x - db) < 0.05
-const shaped: Pass = r => near(r.flatDb, -20) && near(r.copyHeardDb, -20) && near(r.boostedDb, -14) && r.limitedPeak < 1 && r.silentAtZeroVolume
+const shaped: Pass = r => near(r.flatDb, -20) && near(r.copyHeardDb, -20) && near(r.boostedDb, -14) && r.limitedPeak > 0.9 && r.limitedPeak <= 0.966051 && r.silentAtZeroVolume
 const steady: Pass = r => r.misses === 0 && r.heardMs > 6000
 const streamed: Pass = r => r.minutesLong > 44.9 && r.minutesStreamed > 2
-let render = ""
-const sameRender: Pass = r => r.misses === 0 && r.sha === (render ||= r.sha)
+let reference = ""
+const baseline: Pass = r => {
+  if (r.misses !== 0 || !(Math.abs(r.frames - FRAMES48) <= 1) || !r.sha) return false
+  reference = r.sha
+  return true
+}
+const sameRender: Pass = r => r.misses === 0 && !!reference && r.sha === reference
 
 const WRAP = 2 ** 31 - 60000
 const SPLIT48 = Math.round(SPLIT * 160 / 147), FRAMES48 = Math.round(FRAMES * 160 / 147)
 const groups: Record<string, Scenario>[] = [{
-  codecs: { call: ["codecs"], pass: r => r.mp3 && r["mp4a.40.2"] },
+  codecs: { call: ["codecs"], pass: r => r.mp3 === true && r["mp4a.40.2"] === true },
   gapless: { call: ["gapless", "a.wav", "b.wav", "whole.wav", FRAMES], pass: exact },
   "gapless past 2^31": { call: ["gapless", "a.wav", "b.wav", "whole.wav", FRAMES], pass: exact, origin: WRAP },
   "gapless past 2^32": { call: ["gapless", "a.wav", "b.wav", "whole.wav", FRAMES], pass: exact, origin: -60000 },
-  "render 44.1 wav whole": { call: ["render", ["whole44.wav"]], pass: sameRender },
+  "render 44.1 wav whole": { call: ["render", ["whole44.wav"]], pass: baseline },
   "render 44.1 wav split": { call: ["render", ["a44.wav", "b44.wav"]], pass: sameRender },
   "render 44.1 flac whole": { call: ["render", ["whole44.flac"]], pass: sameRender },
   "render 44.1 flac split": { call: ["render", ["a44.flac", "b44.flac"]], pass: sameRender },
@@ -204,11 +209,13 @@ const groups: Record<string, Scenario>[] = [{
   controls: { call: ["controls", "tone.wav"], pass: r => r.waited === 1000 && r.stillPaused && r.sought === 3000 && r.moved > 3300 && r.recovered === "running" && r.quietAfterHalt },
   "stream wav": { call: ["stream", "long.wav", 25, 2], pass: streamed },
 }, {
+  "cut peak": { call: ["cutPeak"], pass: r => r.stereo && r.peak > 0.966 && r.peak <= 0.966051 },
   limiter: { call: ["limiter", "loud.wav"], pass: r => !r.before && r.litAt >= 48000 - 2048 && r.litAt < 48000 + 9600 && r.held && !r.afterCut },
   flood: { call: ["flood", "a.wav", "stereo8.flac"], pass: r => r.most <= 2 && r.started <= 3 && r.order.join() === "Loaded 1,Advanced 2" },
   superseded: { call: ["superseded", "a.mp3"], pass: r => r.reason === "superseded" && r.reads === 1 && r.reused && r.sound },
   crossfade: { call: ["crossfade", "a.wav", "b.wav", 1000], pass: r => Math.abs(r.frames - (FRAMES - 48000)) <= 1 && r.misses === 0 },
   rebuild: { call: ["rebuild", "tone.wav"], pass: r => r.replaced && r.oldState === "closed" && r.playing && r.soundAfter },
+  "worklet retry": { call: ["retry", "tone.wav"], pass: r => r.failed && r.playing && r.soundAfter },
   locked: { call: ["lockedStart", "tone.wav"], pass: r => r.contexts === 0 && r.position === 0, gesture: { call: ["lockedEnd"], pass: r => r.contexts === 2 && r.position > 0 } },
   "video after a song": { call: ["lockedStart", "tone.wav"], pass: r => r.contexts === 0, gesture: { call: ["thenVideo", "tone.webm"], pass: r => !r.activation && r.position > 500 } },
   "no isolation": { call: ["plain", "tone.wav"], pass: r => !r.isolated && r.position > 0 && r.warnings.length === 1 && r.copyHeardSilent, isolated: false },
@@ -216,7 +223,7 @@ const groups: Record<string, Scenario>[] = [{
 }, {
   broken: { call: ["broken", "a.wav", "broken.wav"], pass: refused },
   "broken sound": { call: ["broken", "a.wav", "hollow.flac"], pass: refused },
-  "broken sound before a cue": { call: ["silent", "hollow.flac", "a.wav"], pass: r => r.order.join() === "Loaded 1,Failed 1,Loaded 2,Ended 2" },
+  "broken sound before a cue": { call: ["silent", "hollow.flac", "a.wav"], pass: r => r.order.join() === "Failed 1,Loaded 2,Ended 2" },
   "stream mp3": { call: ["stream", "long.mp3", 25, 2], pass: streamed },
 }]
 
@@ -229,8 +236,10 @@ async function within<T>(seconds: number, what: string, work: Promise<T>) {
 const shard = process.argv.find(part => part.startsWith("--shard="))?.slice(8)
 const selected = groups.filter((_, i) => shard === undefined || shard === `${i + 1}/${groups.length}`)
 if (!selected.length) throw new Error(`--shard needs 1/${groups.length} through ${groups.length}/${groups.length}`)
-const chosen = selected.flatMap(group => Object.entries(group))
-  .filter(([name]) => !wanted.length || wanted.some(part => name.startsWith(part)))
+const scenarios = selected.flatMap(group => Object.entries(group))
+const matches = (name: string) => !wanted.length || wanted.some(part => name.startsWith(part))
+const compareRenders = scenarios.some(([name, { call }]) => call[0] === "render" && matches(name))
+const chosen = scenarios.filter(([name, { call }]) => matches(name) || compareRenders && call[0] === "render")
 if (!chosen.length) throw new Error(`No audio scenarios match ${wanted.join(", ")}`)
 
 const work = await mkdtemp(join(tmpdir(), "plasma-audio-"))

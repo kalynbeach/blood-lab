@@ -5,6 +5,8 @@
 
 enum { FRAMES = 128 * CAPACITY + 257 };
 static _Atomic bool done;
+static const uint8_t quiet[UNREAD];
+static const float ceiling = 0.9660508632659912f;
 
 static void *consume(void *context) {
     uint64_t h = (uint64_t)context;
@@ -25,7 +27,7 @@ static void *produce(void *context) {
             lr[2 * j] = ++i;
             lr[2 * j + 1] = -(float)i;
         }
-        plasma_audio_push(h, lr, n * 2);
+        plasma_audio_push(h, lr, n * 2, quiet, n, ceiling);
     }
     return NULL;
 }
@@ -66,7 +68,7 @@ static void controls(void) {
     Output *o = (Output *)h;
     float in[UNREAD * 2], out[1024];
     for (unsigned i = 0; i < UNREAD * 2; ++i) in[i] = 1;
-    plasma_audio_push(h, in, UNREAD * 2);
+    plasma_audio_push(h, in, UNREAD * 2, quiet, UNREAD, ceiling);
     assert(plasma_audio_room(h) == 0);
     plasma_audio_pull(h, out, 1024);
     assert(!o->tail && !o->unit);
@@ -101,20 +103,51 @@ static void muted_resume(void) {
     float in[1920], out[1920];
     for (unsigned i = 0; i < 1920; ++i) in[i] = 1;
     plasma_audio_play(h, true);
-    plasma_audio_push(h, in, 1920);
+    plasma_audio_push(h, in, 1920, quiet, 960, ceiling);
     plasma_audio_pull(h, out, 1920);
     assert(out[1919] == 1 && plasma_audio_room(h) == UNREAD);
     plasma_audio_play(h, false);
     plasma_audio_pull(h, out, 1920);
     plasma_audio_volume(h, 0);
-    plasma_audio_push(h, in, 1920);
+    plasma_audio_push(h, in, 1920, quiet, 960, ceiling);
     plasma_audio_play(h, true);
     plasma_audio_pull(h, out, 1920);
     for (unsigned i = 0; i < 1920; ++i) assert(out[i] == 0);
     plasma_audio_dispose(h);
 }
 
+static void cuts(void) {
+    uint64_t h = plasma_audio_create(SILENT);
+    float in[UNREAD * 2], out[UNREAD * 2];
+    uint8_t meter[UNREAD] = {0};
+    for (unsigned i = 0; i < UNREAD; ++i) {
+        in[2 * i] = ceiling;
+        in[2 * i + 1] = -ceiling / 2;
+    }
+    meter[UNREAD - 1] = 1;
+    plasma_audio_play(h, true);
+    plasma_audio_push(h, in, UNREAD * 2, meter, UNREAD, ceiling);
+    assert(!plasma_audio_limiting(h));
+    assert(plasma_audio_retract(h, CUT));
+    plasma_audio_cut(h);
+    plasma_audio_play(h, true);
+    plasma_audio_push(h, in, UNREAD * 2, meter, UNREAD, ceiling);
+    assert(!plasma_audio_limiting(h));
+    plasma_audio_pull(h, out, CUT * 2);
+    for (unsigned i = 0; i < CUT; ++i) {
+        assert(out[2 * i] <= ceiling && out[2 * i] > .95f);
+        assert(out[2 * i + 1] == -out[2 * i] / 2);
+    }
+    assert(plasma_audio_limiting(h));
+    plasma_audio_pull(h, out, (UNREAD - CUT - 1) * 2);
+    assert(!plasma_audio_limiting(h));
+    plasma_audio_pull(h, out, 2);
+    assert(plasma_audio_limiting(h));
+    plasma_audio_dispose(h);
+}
+
 int main(void) {
+    cuts();
     controls();
     muted_resume();
     stress();
