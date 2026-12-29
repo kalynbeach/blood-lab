@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cache/blood/v1/pkgs
@@ -53,15 +53,8 @@ jobs:
           key: blood-mac-arm64-${{ hashFiles('package.lock', 'workspace.blood', 'plasma/**/package.blood') }}
       - uses: ./.github/actions/setup
         id: setup
-      - name: Install FFmpeg
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSL --retry 5 --max-time 60 https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-arm64.gz -o ffmpeg.gz
-          echo '8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa  ffmpeg.gz' | shasum -a 256 -c -
-          mkdir -p bin
-          gunzip -c ffmpeg.gz > bin/ffmpeg
-          chmod +x bin/ffmpeg
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+        with:
+          ffmpeg: true
       - run: bun plasma/mac/bundle.ts
         id: app
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}

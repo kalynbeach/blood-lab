@@ -29,7 +29,7 @@ bun plasma/web/build.ts && bun plasma/web/serve.ts
 
 The web app opens at http://127.0.0.1:4173.
 
-Pull requests that change Plasma's files run its checks on GitHub: [the Mac ones](.github/workflows/plasma-mac.yml), [the web ones](.github/workflows/plasma-web.yml) or both, whichever the change can affect. A new project needs a workflow of its own, limited to its own folder in the same way.
+Pull requests that change Plasma's files run its checks on GitHub, and only the ones the change can affect: [code and tests](.github/workflows/plasma-blood.yml), [the web app](.github/workflows/plasma-web.yml) and [its sound](.github/workflows/plasma-sound.yml) on Linux, and [the Mac app](.github/workflows/plasma-mac.yml) on a Mac. A new project needs a workflow of its own, limited to its own folder in the same way.
 
 ### Read more
 
