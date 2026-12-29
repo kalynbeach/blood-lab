@@ -49,7 +49,7 @@ priv fn go(errand: Errand) -> Option<Report> needs { Hosts, Live, std.sys.Env, s
         .Smoke(folder) => {
             let first = run(dir, .Smoke { folder: std.path.resolve(folder)?, temp: temp.clone(), report: Report {} })?
             let .Some(report) = move first else { return .None }
-            if report.ok { run(dir, .Relaunch(report))? } else { .Some(report) }
+            if std.sys.Fs.exists("$dir/library")? { run(dir, .Relaunch(report))? } else { .Some(report) }
         }
         .Serve(_) => .None
     }
