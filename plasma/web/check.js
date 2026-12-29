@@ -4,11 +4,18 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serve } from './serve.ts'
 
-const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), 'Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell')
+const linux = process.platform === 'linux'
+const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), linux
+  ? '.cache/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-linux64/chrome-headless-shell'
+  : 'Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell')
 if (!await Bun.file(shell).exists()) throw Error('Set CHROMIUM_HEADLESS_SHELL to chrome-headless-shell')
 const basic = Bun.argv.includes('--shell')
 const profile = await mkdtemp(join(tmpdir(), 'plasma-headless-'))
-const browser = Bun.spawn([shell, '--remote-debugging-port=0', '--mute-audio', '--use-angle=metal', '--enable-gpu',
+const gpu = linux
+  ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=opengles', '--force-webgpu-compat', '--use-gl=angle', '--use-angle=gl']
+  : ['--use-angle=metal']
+if (linux && Bun.env.GITHUB_ACTIONS) gpu.push('--no-sandbox')
+const browser = Bun.spawn([shell, '--remote-debugging-port=0', '--mute-audio', ...gpu, '--enable-gpu',
   '--ignore-gpu-blocklist', '--window-size=1180,760', '--user-data-dir=' + profile, 'about:blank'], { stderr: 'pipe' })
 const isolated = serve(0), plain = serve(0, false)
 let another = true
@@ -30,7 +37,9 @@ async function connect() {
     endpoint += new TextDecoder().decode(bytes)
     if (/ws:\/\/\S+/.test(endpoint)) break
   }
-  const port = new URL(endpoint.match(/ws:\/\/\S+/)[0]).port
+  const url = endpoint.match(/ws:\/\/\S+/)?.[0]
+  if (!url) throw Error('Chromium did not start: ' + endpoint)
+  const port = new URL(url).port
   const pages = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()
   const socket = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl)
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject })
@@ -307,6 +316,7 @@ try {
     await key(' ', 'Space')
     await until('navigator.mediaSession.playbackState === "paused"')
     const place = 'events.findLast(e => e.type === "Position")'
+    await until('document.querySelector("video").paused && ' + place + '.ms === Math.round(document.querySelector("video").currentTime * 1000)')
     const { heard } = await run(place)
     await click(680, 704)
     await until(place + '.ms > 3000 && !document.querySelector("video").seeking')
@@ -353,14 +363,14 @@ try {
     await until('rows("Tracks").some(row => /2 of 5 stars/.test(row.ariaLabel))')
     await run('document.querySelector("#surface").focus()')
     await key('e', 'KeyE')
+    const playing = await run('events.length')
     await key('c', 'KeyC')
-    await until('events.some(e => e.type === "Position" && e.ms > 0)')
-    const drawn = async () => {
-      const before = await run('framesDrawn')
-      await Bun.sleep(500)
-      return await run('framesDrawn') - before
-    }
-    assert(await drawn() < 8, 'the equalizer holds still with reduced motion')
+    await until(`navigator.mediaSession.playbackState === "playing" && events.slice(${playing}).filter(e => e.type === "Position" && e.ms > 0).length >= 2`)
+    const drawn = await run(`new Promise(done => {
+      const before = framesDrawn
+      setTimeout(() => done(framesDrawn - before), 500)
+    })`)
+    assert(drawn < 8, 'the equalizer holds still with reduced motion: ' + drawn + ' frames')
     await call('Emulation.setEmulatedMedia', { features: [{name:'prefers-color-scheme',value:'dark'}, {name:'prefers-reduced-motion',value:'no-preference'}] })
     await until('document.body.dataset.motion !== "reduced"')
     assert(await run('moves(3000)'), 'the equalizer moves without WebGPU')

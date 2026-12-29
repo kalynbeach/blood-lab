@@ -1,0 +1,47 @@
+name: Plasma's web sound
+
+on:
+  pull_request:
+    paths: &paths
+      - workspace.blood
+      - package.lock
+      - plasma/web_audio/**
+      - plasma/sound/**
+      - plasma/media/**
+      - plasma/player/**
+      - plasma/web/site/playback.js
+      - "!plasma/**/*_tests.blood"
+      - "!plasma/**/*.md"
+      - .github/workflows/plasma-sound.yml
+      - .github/actions/setup/**
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plasma-sound-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Web sound ${{ matrix.group }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3, 4, 5]
+    env:
+      BLOOD_WASM_LD: /usr/bin/wasm-ld-22
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          ffmpeg: true
+          browser: true
+      - run: bun plasma/web_audio/proof/run.ts --shard=${{ matrix.group }}/${{ strategy.job-total }} --tries=2

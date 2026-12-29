@@ -3,7 +3,10 @@ import { mkdtemp, rm, readdir } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
-const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell")
+const mac = process.platform === "darwin"
+const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), mac
+  ? "Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell"
+  : ".cache/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-linux64/chrome-headless-shell")
 if (!await Bun.file(shell).exists()) throw new Error("Set CHROMIUM_HEADLESS_SHELL to chrome-headless-shell")
 const built = process.argv.find(part => part.startsWith("--built="))?.slice(8)
 const tries = Number(process.argv.find(part => part.startsWith("--tries="))?.slice(8) ?? 1)
@@ -43,19 +46,18 @@ const later = music(48000, 40)
 
 function fixtures() {
   const files = new Set<string>()
-  for (const name of chosen) {
-    const { call, gesture } = scenarios[name]!
+  for (const [, { call, gesture }] of chosen) {
     for (const [, ...args] of gesture ? [call, gesture.call] : [call]) {
       for (const arg of args.flat()) if (typeof arg === "string") files.add(arg)
     }
   }
   if (files.has("tone.webm")) files.add("tone.wav")
   if (files.has("center.flac")) files.add("whole.wav")
-  if (files.has("stereo8.flac")) files.add("whole.wav")
+  if (mac && files.has("stereo8.flac")) files.add("whole.wav")
   if (files.has("hollow.flac")) files.add("a44.flac")
   for (const name of ["a", "b"]) {
     if (files.has(name + ".mp3")) files.add(name + ".wav")
-    if (files.has(name + "44.mp3") || files.has(name + "44.m4a")) files.add(name + "44.wav")
+    if (files.has(name + "44.mp3") || mac && files.has(name + "44.m4a")) files.add(name + "44.wav")
   }
   for (const name of ["whole44", "a44", "b44"]) if (files.has(name + ".flac")) files.add(name + ".wav")
   return files
@@ -81,7 +83,10 @@ async function prepare() {
     "loud.wav": () => wav(48000, 32, 48000 * 4, i => i < 48000 ? tone(i) : 14 * tone(i)),
   }
   for (const [name, generate] of Object.entries(sources)) if (files.has(name)) await save(name, generate())
-  for (const name of ["whole44", "a44", "b44"]) if (files.has(name + ".flac")) await $`flac -s -f ${name}.wav`.cwd(media).quiet()
+  const flac = (name: string, level = 5) => mac
+    ? $`flac -s -f -${level} ${name}.wav`.cwd(media).quiet()
+    : $`ffmpeg -v error -i ${name}.wav -c:a flac -sample_fmt s16 -compression_level ${level} ${name}.flac`.cwd(media).quiet()
+  for (const name of ["whole44", "a44", "b44"]) if (files.has(name + ".flac")) await flac(name)
   if (files.has("hollow.flac")) {
     const hollow = await Bun.file(join(media, "a44.flac")).bytes()
     let sound = 4
@@ -91,22 +96,33 @@ async function prepare() {
   for (const name of ["a", "b"]) {
     if (files.has(name + ".mp3")) {
       await $`ffmpeg -v error -y -i ${name}.wav -c:a pcm_s16le ${name}16.wav`.cwd(media).quiet()
-      await $`lame --quiet -b 256 ${name}16.wav ${name}.mp3`.cwd(media).quiet()
+      if (mac) await $`lame --quiet -b 256 ${name}16.wav ${name}.mp3`.cwd(media).quiet()
+      else await $`ffmpeg -v error -i ${name}16.wav -c:a libmp3lame -b:a 256k ${name}.mp3`.cwd(media).quiet()
     }
-    if (files.has(name + "44.mp3")) await $`lame --quiet -V 2 ${name}44.wav ${name}44.mp3`.cwd(media).quiet()
-    if (files.has(name + "44.m4a")) await $`afconvert -f m4af -d aac -b 256000 ${name}44.wav ${name}44.m4a`.cwd(media).quiet()
+    if (files.has(name + "44.mp3")) {
+      if (mac) await $`lame --quiet -V 2 ${name}44.wav ${name}44.mp3`.cwd(media).quiet()
+      else await $`ffmpeg -v error -i ${name}44.wav -c:a libmp3lame -q:a 2 ${name}44.mp3`.cwd(media).quiet()
+    }
+    if (files.has(name + "44.m4a")) {
+      if (mac) await $`afconvert -f m4af -d aac -b 256000 ${name}44.wav ${name}44.m4a`.cwd(media).quiet()
+      else await Bun.write(join(media, name + "44.m4a"), Bun.file(join(import.meta.dir, name + "44.m4a")))
+    }
   }
   if (files.has("center.flac")) await $`ffmpeg -v error -y -i whole.wav -af ${"pan=5.1|c2=c0"} -c:a flac center.flac`.cwd(media).quiet()
-  if (files.has("stereo8.flac")) {
+  if (!mac && files.has("stereo8.flac")) await Bun.write(join(media, "stereo8.flac"), Bun.file(join(import.meta.dir, "stereo8.flac")))
+  if (mac && files.has("stereo8.flac")) {
     await $`ffmpeg -v error -y -i whole.wav -c:a pcm_u8 stereo8.wav`.cwd(media).quiet()
     await $`flac -s -f stereo8.wav`.cwd(media).quiet()
   }
   if (files.has("tone.webm")) await $`ffmpeg -v error -y -f lavfi -i testsrc=size=320x180:rate=30:duration=12 -i tone.wav -c:v libvpx -b:v 400k -c:a libopus -b:a 192k tone.webm`.cwd(media).quiet()
   const long = ["wav", "flac", "mp3"].filter(kind => files.has(`long.${kind}`))
   if (long.length) {
-    await $`ffmpeg -v error -y -f lavfi -i ${"aevalsrc=0.2*sin(2*PI*t*(200+t/9))|0.2*sin(2*PI*330*t):s=44100:d=2700"} -c:a pcm_s16le long.wav`.cwd(media).quiet()
-    if (long.includes("flac")) await $`flac -s -f -1 long.wav`.cwd(media).quiet()
-    if (long.includes("mp3")) await $`lame --quiet -b 192 -q 9 long.wav long.mp3`.cwd(media).quiet()
+    await $`ffmpeg -v error -y -f lavfi -i ${"aevalsrc=0.2*sin(2*PI*t*(200+t/9))|0.2*sin(2*PI*330*t):s=44100:d=90"} -af aloop=loop=29:size=${90 * 44100} -c:a pcm_s16le long.wav`.cwd(media).quiet()
+    if (long.includes("flac")) await flac("long", 1)
+    if (long.includes("mp3")) {
+      if (mac) await $`lame --quiet -b 192 -q 9 long.wav long.mp3`.cwd(media).quiet()
+      else await $`ffmpeg -v error -i long.wav -c:a libmp3lame -b:a 192k -compression_level 9 long.mp3`.cwd(media).quiet()
+    }
   }
   if (built) await $`cp -R ${resolve(built)} ${join(site, "audio")}`.quiet()
   else await $`bun ${resolve(import.meta.dir, "../build.ts")} ${join(site, "audio")}`.quiet()
@@ -150,7 +166,7 @@ const sameRender: Pass = r => r.misses === 0 && r.sha === (render ||= r.sha)
 
 const WRAP = 2 ** 31 - 60000
 const SPLIT48 = Math.round(SPLIT * 160 / 147), FRAMES48 = Math.round(FRAMES * 160 / 147)
-const scenarios: Record<string, Scenario> = {
+const groups: Record<string, Scenario>[] = [{
   codecs: { call: ["codecs"], pass: r => r.mp3 && r["mp4a.40.2"] },
   gapless: { call: ["gapless", "a.wav", "b.wav", "whole.wav", FRAMES], pass: exact },
   "gapless past 2^31": { call: ["gapless", "a.wav", "b.wav", "whole.wav", FRAMES], pass: exact, origin: WRAP },
@@ -166,6 +182,7 @@ const scenarios: Record<string, Scenario> = {
   "mp3 48": { call: ["compressed", "a.mp3", "b.mp3", "whole.wav", SPLIT, FRAMES], pass: trimmed },
   "mp3 44.1": { call: ["compressed", "a44.mp3", "b44.mp3", "whole44.wav", SPLIT48, FRAMES48], pass: trimmed },
   "aac 44.1": { call: ["compressed", "a44.m4a", "b44.m4a", "whole44.wav", SPLIT48, FRAMES48], pass: trimmed },
+}, {
   "late cue": { call: ["lateCue", "a.wav", "b.wav", "c.wav", "late.wav", Math.round(SPLIT / 48), FRAMES, 420, 3], pass: exact },
   "cue after the join is rendered": { call: ["lateCue", "a.wav", "b.wav", "c.wav", "late.wav", Math.round(SPLIT / 48), FRAMES, 150, 3], pass: r => exact(r) && !r.order.includes("Advanced 2") },
   "withdrawn join": { call: ["withdrawn", "a.wav", "b.wav", Math.floor(SPLIT / 48), 0], pass: withdrawn },
@@ -181,24 +198,27 @@ const scenarios: Record<string, Scenario> = {
   "whole nontransferable": { call: ["whole", "stereo8.flac", 1234, false], pass: r => exact(r) && r.channels === 2 && r.detached === 0 },
   "equalizer audio": { call: ["equalizer", "tone.wav", false], pass: shaped },
   "equalizer video": { call: ["equalizer", "tone.webm", true], pass: r => shaped(r) && r.picture[0] === 320 },
+}, {
   busy: { call: ["busy", "tone.wav"], pass: steady },
   "busy past 2^31": { call: ["busy", "tone.wav"], pass: steady, origin: WRAP },
   controls: { call: ["controls", "tone.wav"], pass: r => r.waited === 1000 && r.stillPaused && r.sought === 3000 && r.moved > 3300 && r.recovered === "running" && r.quietAfterHalt },
-  broken: { call: ["broken", "a.wav", "broken.wav"], pass: refused },
-  "broken sound": { call: ["broken", "a.wav", "hollow.flac"], pass: refused },
-  "broken sound before a cue": { call: ["silent", "hollow.flac", "a.wav"], pass: r => r.order.join() === "Loaded 1,Failed 1,Loaded 2,Ended 2" },
+  "stream wav": { call: ["stream", "long.wav", 25, 2], pass: streamed },
+}, {
   limiter: { call: ["limiter", "loud.wav"], pass: r => !r.before && r.litAt >= 48000 - 2048 && r.litAt < 48000 + 9600 && r.held && !r.afterCut },
-  flood: { call: ["flood", "a.wav", "tone.webm"], pass: r => r.most <= 2 && r.started <= 3 && r.order.join() === "Loaded 1,Advanced 2" },
+  flood: { call: ["flood", "a.wav", "stereo8.flac"], pass: r => r.most <= 2 && r.started <= 3 && r.order.join() === "Loaded 1,Advanced 2" },
   superseded: { call: ["superseded", "a.mp3"], pass: r => r.reason === "superseded" && r.reads === 1 && r.reused && r.sound },
   crossfade: { call: ["crossfade", "a.wav", "b.wav", 1000], pass: r => Math.abs(r.frames - (FRAMES - 48000)) <= 1 && r.misses === 0 },
   rebuild: { call: ["rebuild", "tone.wav"], pass: r => r.replaced && r.oldState === "closed" && r.playing && r.soundAfter },
   locked: { call: ["lockedStart", "tone.wav"], pass: r => r.contexts === 0 && r.position === 0, gesture: { call: ["lockedEnd"], pass: r => r.contexts === 2 && r.position > 0 } },
   "video after a song": { call: ["lockedStart", "tone.wav"], pass: r => r.contexts === 0, gesture: { call: ["thenVideo", "tone.webm"], pass: r => !r.activation && r.position > 500 } },
   "no isolation": { call: ["plain", "tone.wav"], pass: r => !r.isolated && r.position > 0 && r.warnings.length === 1 && r.copyHeardSilent, isolated: false },
-  "stream wav": { call: ["stream", "long.wav", 25, 2], pass: streamed },
   "stream flac": { call: ["stream", "long.flac", 25, 2], pass: streamed },
+}, {
+  broken: { call: ["broken", "a.wav", "broken.wav"], pass: refused },
+  "broken sound": { call: ["broken", "a.wav", "hollow.flac"], pass: refused },
+  "broken sound before a cue": { call: ["silent", "hollow.flac", "a.wav"], pass: r => r.order.join() === "Loaded 1,Failed 1,Loaded 2,Ended 2" },
   "stream mp3": { call: ["stream", "long.mp3", 25, 2], pass: streamed },
-}
+}]
 
 async function within<T>(seconds: number, what: string, work: Promise<T>) {
   let timer: Timer | undefined
@@ -206,7 +226,11 @@ async function within<T>(seconds: number, what: string, work: Promise<T>) {
   try { return await Promise.race([work, late]) } finally { clearTimeout(timer) }
 }
 
-const chosen = Object.keys(scenarios).filter(name => !wanted.length || wanted.some(part => name.startsWith(part)))
+const shard = process.argv.find(part => part.startsWith("--shard="))?.slice(8)
+const selected = groups.filter((_, i) => shard === undefined || shard === `${i + 1}/${groups.length}`)
+if (!selected.length) throw new Error(`--shard needs 1/${groups.length} through ${groups.length}/${groups.length}`)
+const chosen = selected.flatMap(group => Object.entries(group))
+  .filter(([name]) => !wanted.length || wanted.some(part => name.startsWith(part)))
 if (!chosen.length) throw new Error(`No audio scenarios match ${wanted.join(", ")}`)
 
 const work = await mkdtemp(join(tmpdir(), "plasma-audio-"))
@@ -218,7 +242,9 @@ let browser: Bun.Subprocess<"ignore", "ignore", "pipe"> | undefined
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => browser?.kill())
 try {
   await prepare()
-  browser = Bun.spawn([shell, "--remote-debugging-port=0", "--mute-audio", "--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist",
+  const platform = mac ? ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] : []
+  if (process.platform === "linux" && Bun.env.GITHUB_ACTIONS) platform.push("--no-sandbox")
+  browser = Bun.spawn([shell, "--remote-debugging-port=0", "--mute-audio", ...platform,
     "--autoplay-policy=user-gesture-required", `--user-data-dir=${join(work, "profile")}`, "about:blank"], { stdin: "ignore", stdout: "ignore", stderr: "pipe" })
   let banner = ""
   const { stderr } = browser
@@ -260,15 +286,18 @@ try {
   const memory = async () => {
     for (const session of [undefined, worker]) await call("HeapProfiler.collectGarbage", {}, session)
     const list = await $`ps -axo pid=,ppid=,rss=,command=`.text()
-    const renderers = list.split("\n").map(line => line.trim().split(/\s+/)).filter(([, parent, , ...rest]) => Number(parent) === browser!.pid && rest.includes("--type=renderer"))
+    const processes = list.split("\n").map(line => line.trim().split(/\s+/))
+    const parents = new Set([browser!.pid])
+    for (const [pid, parent, , ...args] of processes)
+      if (Number(parent) === browser!.pid && args.includes("--type=zygote")) parents.add(Number(pid))
+    const renderers = processes.filter(([, parent, , ...args]) => parents.has(Number(parent)) && args.includes("--type=renderer"))
     return Math.round(renderers.reduce((sum, row) => sum + Number(row[2]), 0) / 1024)
   }
   await call("Page.enable")
   await call("Runtime.enable")
   await call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true })
   const files = (await readdir(media)).map(name => join(media, name))
-  async function attempt(name: string, turn: number) {
-    const scenario = scenarios[name]!
+  async function attempt(name: string, scenario: Scenario, turn: number) {
     const base = servers[scenario.isolated === false ? 1 : 0]!.url.href
     const url = `${base}?origin=${scenario.origin ?? 0}&run=${encodeURIComponent(name)}&try=${turn}`
     faults = 0
@@ -308,10 +337,10 @@ try {
     const droppedOut = !good && !sampling && !faults && await evaluate("proof.dropouts()", false) > 0
     return { good, droppedOut }
   }
-  for (const name of chosen) {
+  for (const [name, scenario] of chosen) {
     let turn = 1
-    let last = await within(150, name, attempt(name, turn))
-    while (last.droppedOut && turn < tries) last = await within(150, name, attempt(name, ++turn))
+    let last = await within(150, name, attempt(name, scenario, turn))
+    while (last.droppedOut && turn < tries) last = await within(150, name, attempt(name, scenario, ++turn))
     if (!last.good) process.exitCode = 1
     else if (turn > 1 && Bun.env.GITHUB_ACTIONS) console.log(`::warning title=Sound dropped out::${name} passed on try ${turn} of ${tries}`)
   }

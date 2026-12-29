@@ -8,8 +8,10 @@ on:
       - plasma/**
       - "!plasma/mac/**"
       - "!plasma/mac_audio/**"
+      - "!plasma/web_audio/proof/**"
       - "!plasma/light/tools/**"
       - "!plasma/panel/tools/**"
+      - "!plasma/**/*_tests.blood"
       - "!plasma/**/*.md"
       - .github/workflows/plasma-web.yml
       - .github/actions/setup/**
@@ -26,25 +28,17 @@ concurrency:
 
 jobs:
   check:
-    name: Web app and sound
-    runs-on: macos-26
-    timeout-minutes: 15
+    name: Web app
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      BLOOD_WASM_LD: /usr/bin/wasm-ld-22
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-        id: setup
         with:
-          brew: lld@22 ffmpeg flac lame
           browser: true
-      - run: blood lint web web_audio
-      - run: blood test web web_audio
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: bun plasma/web/build.ts
-        id: build
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      - run: bun plasma/web/check.js
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      - run: bun plasma/web_audio/proof/run.ts --built=plasma/web/dist/audio --tries=5
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      - run: xvfb-run -a bun plasma/web/check.js
