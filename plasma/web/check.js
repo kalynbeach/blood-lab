@@ -163,6 +163,14 @@ function instrument(film) {
   }
   FileSystemDirectoryHandle.prototype.queryPermission = async () => sessionStorage.ask ? 'prompt' : 'granted'
   FileSystemDirectoryHandle.prototype.requestPermission = async () => { sessionStorage.removeItem('ask'); return 'granted' }
+  if (location.search === '?read-error') {
+    const getAll = IDBObjectStore.prototype.getAll
+    IDBObjectStore.prototype.getAll = function (...args) {
+      const request = getAll.apply(this, args)
+      if (this.name === 'library') this.transaction.abort()
+      return request
+    }
+  }
   window.library = async change => {
     const db = await new Promise(resolve => { indexedDB.open('plasma').onsuccess = e => resolve(e.target.result) })
     const tx = db.transaction('library', 'readwrite')
@@ -400,7 +408,7 @@ try {
     await mode(2)
     await until('events.some(e => e.type === "SaveFailed")')
     await run('IDBObjectStore.prototype.add = originalAdd; document.querySelector("#error button").click()')
-    await until('events.some(e => e.type === "Saved")')
+    await until('events.findLastIndex(e => e.type === "Saved") > events.findLastIndex(e => e.type === "SaveFailed")')
     await run('library((store, versions) => store.add("other", [versions.at(-1) + 1, 0]))')
     await run(`IDBObjectStore.prototype.add = function (...args) {
       const request = originalAdd.apply(this, args)
@@ -415,6 +423,15 @@ try {
     await until('document.querySelector("#error").textContent.includes("another tab")')
     await run('library((store, versions) => { store.get([versions.at(-1), 0]).onsuccess = e => { window.newest = e.target.result } })')
     assert.equal(await run('newest'), 'other', 'a stale tab that closes keeps the newer library')
+    await visit(isolated.url.href + '?read-error')
+    await until('document.querySelector("#error").textContent.includes("storage is unavailable")')
+    await mode(2)
+    await run('dispatchEvent(new Event("pagehide"))')
+    await run(`library((store, versions) => {
+      store.get([versions.at(-1), 0]).onsuccess = e => window.newest = e.target.result
+      store.get('damaged-' + versions.at(-1)).onsuccess = e => window.archived = e.target.result
+    })`)
+    assert(await run('newest === "other" && archived === undefined'))
     await run('library((store, versions) => store.put("broken", [window.broken = versions.at(-1), 0]))')
     const broken = await run('broken')
     await visit(isolated.url.href + '?corrupt')

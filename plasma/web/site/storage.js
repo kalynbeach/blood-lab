@@ -39,7 +39,7 @@ export async function storage({ restore, snapshot, notify, warning }) {
     const damaged = []
     let opened = false
     for (const version of copies) {
-      const pieces = await read(db, 'library', store => store.getAll(IDBKeyRange.bound([version], [version, Infinity]))).catch(() => [])
+      const pieces = await read(db, 'library', store => store.getAll(IDBKeyRange.bound([version], [version, Infinity])))
       const copy = pieces.every(piece => typeof piece === 'string') ? pieces.join('') : pieces
       opened = typeof copy === 'string' && restore(copy)
       if (opened) {
