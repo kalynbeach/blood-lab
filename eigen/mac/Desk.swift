@@ -295,14 +295,19 @@ struct Desk: View {
     }
 }
 
-private let ramps = [
+private let rampStops: [[Int]] = [
     [0x060609, 0x53162b, 0xb73b29, 0xf97936, 0xffcf74, 0xfffbe5],
     [0x05070e, 0x152771, 0x1959ba, 0x14abe0, 0x7af6ea, 0xf0ffff],
     [0x070610, 0x311665, 0x7247c1, 0xcd69dd, 0xffadcb, 0xfff3dc],
     [0x070707, 0x303030, 0x646464, 0x9d9d9d, 0xd6d6d6, 0xffffff],
     [0xf5efdf, 0xd0c3ad, 0x8f8a7d, 0x4f5758, 0x1d2b3b, 0x040712],
-].map { stops in
-    stops.map { rgb in
-        Color(red: Double(rgb >> 16) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)
-    }
+]
+
+private func swatch(_ rgb: Int) -> Color {
+    let red = Double(rgb >> 16) / 255
+    let green = Double(rgb >> 8 & 255) / 255
+    let blue = Double(rgb & 255) / 255
+    return Color(red: red, green: green, blue: blue)
 }
+
+private let ramps = rampStops.map { $0.map(swatch) }
