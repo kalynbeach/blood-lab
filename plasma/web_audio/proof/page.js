@@ -1,4 +1,5 @@
 import { CUT, MISSES, READ, WRITTEN } from "./audio/ring.js"
+import { openSource, Shelf } from "./audio/sources.js"
 import { playback } from "./playback.js"
 
 const RAMP = 1440
@@ -255,6 +256,29 @@ window.proof = {
     }
     await until("Advanced", 2)
     return { started, most, order: order() }
+  },
+
+  async superseded(name) {
+    const shelf = new Shelf(await WebAssembly.compileStreaming(fetch("./audio/web_audio.wasm")))
+    const song = file(name)
+    let reads = 0, closed = false
+    const input = {
+      name, size: song.size,
+      slice(at, end) {
+        reads++
+        return song.slice(at, end)
+      },
+    }
+    const decode = () => { throw new Error("expected streaming") }
+    const first = await openSource(song, shelf, decode)
+    shelf.retire(first, true)
+    const opening = openSource(input, shelf, decode, () => closed)
+    closed = true
+    const reason = await opening.then(() => null, error => error.message)
+    const source = await openSource(song, shelf, decode)
+    const block = await source.read()
+    shelf.retire(source, true)
+    return { reason, reads, reused: source.reader === first.reader, sound: block.left.some(Boolean) }
   },
 
   async storm(name, frames) {

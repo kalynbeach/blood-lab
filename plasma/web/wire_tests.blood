@@ -9,7 +9,7 @@ test "scanner batches preserve paths, unicode tags, file sizes" {
     assert f.bytes == 5000000000 && f.place.path == "Side A/01.wav" && f.place.root.raw == 8
 }
 
-test "draining commands clears them and preserves cue cancellation" {
+priv fn host_with_track() -> Host {
     let m = Host { app: panel.App {} }
     m.app.player.library.index.insert(player.TrackId { raw: 22 }, 0)
     m.app.player.library.tracks.push(player.Track {
@@ -17,6 +17,11 @@ test "draining commands clears them and preserves cue cancellation" {
         file: player.Found { place: player.Place { root: player.RootId { raw: 3 }, path: "side/one.wav" },
             kind: .Wav, duration_ms: 8000, bytes: 48, modified_ms: 0 }
     })
+    m
+}
+
+test "draining commands clears them and preserves cue cancellation" {
+    let m = host_with_track()
     m.commands.push(.Cue(.Some(player.Cue {
         item: player.Item { track: player.TrackId { raw: 22 } }
         place: player.Place { root: player.RootId { raw: 3 }, path: "side/one.wav" }
@@ -27,5 +32,25 @@ test "draining commands clears them and preserves cue cancellation" {
     assert batch.len() == 2
     assert batch[0] is .Cue { track: 22, root: 3, fade: 800, .. }
     assert std.json.encode(batch[1]) == r#"{"type":"Uncue"}"#
+    assert commands(mut m).len() == 0
+}
+
+priv fn open_folder(mut m: Host, id: u64) {
+    let root = player.Root { id: player.RootId { raw: id }, name: "Music", key: "folder:$id" }
+    let _ = update(mut m, .Player(.Host(.RootOpened(move root))), ui.Cmds.new())
+}
+
+test "only reopening the current track's folder refreshes metadata" {
+    let m = host_with_track()
+    open_folder(mut m, 3)
+    m.app.player.queue.current = .Some(player.Item { track: player.TrackId { raw: 22 } })
+    assert commands(mut m).any { c => c is .Metadata { track: 22, root: 3, .. } }
+
+    open_folder(mut m, 4)
+    assert !commands(mut m).any { c => c is .Metadata { .. } | .Clear }
+
+    open_folder(mut m, 3)
+    open_folder(mut m, 4)
+    assert commands(mut m).any { c => c is .Metadata { track: 22, root: 3, path: "side/one.wav", .. } }
     assert commands(mut m).len() == 0
 }

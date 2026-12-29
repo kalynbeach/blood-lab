@@ -57,7 +57,7 @@ Five spikes tested the risky parts first. Their branches stay local. These findi
 
 - The Mac visualizer pauses while a window edge or a menu is held.
 - Column widths and the sort of each list are not saved.
-- With 50,000 tracks, rating one track or finishing one takes 90 to 150 ms while the lists are counted again. With 1,000 it takes under 1 ms.
+- With a large library, rating or finishing a track can still pause the interface when a smart playlist is open or supplies the queue, or when the table is sorted by rating, play count or last play.
 - Files opened from Finder by a second copy of the Mac app are not passed to the first.
 - A home folder on a disk without file locks cannot hold the Mac library. Plasma says so and closes.
 - On the Mac, stopping a scan or quitting during one leaves out loose files it had not reached. Add them again.
