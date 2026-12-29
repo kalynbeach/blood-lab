@@ -42,7 +42,9 @@ private final class Application: NSObject, NSApplicationDelegate, NSWindowDelega
     init(size: CGSize, testing: Bool) throws {
         self.testing = testing
         let screen = NSScreen.main?.visibleFrame.size ?? size
-        let initial = CGSize(width: min(screen.width, size.width), height: min(screen.height - 32, size.height))
+        let minimum = CGSize(width: 960, height: 680)
+        let initial = CGSize(width: max(minimum.width, min(screen.width, size.width)),
+                             height: max(minimum.height, min(screen.height - 32, size.height)))
         instrument = try Instrument(size: initial, reduced: testing || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         window = NSWindow(contentRect: instrument.bounds, styleMask: [.titled, .closable, .resizable, .miniaturizable],
                           backing: .buffered, defer: false)
@@ -50,8 +52,9 @@ private final class Application: NSObject, NSApplicationDelegate, NSWindowDelega
         window.title = "Resonance"
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = NSColor(srgbRed: 9 / 255, green: 11 / 255, blue: 14 / 255, alpha: 1)
-        window.contentMinSize = CGSize(width: 960, height: 680)
+        window.contentMinSize = minimum
         window.contentView = instrument
+        window.setContentSize(initial)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.acceptsMouseMovedEvents = true

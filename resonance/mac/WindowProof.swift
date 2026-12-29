@@ -17,13 +17,15 @@ func windowProof(_ window: NSWindow, _ view: Instrument) async throws {
 
     func platePoint(_ u: CGFloat, _ v: CGFloat) -> CGPoint {
         window.layoutIfNeeded()
-        let width = max(view.bounds.width, window.contentMinSize.width) - 374
-        let height = max(view.bounds.height, window.contentMinSize.height) - 268
+        let width = view.bounds.width - 374
+        let height = view.bounds.height - 268
         let side = min(width, height)
         return CGPoint(x: 26 + width / 2 + side * (u - 0.5), y: 96 + height / 2 + side * (v - 0.5))
     }
 
     func check(_ name: String, at point: CGPoint) async throws {
+        guard view.bounds.width >= window.contentMinSize.width, view.bounds.height >= window.contentMinSize.height
+        else { throw Failure("Window clips the plate controls at \(view.bounds.size).") }
         let x = Int(point.x.rounded()), y = Int(point.y.rounded())
         let config = SCStreamConfiguration()
         config.width = Int(window.frame.width)
