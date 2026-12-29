@@ -1,0 +1,79 @@
+namespace archive
+
+pub struct Problem { pub message: str }
+
+priv fn read_song(root: str, item: Entry) -> als.Song needs { Files } fails { Problem } {
+    let xml = read_set(root, item.path, item.stamp) catch {
+        std.Malformed { .. } => fail Problem { message: "read failed, file changed, invalid gzip/UTF-8 or size limit" }
+    }
+    als.parse(xml) catch {
+        std.Malformed { at } => fail Problem { message: "malformed or unsupported Live Set at XML byte $at" }
+    }
+}
+
+pub fn scan(root: str, previous: Catalog) -> Catalog needs { Files } fails { Problem } {
+    if !root.starts_with("/") || root == "/" || root != std.path.normalize(root) {
+        fail Problem { message: "choose a normalized absolute folder path" }
+    }
+    let rows = inventory(root)
+    let files = Inventory { insensitive: Files.insensitive(root) }
+    let next = Catalog.empty()
+    next.root = root.clone()
+    let old: Map<str, u64> = Map.new()
+    if root == previous.root && previous.reader == READER {
+        for i in 0..previous.sets.len() { old.insert(previous.sets[i].path.clone(), i) }
+    }
+    for row in rows {
+        match row.kind {
+            "directory" => files.directory(row.path)
+            "marker" => {
+                let folder = std.path.parent(row.path) ?? ""
+                let _ = files.projects.insert(if folder == "." { "" } else { folder })
+            }
+            "audio" => {
+                files.add(row.path)
+                next.audio.push(row.path.clone())
+            }
+            "error" => {
+                if row.path == "." && rows.len() == 1 { fail Problem { message: row.stamp.clone() } }
+                files.skip(row.path)
+                next.report.issues.push(Issue { path: row.path.clone(), reason: row.stamp.clone() })
+            }
+            _ => ()
+        }
+    }
+    for row in rows {
+        if row.kind != "set" { continue }
+        let project = files.project(row.path)
+        let prior = old.remove(row.path)
+        if prior is .Some(i) {
+            if previous.sets[i].stamp == row.stamp {
+                let doc = previous.sets[i].clone()
+                doc.project = move project
+                next.sets.push(move doc)
+                next.report.reused += 1
+                continue
+            }
+        }
+        let song = read_song(root, row) catch {
+            Problem { message } => {
+                next.report.issues.push(Issue { path: row.path.clone(), reason: message })
+                continue
+            }
+        }
+        next.sets.push(Document { path: row.path.clone(), stamp: row.stamp.clone(), modified: row.modified, project, song })
+        next.report.parsed += 1
+    }
+    for path in old.keys_view() {
+        if !files.uncertain(path) { next.report.removed += 1 }
+    }
+    for doc in next.sets {
+        for i in 0..doc.song.tracks.len() {
+            let track = doc.song.tracks[i]
+            for sample in track.refs {
+                next.uses.push(usage(files, root, doc.path, i, track, sample))
+            }
+        }
+    }
+    next
+}

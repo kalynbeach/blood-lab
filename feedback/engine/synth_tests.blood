@@ -1,0 +1,147 @@
+namespace feedback
+
+test "every factory patch survives a trip through the wire" {
+    let s = Synth.new()
+    let t = Synth.new()
+    for i in 0..titles().len() {
+        assert s.choose(i.to_u32())
+        s.reseed()
+        assert t.load(s.save())
+        assert s.save() == t.save()
+    }
+}
+
+test "invalid live edits and imported routes leave patch and transport alone" {
+    let s = Synth.new()
+    let out = Vec.filled<f32>(WORDS, 0.0)
+    assert s.render(mut out) == .Seed
+    let saved = s.save()
+    assert !s.route(2, Route { target: 1, depth: 10, rate: 5 })
+    assert !s.route(1, Route { target: 11, depth: 0, rate: 5 })
+    assert !s.set(10, 500)
+    assert !s.set(0, -1)
+    assert !s.load(saved.replace("\"target\":4", "\"target\":11"))
+    assert !s.load(saved.replace("\"version\":1", "\"version\":2"))
+    assert !s.load("{}")
+    assert s.save() == saved
+    assert s.due(0.0) == 0
+}
+
+test "two routes sum before clipping and follow continuous phase" {
+    let s = Synth.new()
+    let out = Vec.filled<f32>(WORDS, 0.0)
+    assert s.set(0, 900)
+    assert s.route(0, Route { target: 1, depth: 400, rate: 100 })
+    assert s.route(1, Route { target: 1, depth: -350, rate: 100 })
+    for i in 0..16 { let _ = s.render(mut out) }
+    assert (out[0] - 0.95).abs() < 0.00001
+    assert s.route(1, Route { target: 1, depth: 350, rate: 1 })
+    let _ = s.render(mut out)
+    assert out[0] == 1.0
+}
+
+test "a paused transport accepts a single step, clear, or new seed without catching up" {
+    let s = Synth.new()
+    let out = Vec.filled<f32>(WORDS, 0.0)
+    s.paused = true
+    assert s.due(1.0) == 1
+    assert s.render(mut out) == .Seed
+    assert s.due(90.0) == 0
+    s.step()
+    assert s.due(0.0) == 1
+    assert s.render(mut out) == .Draw
+    assert out[10] > 0.016
+    assert s.due(0.2) == 0
+    s.clear()
+    assert s.render(mut out) == .Clear
+    assert s.due(1.0) == 0
+    s.reseed()
+    assert s.render(mut out) == .Seed
+    assert out[10] == 0.0 && out[11] > 0.0
+    s.paused = false
+    assert s.due(1.0 / 120.0) == 0
+    assert s.due(1.0 / 120.0) == 1
+    assert s.due(70.0) == 2
+}
+
+test "uneven callbacks preserve fractional ticks up to the two-frame catch-up limit" {
+    let s = Synth.new()
+    let out = Vec.filled<f32>(WORDS, 0.0)
+    let _ = s.render(mut out)
+    let frames: u32 = 0
+    for i in 0..32 {
+        let count = s.due(1.0 / 32.0)
+        for j in 0..count.to_u64() { let _ = s.render(mut out) }
+        frames += count
+    }
+    assert frames == 60
+    assert out[10] == 1.0
+}
+
+test "a clear and rapid steps before the next display callback are ordered" {
+    let s = Synth.new()
+    let out = Vec.filled<f32>(WORDS, 0.0)
+    let _ = s.render(mut out)
+    s.clear()
+    s.step()
+    s.step()
+    assert s.due(0.0) == 3
+    assert s.render(mut out) == .Clear
+    assert s.render(mut out) == .Draw
+    assert s.render(mut out) == .Draw
+    assert s.due(1.0) == 0
+}
+
+test "subframe rounding does not push a two-tick callback over budget" {
+    let s = Synth.new()
+    let out = Vec.filled<f32>(WORDS, 0.0)
+    let _ = s.render(mut out)
+    let draws: u32 = 0
+    for i in 0..5 { draws += s.due(0.01) }
+    assert draws == 3
+    assert s.due(1.0 / 30.0) == 2
+}
+
+test "pulse adds a bounded half second of feed without changing the patch" {
+    let s = Synth.new()
+    let out = Vec.filled<f32>(WORDS, 0.0)
+    assert s.set(0, 0)
+    assert s.blend(2)
+    assert !s.blend(3)
+    let saved = s.save()
+    assert s.render(mut out) == .Seed
+    s.pulse()
+    for i in 0..30 {
+        assert s.render(mut out) == .Draw
+        assert out[19] > 0.0 && out[19] <= 1.5
+        if i == 15 { assert out[19] > 1.4 }
+    }
+    assert s.render(mut out) == .Draw
+    assert out[19] == 0.0
+    assert s.save() == saved
+    assert !s.load(saved.replace("\"blend\":2", "\"blend\":42"))
+}
+
+test "pen joins subframe motion, lifts between strokes and clears with history" {
+    let s = Synth.new()
+    let out = Vec.filled<f32>(WORDS, 0.0)
+    let saved = s.save()
+    let _ = s.render(mut out)
+    assert !s.paint(-0.1, 0.0)
+    assert s.paint(0.1, 0.2)
+    assert s.paint(0.4, 0.6)
+    let _ = s.render(mut out)
+    assert out[24] == 0.1 && out[26] == 0.4
+    assert s.paint(0.7, 0.8)
+    s.lift()
+    let _ = s.render(mut out)
+    assert out[24] == 0.4 && out[27] == 0.8
+    let _ = s.render(mut out)
+    assert out[24] < 0.0
+    assert s.paint(0.8, 0.4)
+    s.clear()
+    assert s.render(mut out) == .Clear
+    let _ = s.render(mut out)
+    assert out[24] < 0.0
+    assert s.save() == saved
+}

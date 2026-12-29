@@ -1,0 +1,10 @@
+{
+  "name": "blood-feedback",
+  "private": true,
+  "scripts": {
+    "build": "bun build.ts",
+    "start": "bun serve.ts",
+    "proof": "bun proof/run.ts"
+  },
+  "devDependencies": { "playwright-core": "1.58.2" }
+}

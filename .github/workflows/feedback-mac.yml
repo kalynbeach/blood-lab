@@ -1,0 +1,50 @@
+name: Feedback for Mac
+
+on:
+  pull_request:
+    paths: &paths
+      - package.lock
+      - feedback/**/*.blood
+      - "!feedback/**/*_tests.blood"
+      - feedback/build.ts
+      - feedback/mac/*.swift
+      - feedback/mac/Info.plist
+      - feedback/web/icon.svg
+      - feedback/proof/card.png
+      - .github/workflows/feedback-mac.yml
+      - .github/actions/setup/**
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: feedback-mac-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Feedback Mac window
+    runs-on: macos-26
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: bun feedback/build.ts mac
+      - name: Verify the signed app and its composed window
+        working-directory: feedback
+        run: |
+          codesign --verify --deep --strict build/Feedback.app
+          build/Feedback.app/Contents/MacOS/Feedback --proof --window-only
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: feedback-mac-window
+          path: feedback/.evidence/mac/window-*.png
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: ignore

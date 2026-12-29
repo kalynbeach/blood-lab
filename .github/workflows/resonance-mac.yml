@@ -1,0 +1,51 @@
+name: Resonance for Mac
+
+on:
+  pull_request:
+    paths: &paths
+      - package.lock
+      - resonance/package.lock
+      - resonance/**/*.blood
+      - "!resonance/**/*_tests.blood"
+      - "!resonance/**/tests.blood"
+      - "!resonance/**/*_spec.blood"
+      - resonance/build.ts
+      - resonance/brand/Resonance.icns
+      - resonance/mac/*.swift
+      - resonance/mac/bundle.ts
+      - .github/workflows/resonance-mac.yml
+      - .github/actions/setup/**
+      - "!**/*.md"
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: resonance-mac-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Resonance Mac window
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: bun resonance/build.ts mac
+      - name: Drag the driver and verify the controls and Metal plate after resizing
+        id: window
+        working-directory: resonance
+        run: build/Resonance.app/Contents/MacOS/Resonance --window-proof
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ failure() && steps.window.outcome == 'failure' }}
+        with:
+          name: resonance-mac-window
+          path: resonance/build/proof/window/*.png
+          retention-days: 7
+          if-no-files-found: ignore

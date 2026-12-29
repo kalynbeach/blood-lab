@@ -1,0 +1,187 @@
+namespace archive_cli
+
+priv const HELP: str = """
+Archive · Saved Live Sets
+archive [--json] COMMAND
+  scan [ABSOLUTE_FOLDER]   Replace the indexed folder, or refresh it
+  sets [TEXT]              Find sets by project, path, track or device
+  samples [TEXT]           List local sample paths
+  uses NAME                All references with this filename
+  sample PATH              Verified uses of one file, relative to the root or absolute
+  possible PATH            Unverified candidates for one indexed file
+  inspect SET              Arrangement, session clips and device chains
+  compare BEFORE AFTER     Changes between two saved sets
+  issues                   Scan failures and references needing attention
+  xml                      Inspect uncompressed Live XML from stdin
+  catalog                  Read the complete snapshot as JSON
+Use root-relative set paths. ARCHIVE_HOME selects a private index directory.
+"""
+
+priv fn out(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str("$s\n"))?
+}
+
+priv fn matches(doc: archive.Document, term: str) -> bool {
+    if term.is_empty() || std.text.lower(doc.path).contains(term) { return true }
+    for t in doc.song.tracks {
+        if std.text.lower(t.name).contains(term) { return true }
+        for d in t.devices {
+            if std.text.lower("${d.name} ${d.kind}").contains(term) { return true }
+        }
+    }
+    false
+}
+
+priv fn inspect(doc: archive.Document) -> str {
+    let text = "${doc.path}  ·  ${doc.song.creator}  ·  ${doc.song.tempo} BPM"
+    for i in 0..doc.song.tracks.len() {
+        let t = doc.song.tracks[i]
+        let id = if t.id.is_empty() { "" } else { " #${t.id}" }
+        text.push("\n  ${i + 1}. ${t.name}$id  ·  ${t.kind}")
+        for d in t.devices {
+            let depth = if d.depth == 0 { "" } else { " (depth ${d.depth})" }
+            text.push("\n    + ${d.kind}  ${d.name}$depth")
+        }
+        for c in t.clips {
+            let lane = if c.slot > 0 { "scene ${c.slot}" } else { c.lane.clone() }
+            text.push("\n    $lane  ${c.start}–${c.end}  ${c.name} (${c.kind})")
+        }
+    }
+    text
+}
+
+priv fn explain(rows: Vec<archive.Usage>) -> str {
+    if rows.is_empty() { return "No matching references in this snapshot." }
+    let lines: Vec<str> = []
+    for u in rows {
+        let label = if u.path.is_empty() { u.name.clone() } else { u.path.clone() }
+        let id = if u.trackId.is_empty() { "" } else { " #${u.trackId}" }
+        let line = "${u.state}  $label  ·  ${u.evidence}\n  ${u.setPath}  /  ${u.trackIndex + 1}. ${u.track}$id  /  ${u.context}"
+        if !u.relative.is_empty() { line.push("\n  relative  ${u.relative}") }
+        if !u.absolute.is_empty() { line.push("\n  absolute  ${u.absolute}") }
+        for candidate in u.candidates { line.push("\n  candidate  $candidate") }
+        lines.push(move line)
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn query(db: archive.Catalog, args: Vec<str>, json: bool) -> str fails { archive.Problem } {
+    let n = args.len()
+    let command = args[0]
+    let term = if n > 1 { std.text.lower(args[1]) } else { "" }
+    if command == "catalog" && n == 1 { return std.json.encode(db) }
+    if command == "scan" && n <= 2 {
+        if json { return std.json.encode(db) }
+        let report = db.report
+        return "${db.sets.len()} sets  ·  ${db.uses.len()} references  ·  ${report.parsed} parsed  ·  ${report.reused} reused  ·  ${report.removed} removed  ·  ${report.issues.len()} scan issues"
+    }
+    if command == "sets" && n <= 2 {
+        let paths: Vec<str> = []
+        for doc in db.sets { if matches(doc, term) { paths.push(doc.path.clone()) } }
+        return if json { std.json.encode(paths) } else { std.text.join(paths, "\n") }
+    }
+    if command == "samples" && n <= 2 {
+        let paths: Vec<str> = []
+        for path in db.audio { if term.is_empty() || std.text.lower(path).contains(term) { paths.push(path.clone()) } }
+        return if json { std.json.encode(paths) } else { std.text.join(paths, "\n") }
+    }
+    if (command == "uses" || command == "sample" || command == "possible") && n == 2 {
+        if command == "uses" {
+            let hits = archive.lookup(db, args[1], false)
+            return if json { std.json.encode(hits) } else { explain(hits) }
+        }
+        let path = archive.sample_path(db, args[1]) catch {
+            std.NotFound => {
+                if json { return "[]" }
+                fail archive.Problem { message: "file is not in the current index" }
+            }
+        }
+        let possible = archive.candidates(db, path)
+        if command == "possible" { return if json { std.json.encode(possible) } else { explain(possible) } }
+        let hits = archive.lookup(db, path, true)
+        if json { return std.json.encode(hits) }
+        let text = if hits.is_empty() { "No verified uses in this snapshot." } else { explain(hits) }
+        if !possible.is_empty() { text.push("\nPossible uses (unverified)\n${explain(possible)}") }
+        return text
+    }
+    if command == "issues" && n == 1 {
+        let hits: Vec<archive.Usage> = []
+        for hit in db.uses { if hit.state != "resolved" { hits.push(hit.clone()) } }
+        if json { return std.json.encode(Problems { scan: db.report.issues.clone(), references: hits }) }
+        let text = ""
+        for issue in db.report.issues { text.push("${issue.path}  ·  ${issue.reason}\n") }
+        text.push(explain(hits))
+        return text
+    }
+    let guarded = n == 6 && args[3] == "--expect"
+    if (command == "inspect" && n == 2) || (command == "compare" && (n == 3 || guarded)) {
+        let .Some(first) = archive.find_set(db, args[1]) else { fail archive.Problem { message: "unknown set: ${args[1]}" } }
+        if command == "inspect" { return if json { std.json.encode(first) } else { inspect(first) } }
+        let .Some(last) = archive.find_set(db, args[2]) else { fail archive.Problem { message: "unknown set: ${args[2]}" } }
+        if guarded && (first.stamp != args[4] || last.stamp != args[5]) {
+            fail archive.Problem { message: "The shared index changed. Rescan or reopen Archive before comparing." }
+        }
+        let changes = archive.compare(first.song, last.song)
+        if json { return std.json.encode(changes) }
+        if changes.is_empty() { return "No changes in indexed fields." }
+        let lines: Vec<str> = []
+        for row in changes { lines.push("${row.track}  ·  ${row.field}  |  ${row.before} → ${row.after}") }
+        return std.text.join(lines, "\n")
+    }
+    fail archive.Problem { message: HELP }
+}
+
+@derive(std.Json)
+priv struct Problems { scan: Vec<archive.Issue>, references: Vec<archive.Usage> }
+
+priv fn default_dir() -> str needs { std.sys.Env } fails { archive.Problem } {
+    let .Some(home) = std.sys.Env.var_non_empty("HOME") else { fail archive.Problem { message: "set ARCHIVE_HOME" } }
+    "$home/Library/Application Support/Archive"
+}
+
+priv fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, archive.Files } fails { std.sys.IoError, archive.Problem } {
+    let all = std.os.args()
+    let json = !all.is_empty() && all[0] == "--json"
+    let args = if json { all.slice(1, all.len()) } else { all }
+    if args.is_empty() || args[0] == "--help" || args[0] == "help" {
+        out(HELP)?
+        return 0
+    }
+    if args.len() == 1 && args[0] == "xml" {
+        let xml = std.sys.Stdio.read_all_bytes(128 * 1024 * 1024)?.to_str() catch {
+            std.Malformed { .. } => fail archive.Problem { message: "invalid UTF-8" }
+            _ => ?
+        }
+        let song = als.parse(xml) catch { std.Malformed { .. } => fail archive.Problem { message: "invalid Live Set" } }
+        out(std.json.encode(song))?
+        return 0
+    }
+    let dir = std.sys.Env.var_non_empty("ARCHIVE_HOME") ?? default_dir()?
+    let db = if args[0] == "scan" && args.len() <= 2 {
+        if args.len() == 2 && args[1].split("/").contains("..") {
+            fail archive.Problem { message: "use a physical folder path without parent steps" }
+        }
+        archive.update(dir, if args.len() == 2 { std.path.normalize(args[1]) } else { "" })?
+    } else { archive.load(dir)? }
+    if db.root.is_empty() && args[0] != "catalog" { fail archive.Problem { message: "scan a folder first" } }
+    out(query(db, args, json)?)?
+    if !db.report.issues.is_empty() {
+        std.sys.Stdio.eprintln("archive: partial scan, see archive issues")
+        return 3
+    }
+    0
+}
+
+priv extern service Permissions {
+    fn restrict(mask: u16) -> u16 = "umask"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, archive.Files, Permissions } {
+        let _ = Permissions.restrict(63)
+        try { run()? } catch {
+            archive.Problem { message } => { std.sys.Stdio.eprintln("archive: $message"); 2 }
+            std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("archive: $path (${kind.message()})"); 1 }
+        }
+    }
+}

@@ -1,0 +1,142 @@
+namespace spectrum
+
+priv fn contains_root(roots: [f64], real: f64, imaginary: f64) -> bool {
+    for i in 0..(roots.len() / 2) {
+        if (roots[2 * i] - real).abs() < 1e-12 && (roots[2 * i + 1] - imaginary).abs() < 1e-12 {
+            return true
+        }
+    }
+    false
+}
+
+test "cyclic shift has every twentieth root of unity" {
+    let h = Vec.filled<f64>(400, 0.0)
+    h[19] = 1.0
+    for i in 1..20 { h[21 * i - 1] = 1.0 }
+    let roots = Vec.filled<f64>(40, 0.0)
+    assert solve(20, mut h, mut roots)
+    for i in 0..20 {
+        let theta = std.f64.TAU * i.to_f64() / 20.0
+        assert contains_root(roots, theta.cos(), theta.sin())
+    }
+}
+
+test "a zero subdiagonal separates a conjugate pair from repeated real roots" {
+    let h: Vec<f64> = [
+        2.0, -3.0, 1.0, 1.0,
+        3.0, 2.0, -1.0, 2.0,
+        0.0, 0.0, -1.0, 1.0,
+        0.0, 0.0, 0.0, -1.0,
+    ]
+    let roots = Vec.filled<f64>(8, 0.0)
+    assert solve(4, mut h, mut roots)
+    assert contains_root(roots, 2.0, 3.0)
+    assert contains_root(roots, 2.0, -3.0)
+    let repeated: u64 = 0
+    for i in 0..4 {
+        if roots[2 * i] == -1.0 && roots[2 * i + 1] == 0.0 { repeated += 1 }
+    }
+    assert repeated == 2
+}
+
+test "skew tridiagonal has purely imaginary cosine spectrum" {
+    let h = Vec.filled<f64>(121, 0.0)
+    for i in 1..11 {
+        h[12 * i - 1] = 1.0
+        h[12 * i - 11] = -1.0
+    }
+    let roots = Vec.filled<f64>(22, 0.0)
+    assert solve(11, mut h, mut roots)
+    for i in 1..=11 {
+        assert contains_root(roots, 0.0, 2.0 * (std.f64.PI * i.to_f64() / 12.0).cos())
+    }
+}
+
+test "a disconnected nilpotent tail retains all its zero roots" {
+    let h = Vec.filled<f64>(81, 0.0)
+    for i in 1..9 { h[i * 10 - 1] = 1.0 }
+    h[1] = -1.0
+    h[11] = 1.0
+    h[21] = -1.0
+    h[31] = -1.0
+    let roots = Vec.filled<f64>(18, 0.0)
+    assert solve(9, mut h, mut roots)
+    let zeros: u64 = 0
+    for i in 0..9 {
+        if roots[2 * i].abs() < 1e-12 && roots[2 * i + 1].abs() < 1e-12 { zeros += 1 }
+    }
+    assert zeros == 5
+}
+
+test "uniformly tiny or huge rotations preserve both imaginary roots" {
+    let scales: Vec<f64> = [1e-200, 1e200]
+    for scale in scales {
+        let h: Vec<f64> = [0.0, -scale, scale, 0.0]
+        let roots = Vec.filled<f64>(4, 0.0)
+        assert solve(2, mut h, mut roots)
+        assert roots[0] == 0.0 && roots[2] == 0.0
+        assert roots[1].abs() == scale && roots[3] == -roots[1]
+    }
+}
+
+test "a highly unbalanced pair retains its off-diagonal product" {
+    let h: Vec<f64> = [0.0, -1e200, 1e-200, 0.0]
+    let roots = Vec.filled<f64>(4, 0.0)
+    assert solve(2, mut h, mut roots)
+    assert contains_root(roots, 0.0, 1.0)
+    assert contains_root(roots, 0.0, -1.0)
+    let tiny: Vec<f64> = [0.0, -1e-300, 1e-40, 0.0]
+    assert solve(2, mut tiny, mut roots)
+    assert (roots[1].abs() / 1e-170 - 1.0).abs() < 1e-14 && roots[3] == -roots[1]
+}
+
+test "two nearly coincident skew rotations separate into both conjugate pairs" {
+    let t = 1e-10
+    let h: Vec<f64> = [
+        0.0, -1.0, 0.0, 0.0,
+        1.0, 0.0, t, 0.0,
+        0.0, -t, 0.0, -1.0,
+        0.0, 0.0, 1.0, 0.0
+    ]
+    let roots = Vec.filled<f64>(8, 0.0)
+    assert solve(4, mut h, mut roots)
+    let center = (1.0 + t * t / 4.0).sqrt()
+    for sign in [-1.0f64, 1.0] {
+        assert contains_root(roots, 0.0, sign * (center - t / 2.0))
+        assert contains_root(roots, 0.0, sign * (center + t / 2.0))
+    }
+}
+
+test "reject malformed inputs" {
+    let h = Vec.filled<f64>(9, 0.0)
+    let roots = Vec.filled<f64>(6, 0.0)
+    assert !solve(21, mut h, mut roots)
+    assert !solve(3, mut h, mut roots[0..5])
+    h[6] = 1.0
+    assert !solve(3, mut h, mut roots)
+    h[6] = 0.0
+    h[3] = std.f64.NAN
+    assert !solve(3, mut h, mut roots)
+}
+
+test "a deflated window never reopens against stale rows" {
+    let h: Vec<f64> = [
+        0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0,
+        0.0, 0.0, 0.0, 0.0, -2.24558e-17, 0.0, 0.0, 0.0, 0.0, 1.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 1.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+    ]
+    let roots = Vec.filled<f64>(20, 0.0)
+    assert solve(10, mut h, mut roots)
+    let ones: u64 = 0
+    for i in 0..10 {
+        if (roots[2 * i] - 1.0).abs() < 1e-12 && roots[2 * i + 1].abs() < 1e-12 { ones += 1 }
+    }
+    assert ones == 2
+}

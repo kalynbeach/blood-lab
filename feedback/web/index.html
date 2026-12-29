@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Feedback</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<body>
+<header>
+  <h1><svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6">
+    <ellipse cx="16" cy="16" rx="14" ry="7" transform="rotate(-44 16 16)"/>
+    <ellipse cx="16" cy="16" rx="14" ry="7" transform="rotate(-14 16 16)"/>
+    <ellipse cx="16" cy="16" rx="14" ry="7" transform="rotate(16 16 16)"/>
+  </g></svg>Feedback</h1>
+  <div class="group">
+    <select id="patch" aria-label="Patch"></select>
+    <button id="save" title="Save patch as JSON">Save</button><button id="load">Recall</button>
+  </div>
+  <div class="group source">
+    <select id="source" aria-label="Source"></select>
+    <button id="open" title="Use a local image or muted video">File…</button>
+  </div>
+  <div class="group transport">
+    <button id="pause" title="Pause or resume · Space">Pause</button>
+    <button id="step" title="Pause and advance one frame · .">Step</button>
+    <button id="clear" title="Erase both frames · C">Clear</button>
+    <button id="reseed" title="Start with a different seed · S">Reseed</button>
+    <button id="reset" title="Restore selected patch · R">Reset</button>
+  </div>
+  <button id="export" title="Save the current frame as PNG · P">PNG ↓</button>
+</header>
+<main>
+  <div id="stage">
+    <canvas tabindex="0" width="1920" height="1080" aria-label="Output. Drag or use arrows to steer. Double-click to center."></canvas>
+    <div id="cross" hidden></div>
+  </div>
+  <div id="strip">
+    <span id="live">Starting</span>
+    <span id="status" role="status">Drag to steer · Shift-drag to draw</span>
+    <div class="group mix">
+      <button id="pen" aria-pressed="false" title="Draw light into the loop · D or Shift-drag">Draw</button>
+      <select id="blend" aria-label="Blend mode"></select>
+      <button id="pulse" title="Inject a half-second burst · B">Pulse</button>
+    </div>
+    <select id="dimensions" aria-label="Resolution" title="Changing resolution restarts the loop"></select>
+    <button id="focus" title="Hide or show controls · F">Focus</button>
+  </div>
+</main>
+<footer>
+  <div id="bank"></div>
+  <section id="mod"><h2>Modulation</h2></section>
+</footer>
+<input id="patch-file" type="file" accept=".json,application/json" hidden>
+<input id="media-file" type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime" hidden>
+<noscript>Enable JavaScript to start Feedback.</noscript>
+<script type="module" src="main.js"></script>
+</body>
+</html>
