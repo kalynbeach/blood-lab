@@ -24,6 +24,20 @@ struct Document: Decodable {
     }
     let song: Song
     var title: String { ((path as NSString).lastPathComponent as NSString).deletingPathExtension }
+
+    func restoredTrack(from previous: Document, at position: Int) -> Int {
+        guard previous.song.tracks.indices.contains(position) else { return 0 }
+        if stamp == previous.stamp { return position }
+        let old = previous.song.tracks[position]
+        func matches(_ candidate: Track) -> Bool {
+            if old.kind == "main" { return candidate.kind == "main" }
+            return !old.id.isEmpty && candidate.id == old.id
+        }
+        let indices = song.tracks.indices.filter { matches(song.tracks[$0]) }
+        guard indices.count == 1, previous.song.tracks.filter(matches).count == 1 else { return 0 }
+        return indices[0]
+    }
+
     struct Song: Decodable {
         let creator: String
         let tempo: Double
@@ -163,7 +177,8 @@ final class Library: ObservableObject {
         let list = paths
         guard mode != .issues, !list.isEmpty else { return }
         let index = list.firstIndex(of: mode == .sets ? selected : sample) ?? (offset > 0 ? -1 : list.count)
-        let path = list[min(max(0, index + offset), list.count - 1)]
+        guard list.indices.contains(index + offset) else { return }
+        let path = list[index + offset]
         if mode == .sets { select(path) } else { pick(path) }
     }
 
@@ -174,11 +189,21 @@ final class Library: ObservableObject {
         defer { busy = false }
         do {
             let snapshot: Catalog = try await Task.detached { try Engine.read(args) }.value
+            let sameRoot = snapshot.root == catalog?.root
+            let previous = sameRoot ? document : nil
+            let position = track
+            let prior = baseline
             catalog = snapshot
-            query = ""
-            if !snapshot.audio.contains(sample) { sample = "" }
-            select(document?.path ?? snapshot.sets.first?.path ?? "")
+            if !sameRoot { query = "" }
+            if !sameRoot || !snapshot.audio.contains(sample) { sample = "" }
+            if let previous, let refreshed = document {
+                select(refreshed.path)
+                track = refreshed.restoredTrack(from: previous, at: position)
+            } else {
+                select(snapshot.sets.first?.path ?? "")
+            }
             if mode == .samples { pick(sample.isEmpty ? snapshot.audio.first ?? "" : sample) }
+            if selected == previous?.path, snapshot.sets.contains(where: { $0.path == prior }) { baseline = prior }
         } catch { self.error = error.localizedDescription }
     }
 

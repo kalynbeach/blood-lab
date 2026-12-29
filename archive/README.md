@@ -74,4 +74,6 @@ blood lint
 ruby fixtures/verify.rb
 ```
 
-The verification script creates isolated stores and projects. It tests changes, moves, damaged inputs, skipped links, restart, source integrity and the signed app with hidden windows. It compares app results with the CLI, including a partial index. It exercises the key handler and the static display path. It does not drive a visible folder picker, assistive technology, or system preferences.
+Run verification in a logged-in macOS desktop session. The script creates isolated stores and projects. It tests changes, moves, damaged inputs, skipped links, restart and source integrity. It compares the signed app's results with the CLI, including a partial index.
+
+The app orders a nonactivating test window behind the desktop and uses ScreenCaptureKit to capture only that window. The [pixel checks](fixtures/pixels.swift) verify the selected set, arrangement orientation and track highlight after keyboard navigation and a rescan. The script does not exercise the visible folder picker, mouse input, VoiceOver or system preferences.

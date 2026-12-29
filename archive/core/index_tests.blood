@@ -118,3 +118,21 @@ test "case folding preserves dotted i and includes equivalent filename candidate
         assert hit.candidates.len() == 2
     }
 }
+
+test "Cyrillic Extended-C spelling variants match only on insensitive volumes" {
+    provide { Files } {
+        for (alias, canonical) in [
+            ("ᲀ", "в"), ("ᲁ", "д"), ("ᲂ", "о"), ("ᲃ", "с"), ("ᲄ", "т"),
+            ("ᲅ", "т"), ("ᲆ", "ъ"), ("ᲇ", "ѣ"), ("ᲈ", "ꙋ")
+        ] {
+            let files = Inventory { insensitive: true }
+            let sensitive = Inventory {}
+            let disk = "Mix/$alias.wav"
+            files.add(disk)
+            sensitive.add(disk)
+            let query = "$canonical.wav"
+            assert example(files, query, "").path == disk
+            assert example(sensitive, query, "").state == "missing"
+        }
+    }
+}

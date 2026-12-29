@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 import SwiftUI
 
 @main @MainActor
@@ -24,12 +25,16 @@ struct ArchiveApp {
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 990, height: 660)
         window.contentView = NSHostingView(rootView: Explorer(library: library))
+        installMenu(app)
         if proof {
             Task {
                 do {
-                    guard args.count == 2, ProcessInfo.processInfo.environment["ARCHIVE_HOME"] != nil else {
+                    guard args.count == 2, ProcessInfo.processInfo.environment["ARCHIVE_HOME"]?.hasPrefix("/") == true else {
                         throw Engine.Failure("Proof needs a fixture store and destination")
                     }
+                    window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+                    window.ignoresMouseEvents = true
+                    window.orderBack(nil)
                     try await verify(URL(fileURLWithPath: args[1], isDirectory: true))
                     exit(0)
                 } catch {
@@ -38,7 +43,6 @@ struct ArchiveApp {
                 }
             }
         } else {
-            installMenu(app)
             window.center()
             window.makeKeyAndOrderFront(nil)
             app.activate()
@@ -88,12 +92,29 @@ struct ArchiveApp {
 
     static func capture(_ url: URL) async throws {
         try await Task.sleep(for: .milliseconds(150))
-        guard let view = window.contentView, !window.isVisible else { throw Engine.Failure("Expected a hidden window") }
-        view.layoutSubtreeIfNeeded()
-        guard let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw Engine.Failure("No bitmap") }
-        view.cacheDisplay(in: view.bounds, to: image)
-        guard let data = image.representation(using: .png, properties: [:]) else { throw Engine.Failure("No PNG") }
+        let content = try await SCShareableContent.currentProcess
+        guard !NSApp.isActive, let own = content.windows.first(where: { $0.windowID == window.windowNumber }) else {
+            throw Engine.Failure("Background window unavailable")
+        }
+        let config = SCStreamConfiguration()
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        config.width = Int(own.frame.width)
+        config.height = Int(own.frame.height)
+        let frame = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: own), configuration: config)
+        guard let data = NSBitmapImageRep(cgImage: frame).representation(using: .png, properties: [:]) else {
+            throw Engine.Failure("No window pixels")
+        }
         try data.write(to: url)
+    }
+
+    static func switchView(_ digit: String) throws {
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: digit, charactersIgnoringModifiers: digit, isARepeat: false, keyCode: digit == "1" ? 18 : 19),
+              NSApp.mainMenu?.performKeyEquivalent(with: event) == true else {
+            throw Engine.Failure("View shortcut unavailable")
+        }
     }
 
     static func verify(_ folder: URL) async throws {
@@ -115,13 +136,26 @@ struct ArchiveApp {
         guard library.catalog?.sets.map(\.path) == [first, second, "Relay Project/Signal.als"] else {
             throw Engine.Failure(library.error ?? "Expected the demonstration fixture")
         }
-        library.select(first)
+        guard library.selected == first else { throw Engine.Failure("Startup selection") }
+        try await shot("startup")
         guard let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                            windowNumber: window.windowNumber, context: nil, characters: "\u{f701}",
-                                           charactersIgnoringModifiers: "\u{f701}", isARepeat: false, keyCode: 125),
-              key(down) == nil else { throw Engine.Failure("Down arrow was not handled") }
+                                           charactersIgnoringModifiers: "\u{f701}", isARepeat: false, keyCode: 125) else {
+            throw Engine.Failure("Down arrow unavailable")
+        }
+        NSApp.sendEvent(down)
         guard library.selected == second, library.document?.song.tempo == 118 else { throw Engine.Failure("Set navigation") }
         try await shot("set")
+        try switchView("2")
+        guard library.mode == .samples else { throw Engine.Failure("Samples shortcut failed") }
+        try switchView("1")
+        try await shot("haze")
+        guard library.mode == .sets, library.currentTrack?.name == "Haze" else { throw Engine.Failure("Menu navigation failed") }
+        await library.load(["scan"])
+        try await shot("rescanned")
+        guard library.catalog?.report.reused == 3, library.currentTrack?.name == "Haze" else {
+            throw Engine.Failure("Rescan lost the selected track")
+        }
         library.browse(.samples)
         library.query = "Felt Kick"
         guard library.paths.count == 2 else { throw Engine.Failure("Sample search") }

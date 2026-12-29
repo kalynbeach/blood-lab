@@ -86,7 +86,11 @@ fn Inventory.uncertain(files: Inventory, path: str) -> bool needs { Files } {
 priv fn Inventory.key(files: Inventory, path: str) -> str needs { Files } {
     let bytes: [u8; 4096] = [0; 4096]
     let n = Files.normalize(path, files.insensitive, mut bytes)
-    if n == 0 { path.clone() } else { std.text.from_utf8_slice(bytes[..n]) ?? path.clone() }
+    let key = if n == 0 { path.clone() } else { std.text.from_utf8_slice(bytes[..n]) ?? path.clone() }
+    if !files.insensitive || std.bytes.is_ascii(key) { return key }
+    let folded = ""
+    for c in key.chars() { std.text.push_char(mut folded, std.text.fold_char(c)) }
+    folded
 }
 
 fn Inventory.directory(mut files: Inventory, path: str) needs { Files } {

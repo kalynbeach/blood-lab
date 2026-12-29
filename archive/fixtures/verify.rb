@@ -98,7 +98,11 @@ Dir.mktmpdir("archive-proof-") do |tmp|
   2.times do |launch|
     captures = "#{work}/proof-#{launch}"
     _, err, status = Open3.capture3(@env, app, "--proof", captures)
-    check(status.success?, "hidden app #{launch} failed #{err}")
+    check(status.success?, "background app #{launch} failed #{err}")
+    if launch.zero?
+      _, err, status = Open3.capture3(@env, "xcrun", "swift", "#{__dir__}/pixels.swift", captures)
+      check(status.success?, "window check failed #{err}")
+    end
     check(JSON.parse(File.read("#{captures}/uses.json")) == hits, "GUI sample results differ from CLI")
     check(JSON.parse(File.read("#{captures}/changes.json")) == changes, "GUI comparison differs from CLI")
     check(JSON.parse(File.read("#{captures}/possible.json")) == cli("possible", "Library/Dust.wav"), "GUI candidates differ")
@@ -108,7 +112,7 @@ Dir.mktmpdir("archive-proof-") do |tmp|
       check(File.size("#{captures}/#{screen}.png") > 0, "missing #{screen} capture")
     end
   end
-  puts "Two offscreen app launches agreed with the CLI on all sample and comparison rows."
+  puts "Window pixels passed. Two background app launches agreed with the CLI on sample and comparison rows."
   check(scan(0, 3, 0).fetch("uses") == db.fetch("uses"), "repeat scan")
   check(snapshot(@root) == original, "source tree changed after queries")
 
@@ -180,7 +184,7 @@ Dir.mktmpdir("archive-proof-") do |tmp|
   check(failures.size == 3, "partial status after restart")
   captures = "#{work}/partial"
   _, err, status = Open3.capture3(@env, app, "--proof", captures)
-  check(status.success?, "hidden app failed to open partial index #{err}")
+  check(status.success?, "background app failed to open partial index #{err}")
   check(JSON.parse(File.read("#{captures}/skipped.json")) == failures.map { |i| i.fetch("path") }, "GUI skipped files differ")
   check(JSON.parse(File.read("#{captures}/uses.json")) == cli("sample", shared, code: 3), "GUI partial uses differ")
   puts "Archive CLI passed lookup, inspection, comparison, incremental scans, relocation, partial scans and source integrity."

@@ -28,7 +28,7 @@ A reference can come from a stored take or freeze even when the clip is absent f
 
 The resolver compares strings against the inventory. It never opens a path from XML. Absolute references must identify a path under the selected root. A parent step can only cancel a directory the scan entered. Project references can resolve from the set directory or project directory. A Backup copy uses the project base. Library and pack relative paths are excluded.
 
-Archive tries recorded spellings first. It also indexes canonical Unicode forms, applying Core Foundation case folding on case-insensitive roots. Filename candidates use the same rules. This approximates filesystem matching. A local differential test found missed aliases for Cyrillic U+1C80 through U+1C88. Volumes mounted below the root can have different case rules.
+Archive tries recorded spellings first. It also indexes canonical Unicode forms. On case-insensitive roots, Core Foundation handles multi-character folds and Blood's simple case folding covers additional aliases such as Cyrillic U+1C80 through U+1C88. Filename candidates use the same rules. This approximates filesystem matching. Volumes mounted below the root can have different case rules.
 
 - **Resolved** means one unique path matches. The result identifies the basis.
 - **Ambiguous** means explicit paths disagree or multiple name-only candidates remain.
