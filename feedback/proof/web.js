@@ -138,7 +138,7 @@ await session(async (page, url) => {
     buffer: Buffer.from(JSON.stringify({ ...edited, routes: [{ target: 11, depth: 1, rate: 1 }, edited.routes[1]] })) })
   await page.locator("#status.error").waitFor()
   assert.deepEqual(await saved("kept.json"), edited)
-  await page.setInputFiles("#media-file", resolve(fixtures, "card.png"))
+  await page.setInputFiles("#media-file", resolve(import.meta.dir, "card.png"))
   await page.locator("#status").filter({ hasText: "card.png" }).waitFor()
   await frames(3)
   const pixels = await page.evaluate(() => {

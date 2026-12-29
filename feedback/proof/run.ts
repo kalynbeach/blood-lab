@@ -13,5 +13,6 @@ await $`bun proof/history.js`
 await $`bun proof/web.js`
 const flags = Bun.argv.filter(flag => flag === "--pace" || flag === "--window")
 await $`build/Feedback.app/Contents/MacOS/Feedback --proof ${flags}`
+if (flags.includes("--window")) await $`bun proof/window.js`
 await $`bun proof/offline.js`
 if (flags.includes("--pace")) await $`bun proof/pacing.js`

@@ -56,8 +56,10 @@ bun install --frozen-lockfile --ignore-scripts
 bun run proof --pace
 ```
 
-The proof rebuilds both apps, generates a color card and silent movies, drives Chromium and an offscreen AppKit window, checks known frame sequences, exchanges patches and exports PNGs under `.evidence/`. It also opens the standalone HTML offline. Omit `--pace` to skip the 1080p and 4K callback measurements and 10,000 small renders per host.
+The proof rebuilds both apps, generates silent movies, drives Chromium and an offscreen AppKit window, checks known frame sequences, exchanges patches and exports PNGs under `.evidence/`. It also opens the standalone HTML offline. Omit `--pace` to skip the 1080p and 4K callback measurements and 10,000 small renders per host.
 
-Add `--window` to check what macOS actually displays. This requires existing screen capture access. The app opens a nonactivating window behind the desktop and captures only that window through ScreenCaptureKit. It checks the four corners of a color card, resizes and hides and shows the window, then compares a pen mark to its vertically mirrored position. Inspect the resulting `.evidence/mac/window-*.png` files alongside the exported frames.
+Add `--window` to check the composed Mac and browser windows. The Mac app opens a nonactivating window behind the desktop and captures only its own window through ScreenCaptureKit. Both checks sample the four quadrants of the [test card](proof/card.png) and compare a pen mark with its vertically mirrored position. Inspect the captures under `.evidence/mac/` and `.evidence/web/`.
+
+CI runs each window check independently. After building the corresponding target, run `build/Feedback.app/Contents/MacOS/Feedback --proof --window-only` or `bun proof/window.js` from this directory. These checks use the bundled card and need no FFmpeg. The Linux web job runs the shared Blood checks and uses Chromium with SwiftShader. To exercise that rendering path on Mac, set `FEEDBACK_SOFTWARE_GL=1`.
 
 The default offscreen checks cannot establish window orientation. Pacing measures synthesis work scheduled by callbacks. Physical display refresh, global event delivery and system file panels still need a manual pass.

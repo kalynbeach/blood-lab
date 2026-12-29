@@ -17,6 +17,7 @@ extension FeedbackWindow {
 func proof() async throws {
     let dir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".evidence/mac")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    if CommandLine.arguments.contains("--window-only") { return try await windowProof(dir) }
     if CommandLine.arguments.contains("--window") { try await windowProof(dir) }
     let console = try Console(offscreen: true, reduceMotion: false)
     let window = makeWindow(console)
@@ -122,7 +123,7 @@ func proof() async throws {
     try require(try renderer.pixels() != black && engine.save() == silent, "Pulse failed or changed the saved patch")
     try window.press("r")
     print("Blend, Draw, Pulse controls and ink history passed")
-    try await console.attach(fixture.appendingPathComponent("card.png"), video: false)
+    try await console.attach(URL(fileURLWithPath: "proof/card.png"), video: false)
     try tick()
     let card = try renderer.pixels()
     func rgb(_ x: Int, _ y: Int) -> [UInt8] {

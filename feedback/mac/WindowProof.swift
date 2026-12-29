@@ -3,7 +3,6 @@ import ScreenCaptureKit
 
 @MainActor
 func windowProof(_ directory: URL) async throws {
-    guard CGPreflightScreenCaptureAccess() else { throw Failure("Window proof needs existing screen capture access.") }
     let console = try Console(offscreen: false, reduceMotion: true)
     let window = makeWindow(console)
     window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
@@ -54,7 +53,7 @@ func windowProof(_ directory: URL) async throws {
             "Incorrect window orientation or missing picture in \(name)")
     }
 
-    try await console.attach(directory.deletingLastPathComponent().appendingPathComponent("fixtures/card.png"), video: false)
+    try await console.attach(URL(fileURLWithPath: "proof/card.png"), video: false)
     console.start()
     try await checkCard("card")
     window.setContentSize(NSSize(width: 1060, height: 600))
@@ -62,9 +61,12 @@ func windowProof(_ directory: URL) async throws {
     window.orderOut(nil)
     window.orderBack(nil)
     try await checkCard("focus")
-    console.set(0, 0)
+    let patch = console.engine.save()
+    let feed = console.rack.channels[0].fader
+    feed.integerValue = 0
+    try require(feed.sendAction(feed.action, to: feed.target), "Feed control failed")
     try window.press("c")
-    try window.press("d")
+    console.pen.performClick(nil)
     let location = point(0.30, 0.20)
     guard let parent = console.superview, console.hitTest(parent.convert(location, from: nil)) === stage else {
         throw Failure("Pointer missed the canvas.")
@@ -80,12 +82,19 @@ func windowProof(_ directory: URL) async throws {
     try require(try color(ink, 0.30, 0.20).redComponent > 0.7 && color(ink, 0.30, 0.80).redComponent < 0.1, "Pen missed pointer")
     try window.press("\u{1b}")
     try require(!console.rack.isHidden && window.firstResponder === stage, "Escape lost stage focus")
+    try console.load(patch)
+    try require(console.engine.save() == patch && feed.integerValue == 680, "Patch recall failed")
     console.sources.selectItem(at: 0)
     console.sourceChanged()
     try window.press("d")
     try window.press("r")
+    let seed = try await capture("seed")
     try window.press(" ")
-    _ = try await capture("live")
-    try require(console.renderer.words[10] > 0, "Display link did not resume")
+    let live = try await capture("live")
+    let region = stage.convert(stage.bounds, to: nil)
+    let crop = CGRect(x: region.minX, y: CGFloat(live.pixelsHigh)-region.maxY, width: region.width, height: region.height).insetBy(dx: 4, dy: 4)
+    guard let before = seed.cgImage?.cropping(to: crop)?.dataProvider?.data,
+          let after = live.cgImage?.cropping(to: crop)?.dataProvider?.data else { throw Failure("Missing stage pixels") }
+    try require(console.renderer.words[10] > 0 && !CFEqual(before, after), "Display link did not resume")
     print("Background window passed orientation, resize, hide/show, pen, focus and resume")
 }
