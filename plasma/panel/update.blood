@@ -6,31 +6,74 @@ const READING: f64 = 6.0
 fn send(mut a: App, move msg: player.Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
     let effect = reach(a, msg)
     let was = mode(a)
-    let tallies = a.player.live.tallies
+    let plays = a.player.live.play_tallies
+    let skips = a.player.live.skip_tallies
     player.on(mut a.player, move msg, mut out)
     a.lit.toward(a.now, if a.player.transport is .Playing { 1.0 } else { 0.0 }, 4.3, a.reduced)
     if mode(a) != was {
         enter(mut a)
         cmds.focus(home(a))
     }
-    match if a.player.live.tallies != tallies { Reach.Library } else { effect } {
+    let played = a.player.live.play_tallies != plays
+    let skipped = a.player.live.skip_tallies != skips
+    if played || skipped {
+        if (played && skipped) || !(effect is .None | .Advance) { effect = .Library }
+        else { effect = if played { .Played } else { .Skipped } }
+    }
+    match effect {
         .None => ()
         .Rows => refresh(mut a)
+        .Rating | .Played | .Skipped | .Advance => update_stats(mut a, effect, mut cmds)
         .Library => catch_up(mut a, mut cmds)
     }
 }
 
 @derive(Copy, Eq)
-enum Reach { None, Rows, Library }
+enum Reach { None, Rows, Rating, Played, Skipped, Advance, Library }
 
 priv fn reach(a: App, msg: player.Msg) -> Reach {
     match msg {
         .Edit { .. } | .Remove(_) | .NewList { .. } | .NewSmart { .. } | .EditSmart { .. } | .Delete(_) | .Rename { .. }
-        | .AddTo { .. } | .RemoveFrom { .. } | .MoveIn { .. } | .Unrepeat(_) | .Rate { .. } => .Library
-        .Host(.Scanned { .. }) | .Host(.ScanDone { .. }) | .Host(.Failed { .. }) | .Host(.Advanced { .. }) | .Host(.Ended { .. }) => .Library
+        | .AddTo { .. } | .RemoveFrom { .. } | .MoveIn { .. } | .Unrepeat(_) => .Library
+        .Host(.Scanned { .. }) | .Host(.ScanDone { .. }) | .Host(.Failed { .. }) => .Library
+        .Rate { .. } => .Rating
+        .Host(.Advanced { .. }) | .Host(.Ended { .. }) => .Advance
         .Settings(s) => if s.sort == a.player.settings.sort { .None } else { .Rows }
         _ => .None
     }
+}
+
+priv fn affected(s: player.Smart, effect: Reach) -> bool {
+    if !s.live { return false }
+    if s.limit is .Some(limit) && limit.unit != .Items {
+        if limit.by is .HighestRated | .MostPlayed | .LeastPlayed | .RecentlyPlayed { return true }
+    }
+    for rule in s.rules {
+        match rule {
+            .Playlist { .. } | .Date { .. } => return true
+            .Number { field: .Rating, .. } => if effect == .Rating { return true }
+            .Number { field: .Plays, .. } => if effect == .Played { return true }
+            .Number { field: .Skips, .. } => if effect == .Skipped { return true }
+            .Number { field: .Year | .Seconds, .. } | .Text { .. } => ()
+        }
+    }
+    false
+}
+
+priv fn update_stats(mut a: App, effect: Reach, mut cmds: ui.Cmds<Msg>) {
+    if a.waiting || a.player.scan.is_some() || a.counts.len() != a.player.library.lists.len() {
+        catch_up(mut a, mut cmds)
+        return
+    }
+    for i in 0..a.counts.len() {
+        if a.player.library.lists[i].body is .Smart(s) && affected(s, effect) {
+            a.counts[i] = player.matching(a.player, s)
+        }
+    }
+    let selected = a.picked.count > 0 || a.picked.anchor != 0 || a.picked.cursor != 0
+    if selected || a.source != .Music || sort_of(a).column is .Rating | .Plays | .Played { refresh(mut a) }
+    else { settle_scroll(mut a) }
+    a.refreshed = a.now
 }
 
 fn enter(mut a: App) {
