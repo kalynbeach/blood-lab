@@ -13,12 +13,16 @@ runs:
     - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       with:
         bun-version: 1.5.0
+        no-cache: true
     - name: Install Blood
       shell: bash
       run: |
         version=$(sed -nE 's|.*refs/tags/v([0-9.]+)".*|\1|p' package.lock | sort -u)
         [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::package.lock must pin exactly one Blood release, found: $version"; exit 1; }
-        curl -fsSL --retry 3 https://blood-lang.org/install.sh | sh -s -- --version "$version"
+        commit=$(grep -B2 -A2 "refs/tags/v$version\"" package.lock | sed -nE 's|.*commit: "([0-9a-f]{40})".*|\1|p' | sort -u)
+        [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "::error::package.lock must give one commit for Blood $version, found: $commit"; exit 1; }
+        curl -fsSL --retry 5 --max-time 60 "https://raw.githubusercontent.com/anomalyco/blood/$commit/tools/install/install.sh" -o "$RUNNER_TEMP/install-blood.sh"
+        sh "$RUNNER_TEMP/install-blood.sh" --version "$version"
         echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
         "$HOME/.blood/bin/blood" --version
     - name: Install ${{ inputs.brew }}

@@ -1,0 +1,50 @@
+name: Plasma for web
+
+on:
+  pull_request:
+    paths: &paths
+      - workspace.blood
+      - package.lock
+      - plasma/**
+      - "!plasma/mac/**"
+      - "!plasma/mac_audio/**"
+      - "!plasma/light/tools/**"
+      - "!plasma/panel/tools/**"
+      - "!plasma/**/*.md"
+      - .github/workflows/plasma-web.yml
+      - .github/actions/setup/**
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plasma-web-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Web app and sound
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        id: setup
+        with:
+          brew: lld@22 ffmpeg flac lame
+          browser: true
+      - run: blood lint web web_audio
+      - run: blood test web web_audio
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      - run: bun plasma/web/build.ts
+        id: build
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      - run: bun plasma/web/check.js
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      - run: bun plasma/web_audio/proof/run.ts --built=plasma/web/dist/audio --tries=3
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
