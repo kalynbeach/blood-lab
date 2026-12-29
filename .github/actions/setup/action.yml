@@ -25,6 +25,7 @@ runs:
         sh "$RUNNER_TEMP/install-blood.sh" --version "$version"
         echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
         "$HOME/.blood/bin/blood" --version
+        "$HOME/.blood/bin/blood" pkg fetch
     - name: Install ${{ inputs.brew }}
       if: inputs.brew != ''
       shell: bash
