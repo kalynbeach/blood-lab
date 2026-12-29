@@ -1,0 +1,5 @@
+Package {
+    name: "feedback_host"
+    deps: [Dep { name: "feedback", source: .Path { path: "../engine" } }]
+    ffi: Ffi { symbols: ["feedback_*"] }
+}

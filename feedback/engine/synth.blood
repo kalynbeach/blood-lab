@@ -1,0 +1,191 @@
+namespace feedback
+
+@derive(Copy, Eq)
+pub enum Pass { Hold, Draw, Seed, Clear }
+
+@derive(Copy)
+priv struct Point { x: f32, y: f32 }
+
+@derive(Copy)
+priv struct Stroke { start: Point, end: Point, lifted: bool = false }
+
+pub fn Synth.paint(mut s: Synth, x: f32, y: f32) -> bool {
+    if !x.is_finite() || !y.is_finite() || x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0 { return false }
+    let end = Point { x, y }
+    let start = end
+    if s.stroke is .Some(previous) && !previous.lifted { start = previous.start }
+    s.stroke = .Some(Stroke { start, end })
+    true
+}
+
+pub fn Synth.lift(mut s: Synth) {
+    if s.stroke is .Some(line) {
+        s.stroke = .Some(Stroke { start: line.start, end: line.end, lifted: true })
+    }
+}
+
+priv fn Synth.ink(mut s: Synth, mut out: [f32]) {
+    let .Some(line) = s.stroke else {
+        for i in 24..28 { out[i] = -1.0 }
+        return
+    }
+    out[24] = line.start.x
+    out[25] = line.start.y
+    out[26] = line.end.x
+    out[27] = line.end.y
+    s.stroke = if line.lifted { .None } else { .Some(Stroke { start: line.end, end: line.end }) }
+}
+
+pub struct Synth {
+    priv patch: Patch
+    priv limits: Vec<Dial>
+    priv phase_a: f64 = 0.0
+    priv phase_b: f64 = 0.0
+    priv elapsed: f64 = 0.0
+    priv credit: f64 = 0.0
+    priv stroke: Option<Stroke> = .None
+    priv pulse: u32 = 0
+    priv steps: u32 = 0
+    priv pending: Pass = .Seed
+    pub paused: bool = false
+}
+
+pub fn Synth.new() -> Synth { Synth { patch: preset(0), limits: dials() } }
+
+pub fn Synth.save(s: Synth) -> str { std.json.encode(s.patch) }
+
+priv fn Synth.restart(mut s: Synth) {
+    s.pulse = 0
+    s.stroke = .None
+    s.phase_a = 0.0
+    s.phase_b = 0.0
+    s.elapsed = 0.0
+    s.steps = 0
+    s.credit = 0.0
+    s.pending = .Seed
+}
+
+pub fn Synth.load(mut s: Synth, text: str) -> bool {
+    let .Some(p) = decode(text) else { return false }
+    s.patch = move p
+    s.restart()
+    true
+}
+
+pub fn Synth.choose(mut s: Synth, index: u32) -> bool {
+    if index >= titles().len().to_u32() { return false }
+    s.patch = preset(index)
+    s.restart()
+    true
+}
+
+pub fn Synth.set(mut s: Synth, index: u64, value: i32) -> bool {
+    if index >= s.limits.len() || value < s.limits[index].low || value > s.limits[index].high { return false }
+    s.patch.values[index] = value
+    true
+}
+
+pub fn Synth.source(mut s: Synth, source: u32) -> bool {
+    if source >= sources().len().to_u32() { return false }
+    s.patch.source = source
+    s.restart()
+    true
+}
+
+pub fn Synth.route(mut s: Synth, channel: u64, route: Route) -> bool {
+    if channel >= s.patch.routes.len() || !route.valid() { return false }
+    s.patch.routes[channel] = route
+    true
+}
+
+pub fn Synth.blend(mut s: Synth, mode: u32) -> bool {
+    if mode >= blends().len().to_u32() { return false }
+    s.patch.blend = mode
+    true
+}
+
+pub fn Synth.pulse(mut s: Synth) { s.pulse = 30 }
+
+pub fn Synth.clear(mut s: Synth) {
+    s.pulse = 0
+    s.stroke = .None
+    s.steps = 0
+    s.credit = 0.0
+    s.pending = .Clear
+}
+
+pub fn Synth.reseed(mut s: Synth) {
+    s.patch.seed = (s.patch.seed + 1) % 65536
+    s.restart()
+}
+
+pub fn Synth.refresh(mut s: Synth) { s.restart() }
+
+pub fn Synth.step(mut s: Synth) {
+    s.paused = true
+    s.steps = std.num.min(8, s.steps + 1)
+}
+
+pub fn Synth.due(mut s: Synth, seconds: f64) -> u32 {
+    if s.pending != .Hold { return 1 + s.steps }
+    if s.steps > 0 { return s.steps }
+    if s.paused || !seconds.is_finite() || seconds <= 0.0 { return 0 }
+    s.credit += std.num.min(2.0, seconds * 60.0)
+    let count = std.num.min(2.0, (s.credit + 0.000000001).floor())
+    s.credit = std.num.max(0.0, s.credit - count)
+    count.to_u32()
+}
+
+priv fn signal(phase: f64) -> f32 { (phase * 6.283185307179586).sin().to_f32() }
+
+priv fn advance(phase: f64, r: Route) -> f64 { (phase + r.rate.to_f64() / 6000.0).fract() }
+
+pub const WORDS: u64 = 28
+
+pub fn Synth.render(mut s: Synth, mut out: [f32]) -> Pass {
+    if out.len() < WORDS { return .Hold }
+    let pass = s.pending
+    if pass == .Hold && s.steps > 0 { s.steps -= 1 }
+    s.pending = .Hold
+    if pass == .Clear { return .Clear }
+    if pass != .Seed {
+        s.phase_a = advance(s.phase_a, s.patch.routes[0])
+        s.phase_b = advance(s.phase_b, s.patch.routes[1])
+        s.elapsed += 1.0 / 60.0
+    }
+    for i in 0..s.limits.len() { out[i] = s.patch.values[i].to_f32() / 1000.0 }
+    out[10] = s.elapsed.to_f32()
+    out[11] = (s.patch.seed.to_f64() * 2.399963229728653).to_f32()
+    out[12] = s.patch.source.to_f32()
+    out[13] = if pass == .Seed { 1.0 } else { 0.0 }
+    out[14] = signal(s.phase_a)
+    out[15] = signal(s.phase_b)
+    for j in 0..2 {
+        let r = s.patch.routes[j]
+        if r.target != 0 {
+            let i = r.target.to_u64() - 1
+            out[i] += out[14 + j] * r.depth.to_f32() / 1000.0
+        }
+    }
+    for i in 0..s.limits.len() {
+        out[i] = std.num.clamp(out[i], s.limits[i].low.to_f32() / 1000.0, 1.0)
+    }
+    let turn = out[3] * 0.13
+    let scale = 1.0 / (1.0 + out[2] * 0.082)
+    out[16] = turn.cos() * scale
+    out[17] = turn.sin() * scale
+    out[18] = 0.995 * (1.0 - out[7])
+    out[19] = if pass == .Seed { 1.0 } else { out[0] }
+    if s.pulse > 0 && pass != .Seed {
+        let envelope = (3.14159265 * s.pulse.to_f32() / 31.0).sin()
+        out[19] += 1.5 * envelope * envelope
+        s.pulse -= 1
+    }
+    let shift = out[8] * 0.11
+    out[20] = shift.cos()
+    out[21] = shift.sin() * 0.577350269
+    out[22] = (1.0 - out[20]) / 3.0
+    out[23] = s.patch.blend.to_f32()
+    s.ink(mut out)
+    if pass == .Seed { .Seed } else { .Draw }
+}

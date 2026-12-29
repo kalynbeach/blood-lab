@@ -1,0 +1,65 @@
+name: Feedback for web
+
+on:
+  pull_request:
+    paths: &paths
+      - package.lock
+      - feedback/**/*.blood
+      - feedback/blood-lint.json
+      - feedback/build.ts
+      - feedback/serve.ts
+      - feedback/bun.lock
+      - feedback/package.json
+      - feedback/web/**
+      - "!feedback/web/**/*.md"
+      - feedback/proof/card.png
+      - feedback/proof/browser.js
+      - feedback/proof/window.js
+      - .github/workflows/feedback-web.yml
+      - .github/actions/setup/**
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: feedback-web-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Feedback Blood and browser
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    env:
+      BLOOD_WASM_LD: /usr/bin/wasm-ld-22
+      PLAYWRIGHT_HOST_PLATFORM_OVERRIDE: ubuntu24.04-x64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          browser: true
+      - name: Check the shared engine
+        working-directory: feedback
+        run: |
+          blood check
+          blood test
+          blood lint
+      - name: Build and interact with the web app
+        working-directory: feedback
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun build.ts web
+          bun proof/window.js
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: feedback-web-window
+          path: feedback/.evidence/web/window-*.png
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: ignore

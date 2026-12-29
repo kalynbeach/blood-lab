@@ -1,0 +1,90 @@
+namespace feedback
+
+@derive(std.Json)
+pub struct Dial {
+    pub name: str
+    pub low: i32
+    pub high: i32
+}
+
+pub fn dials() -> Vec<Dial> {
+    let result: Vec<Dial> = []
+    for name in ["Feed", "Density", "Zoom", "Spin", "Warp", "Drift X", "Drift Y", "Decay", "Hue", "Dither"] {
+        let signed = name == "Zoom" || name == "Spin" || name == "Drift X" || name == "Drift Y" || name == "Hue"
+        result.push(Dial { name: name.clone(), low: if signed { -1000 } else { 0 }, high: 1000 })
+    }
+    result
+}
+
+@derive(Copy, std.Json)
+pub struct Route {
+    pub target: u32
+    pub depth: i32
+    pub rate: i32
+}
+
+@derive(std.Json)
+pub struct Patch {
+    pub version: u32
+    pub source: u32
+    pub seed: u32
+    pub blend: u32
+    pub values: Vec<i32>
+    pub routes: Vec<Route>
+}
+
+@derive(Copy, std.Json)
+pub struct Format { pub width: u32, pub height: u32 }
+
+pub fn formats() -> Vec<Format> {
+    [
+        Format { width: 1280, height: 720 }
+        Format { width: 1920, height: 1080 }
+        Format { width: 3840, height: 2160 }
+    ]
+}
+
+pub fn titles() -> Vec<str> { ["Tidal Glass", "Carbon Press", "Sun Cage", "After Silk"] }
+
+pub fn blends() -> Vec<str> { ["Screen", "Peak", "Difference"] }
+
+pub fn sources() -> Vec<str> { ["Aperture", "Raster", "Orbit"] }
+
+priv fn scene(source: u32, move values: Vec<i32>, a: Route, b: Route) -> Patch {
+    Patch { version: 1, seed: 0, blend: if source == 1 { 1 } else { 0 }, source, values: move values, routes: [a, b] }
+}
+
+pub fn preset(index: u32) -> Patch {
+    match index {
+        1 => scene(1, [520, 730, -210, -60, 160, 30, 50, 65, -440, 850],
+            Route { target: 4, depth: 92, rate: 6 }, Route { target: 5, depth: 95, rate: 9 })
+        2 => scene(2, [770, 330, 420, 480, 70, 0, 0, 27, 230, 40],
+            Route { target: 3, depth: 260, rate: 7 }, Route { target: 9, depth: 88, rate: 4 })
+        3 => scene(0, [670, 490, -335, 160, 510, -130, 0, 29, 440, 210],
+            Route { target: 6, depth: 310, rate: 12 }, Route { target: 7, depth: 290, rate: 9 })
+        _ => scene(0, [680, 250, 275, 135, 145, 0, 0, 38, 0, 55],
+            Route { target: 4, depth: 92, rate: 5 }, Route { target: 5, depth: 104, rate: 8 })
+    }
+}
+
+pub fn Route.valid(r: Route) -> bool {
+    r.target <= 10 && r.depth >= -1000 && r.depth <= 1000 && r.rate >= 1 && r.rate <= 200
+}
+
+pub fn Patch.valid(p: Patch) -> bool {
+    if p.version != 1 || p.blend >= blends().len().to_u32() || p.source >= sources().len().to_u32() || p.seed > 65535 || p.routes.len() != 2 { return false }
+    let spec = dials()
+    if p.values.len() != spec.len() { return false }
+    for r in p.routes { if !r.valid() { return false } }
+    for i in 0..spec.len() {
+        if p.values[i] < spec[i].low || p.values[i] > spec[i].high { return false }
+    }
+    true
+}
+
+pub fn decode(text: str) -> Option<Patch> {
+    if text.len() > 4096 { return .None }
+    let p: Patch = std.json.decode(text) ?? { return .None }
+    if !p.valid() { return .None }
+    .Some(move p)
+}
