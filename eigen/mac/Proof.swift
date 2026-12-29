@@ -150,9 +150,7 @@ private struct Failed: LocalizedError {
 }
 
 @MainActor func exerciseWindow(_ studio: Studio, _ window: NSWindow, _ out: URL) async throws {
-    guard CGPreflightScreenCaptureAccess(), let desk = window.contentView else {
-        throw Failed(message: "Window proof requires existing screen capture permission.")
-    }
+    guard let desk = window.contentView else { throw Failed(message: "No native content view") }
     try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
     window.collectionBehavior = [.transient, .ignoresCycle]
     window.level = .init(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)

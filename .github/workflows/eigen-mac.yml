@@ -1,0 +1,52 @@
+name: Eigen for Mac
+
+on:
+  pull_request:
+    paths: &paths
+      - package.lock
+      - eigen/**/*.blood
+      - "!eigen/**/*_tests.blood"
+      - "!eigen/**/tests.blood"
+      - "!eigen/**/*_spec.blood"
+      - "!eigen/web/**"
+      - eigen/build.ts
+      - eigen/mac/**
+      - eigen/web/site/mark.svg
+      - plasma/panel/fonts/DepartureMono-Regular.otf
+      - plasma/panel/fonts/OFL.txt
+      - .github/workflows/eigen-mac.yml
+      - .github/actions/setup/**
+      - "!**/*.md"
+      - "!**/.gitignore"
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eigen-mac-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Eigen Mac window
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: bun eigen/build.ts mac
+      - name: Track a known eigenvalue in the composed window and print
+        id: window
+        run: eigen/build/Eigen.app/Contents/MacOS/Eigen --window-proof eigen/proof/window
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ failure() && steps.window.outcome == 'failure' }}
+        with:
+          name: eigen-mac-window
+          path: eigen/proof/window/*.png
+          retention-days: 7
+          if-no-files-found: ignore

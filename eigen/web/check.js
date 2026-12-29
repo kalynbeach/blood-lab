@@ -13,16 +13,35 @@ const browser = await chromium.launch({
   args: ["--mute-audio"],
 })
 const server = serve(0)
+let page
 try {
-  const page = await browser.newPage({ viewport: { width: 1240, height: 840 }, reducedMotion: "reduce" })
+  page = await browser.newPage({ viewport: { width: 1240, height: 840 }, reducedMotion: "reduce" })
   const errors = []
   page.on("pageerror", (e) => errors.push(e.message))
   page.on("console", (m) => {
     if (m.type() === "error") errors.push(m.text())
   })
   const shot = (name) => page.screenshot({ path: resolve(proof, name + ".png") })
+  const smoke = Bun.argv.includes("--smoke")
+  const complete = () => page.waitForSelector("#export:enabled", { timeout: smoke ? 10000 : 60000 })
+  if (smoke) {
+    page.setDefaultTimeout(10000)
+    await page.goto(server.url.href)
+  } else {
+    await exercise(page, shot, complete)
+  }
+  await trackRoot(page, shot, complete)
+  assert.deepEqual(errors, [])
+} catch (error) {
+  await page?.screenshot({ path: resolve(proof, "failure.png"), timeout: 3000 }).catch(() => {})
+  throw error
+} finally {
+  server.stop(true)
+  await browser.close()
+}
+
+async function exercise(page, shot, complete) {
   const art = page.locator("#art")
-  const complete = () => page.waitForSelector("#export:enabled", { timeout: 60000 })
   const hash = () =>
     art.evaluate((canvas) => {
       const bytes = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data
@@ -205,6 +224,10 @@ try {
   assert(await page.locator(".scroll").evaluate((el) => el.scrollWidth <= el.clientWidth))
   await shot("phone")
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  console.info({ partial, original, zoomed, panned, pngBytes: png.length })
+}
+
+async function trackRoot(page, shot, complete) {
   await page.setViewportSize({ width: 1108, height: 924 })
   await page.click("#library")
   await page.setInputFiles("#file", {
@@ -224,7 +247,9 @@ try {
   await page.mouse.down()
   await page.mouse.wheel(0, -500 * Math.log(2))
   await page.waitForFunction(() => document.querySelector("#zoom").value === "2.00×")
-  await page.mouse.move(real + 1, imaginary)
+  const x = real + 36
+  const y = imaginary + 24
+  await page.mouse.move(x, y)
   await page.mouse.up()
   await complete()
   assert.match(await page.innerText("#position"), /Im 1\.00000/)
@@ -234,11 +259,7 @@ try {
     const ctx = new OffscreenCanvas(5, 5).getContext("2d")
     ctx.drawImage(image, 2 - x, 2 - y)
     return ctx.getImageData(0, 0, 5, 5).data.some((value, i) => i % 4 === 0 && value > 100)
-  }, ["data:image/png;base64," + roots.toString("base64"), real + 1, imaginary])
+  }, ["data:image/png;base64," + roots.toString("base64"), x, y])
   assert(bright, "Expected +i under the pointer after zooming mid-drag")
-  assert.deepEqual(errors, [])
-  console.info({ partial, original, zoomed, panned, pngBytes: png.length, errors })
-} finally {
-  server.stop(true)
-  await browser.close()
+  console.info("Tracked +i through keyboard pan, reset, wheel zoom and drag in Chromium.")
 }

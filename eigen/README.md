@@ -75,12 +75,15 @@ The web check uses Playwright Core 1.58.0. It needs its Chromium headless shell 
 
 The browser test also checks the displayed coordinates after keyboard navigation and locates +i in a Chromium screenshot after zooming during a drag. The native `--proof` check sends events to an offscreen view and reads its drawing cache. It cannot verify window composition.
 
-To verify the actual Mac window, run the following from the repository root in a session with existing screen capture permission.
+To repeat the two CI interaction checks after building, run these commands from the repository root.
 
 ```sh
+bun eigen/web/check.js --smoke
 eigen/build/Eigen.app/Contents/MacOS/Eigen --window-proof eigen/proof/window
 ```
 
-This mode keeps the titled window behind the desktop without activation. ScreenCaptureKit captures only that window. Two order-2 companion matrices with a zero diagonal give roots ±1 and ±i. An off-center camera makes a vertical flip detectable. The test sends synthetic events through the window and checks the position of +i within two pixels after zoom, drag, keyboard pan, resize, library replay and a 3000-square export.
+Both checks use two order-2 companion matrices with a zero diagonal and roots ±1 and ±i. An off-center camera makes a vertical flip detectable. The browser smoke test checks +i against the pointer in the composited page after a keyboard pan, reset, zoom and drag. The Mac check keeps the titled window behind the desktop without activation. ScreenCaptureKit selects only Eigen's own window through `SCShareableContent.currentProcess`. The test sends synthetic events through the window and checks the position of +i within two pixels after zoom, drag, keyboard pan, resize, library replay and a 3000-square export.
+
+The [web workflow](../.github/workflows/eigen-web.yml) runs the Blood checks once on Linux. The [Mac workflow](../.github/workflows/eigen-mac.yml) runs independently. Shared production Blood, build tooling and the icon affect both. Each host uses a different font format. Documentation and other applications' source changes skip both checks. The longer cross-host comparison stays local.
 
 All checks use disposable libraries and write captures under `eigen/proof`. They skip system file panels and physical trackpad gestures. The bundle is signed ad hoc for local use. See the [independent reference checks](reference/README.md) for matrix construction, numerical tolerances and fault injection.
