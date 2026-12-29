@@ -8,8 +8,10 @@ priv struct State {
 
 @export("open_surface")
 pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
+    let model = Host { app: panel.App { platform: .Web, w: width, h: height, reduced } }
+    model.commands.push(.Volume(model.app.player.settings.volume))
     std.hot.box_new<State>(State {
-        model: Host { app: panel.App { platform: .Web, w: width, h: height, reduced } }
+        model
         surface: ui.web.Surface.open_with_capacity<panel.Msg>(512, width, height, reduced)
     })
 }

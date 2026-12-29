@@ -345,7 +345,7 @@ try {
     assert.equal(await run('rows("Tracks").filter(row => /^Take,/.test(row.ariaLabel)).length'), 3, 'one row for each different file')
     await click(400, 351)
     await key('a', 'KeyA', 2)
-    await until('rows("Tracks").every(row => row.ariaSelected === "true")')
+    await until('rows("Tracks").length === 5 && rows("Tracks").every(row => row.ariaSelected === "true")')
     await click(400, 600)
     await until('rows("Tracks").length === 5 && rows("Tracks").every(row => row.ariaSelected === "false")')
     const list = (await call('Accessibility.getFullAXTree')).nodes.filter(n => !n.ignored)
@@ -457,6 +457,18 @@ try {
   await visit(plain.url.href + '?still')
   assert.equal(await run('crossOriginIsolated || !!navigator.gpu'), false)
   if (!basic) {
+    await run(`(async () => {
+      const root = await navigator.storage.getDirectory()
+      const gone = await root.getDirectoryHandle('removed', { create: true })
+      await root.removeEntry('removed')
+      window.pick = showDirectoryPicker
+      window.showDirectoryPicker = async () => gone
+      btn(/choose.*folder/i).click()
+    })()`)
+    await until('events.some(e => e.type === "Cancel")')
+    assert(!await run('events.some(e => e.type === "Done")'))
+    await run('window.showDirectoryPicker = pick')
+    assert(await run('Math.abs(document.querySelector("video").volume - 0.72) < 1e-6'))
     await plain.stop(true)
     assert(await run(`(async () => {
       const [name] = await caches.keys()
