@@ -59,6 +59,17 @@ function instrument(film) {
   window.framesDrawn = 0
   const frame = requestAnimationFrame
   window.requestAnimationFrame = cb => frame(time => { framesDrawn++; cb(time) })
+  window.moves = ms => new Promise(done => {
+    const end = performance.now() + ms
+    let before = framesDrawn, streak = 0
+    const look = () => {
+      streak = framesDrawn > before ? streak + 1 : 0
+      before = framesDrawn
+      if (streak >= 12 || performance.now() > end) done(streak >= 12)
+      else frame(look)
+    }
+    frame(look)
+  })
   if (location.search.includes('still')) Object.defineProperty(navigator, 'gpu', { value: undefined })
   if (navigator.gpu) {
     window.submissions = 0
@@ -352,7 +363,7 @@ try {
     assert(await drawn() < 8, 'the equalizer holds still with reduced motion')
     await call('Emulation.setEmulatedMedia', { features: [{name:'prefers-color-scheme',value:'dark'}, {name:'prefers-reduced-motion',value:'no-preference'}] })
     await until('document.body.dataset.motion !== "reduced"')
-    assert(await drawn() > 12, 'the equalizer moves without WebGPU')
+    assert(await run('moves(3000)'), 'the equalizer moves without WebGPU')
     await call('Emulation.setEmulatedMedia', { features: [{name:'prefers-color-scheme',value:'dark'}, {name:'prefers-reduced-motion',value:'reduce'}] })
     await until('document.body.dataset.motion === "reduced"')
     await key('c', 'KeyC')
