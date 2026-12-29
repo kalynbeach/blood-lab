@@ -123,6 +123,25 @@ test "rows drag to a playlist and to the queue, and a playlist reorders by dragg
     assert entries(b.rig.a, "Sunday kitchen") == [was[1].clone(), was[2].clone(), was[0].clone(), was[3].clone()]
 }
 
+test "a drop gathers selected entries across the gap and keeps the focused repeat" {
+    let a = demo.app()
+    let list = list_named(a, "Sunday kitchen")
+    choose_source(mut a, .List(list))
+    demo.tell(mut a, .Player(.AddTo { list, tracks: [a.rows[0].track, a.rows[1].track], repeats: true }))
+    let was = a.rows.clone()
+    let b = bench(a)
+    let .Some(table) = pane_rect(layout(b.rig.a), .Table) else { assert false; return }
+    let x = table.x + 80.0
+    b.click(x, table.y + ROW * 0.5)
+    b.click(x, table.y + ROW * 2.5, ui.Mods { cmd: true })
+    b.click(x, table.y + ROW * 5.5, ui.Mods { cmd: true })
+    b.rig.out.clear()
+    b.drag(x, table.y + ROW * 0.5, x, table.y + ROW * 3.0)
+    assert b.rig.a.rows == [was[1], was[0], was[2], was[5], was[3], was[4]]
+    assert picks(b.rig.a) == [1, 2, 3] && b.rig.a.picked.cursor == 3 && b.rig.a.picked.anchor == 1
+    assert b.rig.out.len() == 1 && b.rig.out[0] is .Save
+}
+
 test "the queue reorders by dragging and plays a line on double-click" {
     let a = demo.app()
     demo.tell(mut a, .Do(.Queue))
