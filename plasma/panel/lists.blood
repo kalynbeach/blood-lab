@@ -304,8 +304,6 @@ fn table(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
 fn browser(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
     let .Some(b) = l.browser else { return }
     let third = b.w / 3.0
-    let c = a.choices
-    let f = a.filter
     let parts: [(Pane, str, str); 3] = [(.Genre, "Genre", "Genres"), (.Artist, "Artist", "Artists"), (.Album, "Album", "Albums")]
     v.col("captions", pad(b)) { mut v =>
         v.stack("row", ui.Box.fixed(b.w, 30.0)) { mut v =>
@@ -314,21 +312,24 @@ fn browser(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
             }
         }
     }
+    let w = third - 12.0
     for (pane, name, plural) in parts {
-        let (names, picked) = match pane {
-            .Genre => (c.genres.clone(), f.genres.clone())
-            .Artist => (c.artists.clone(), f.artists.clone())
-            _ => (c.albums.clone(), f.albums.clone())
+        match pane {
+            .Genre => choice_list(mut v, a, l, k, pane, name, plural, w, a.choices.genres, a.filter.genres)
+            .Artist => choice_list(mut v, a, l, k, pane, name, plural, w, a.choices.artists, a.filter.artists)
+            _ => choice_list(mut v, a, l, k, pane, name, plural, w, a.choices.albums, a.filter.albums)
         }
-        listing(mut v, a, l, pane, name, plural, CHOICE, names.len() + 1) { mut v, i =>
-            let text = if i == 0 { "All (${names.len()} ${if names.len() == 1 { name } else { plural }})" } else { names[i - 1].clone() }
-            let on = if i == 0 { picked.is_empty() } else { picked.contains(names[i - 1]) }
-            selectable(mut v, on)
-            let w = third - 12.0
-            if hovers(a, pane, i) { fill(mut v, ui.Rect.new(0.0, 0.0, w, CHOICE), k.hover, 5.0) }
-            write_in(mut v, a, text, ui.Rect.new(8.0, 0.0, w - 20.0, CHOICE), face(13.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }), if on { k.accent } else { k.ink })
-            hidden(mut v, text, CHOICE)
-        }
+    }
+}
+
+priv fn choice_list(mut v: ui.View<Msg>, a: App, l: Layout, k: Look, pane: Pane, name: str, plural: str, w: f32, names: Vec<str>, picked: Vec<str>) {
+    listing(mut v, a, l, pane, name, plural, CHOICE, names.len() + 1) { mut v, i =>
+        let text = if i == 0 { "All (${names.len()} ${if names.len() == 1 { name } else { plural }})" } else { names[i - 1].clone() }
+        let on = if i == 0 { picked.is_empty() } else { picked.contains(names[i - 1]) }
+        selectable(mut v, on)
+        if hovers(a, pane, i) { fill(mut v, ui.Rect.new(0.0, 0.0, w, CHOICE), k.hover, 5.0) }
+        write_in(mut v, a, text, ui.Rect.new(8.0, 0.0, w - 20.0, CHOICE), face(13.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }), if on { k.accent } else { k.ink })
+        hidden(mut v, text, CHOICE)
     }
 }
 
