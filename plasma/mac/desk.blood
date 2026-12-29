@@ -443,7 +443,7 @@ fn Desk.frame(mut d: Desk) needs { Paint } {
     let lit = d.face.touched || d.lively() || !(kind is .Idle | .Paint)
     d.face.touched = false
     if !(kind is .Idle) { d.drawn.ui += 1 }
-    if lit && d.glow.draw(panel.scene(d.face.app), d.scope) { d.drawn.light += 1 }
+    if lit && !panel.screening(d.face.app) && d.glow.draw(panel.scene(d.face.app), d.scope) { d.drawn.light += 1 }
     if kind is .Idle && rolled { d.window.encode(d.scene, .Paint) }
     if kind is .Idle && (lit || rolled) { kind = .Paint }
     let active = d.drawing()
