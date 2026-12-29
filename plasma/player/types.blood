@@ -211,6 +211,7 @@ pub struct Settings {
 }
 
 pub struct Library {
+    revision: u64 = 0
     pub roots: Vec<Root> = []
     pub tracks: Vec<Track> = []
     pub lists: Vec<Playlist> = []
