@@ -291,6 +291,29 @@ window.proof = {
     return { started, most, order: order() }
   },
 
+  async superseded(name) {
+    const shelf = new Shelf(await WebAssembly.compileStreaming(fetch("./audio/web_audio.wasm")))
+    const song = file(name)
+    let reads = 0, closed = false
+    const input = {
+      name, size: song.size,
+      slice(at, end) {
+        reads++
+        return song.slice(at, end)
+      },
+    }
+    const decode = () => { throw new Error("expected streaming") }
+    const first = await openSource(song, shelf, decode)
+    shelf.retire(first, true)
+    const opening = openSource(input, shelf, decode, () => closed)
+    closed = true
+    const reason = await opening.then(() => null, error => error.message)
+    const source = await openSource(song, shelf, decode)
+    const block = await source.read()
+    shelf.retire(source, true)
+    return { reason, reads, reused: source.reader === first.reader, sound: block.left.some(Boolean) }
+  },
+
   async storm(name, frames) {
     await ready()
     const targets = [0]
@@ -333,6 +356,33 @@ window.proof = {
     await wait(200)
     const reference = await samples(whole)
     return { ...compare(sound(), reference, ms * 48, reference[0].length), misses: misses() }
+  },
+
+  async whole(name, ms, transferable) {
+    await ready()
+    const reference = await samples(name)
+    const channels = []
+    const { getChannelData } = AudioBuffer.prototype
+    AudioBuffer.prototype.getChannelData = function (channel) {
+      let data = getChannelData.call(this, channel)
+      if (!transferable) {
+        const memory = new WebAssembly.Memory({ initial: Math.ceil(data.byteLength / 65536) })
+        const view = new Float32Array(memory.buffer, 0, data.length)
+        view.set(data)
+        data = view
+      }
+      channels.push(data)
+      return data
+    }
+    load(1, name, { play: false })
+    await until("Loaded", 1)
+    AudioBuffer.prototype.getChannelData = getChannelData
+    run("Seek", { ms })
+    run("Play")
+    await until("Ended", 1)
+    await wait(200)
+    const detached = channels.filter(data => !data.length).length
+    return { ...compare(sound(), reference, ms * 48, reference[0].length), misses: misses(), channels: channels.length, detached }
   },
 
   async seekCompressed(name, whole, ms) {

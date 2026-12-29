@@ -195,7 +195,7 @@ pub fn output_render(handle: u64, mut lr: [f32], mut out: [u32]) {
 pub fn output_length(frames: f64, rate: u32) -> f64 { length(frames.to_u64(), rate.to_u64()).to_f64() }
 
 @export("strip_new")
-pub fn strip_new() -> u64 { std.hot.box_new<Strip>(Strip { mixer: sound.Mixer.new() }) }
+pub fn strip_new() -> u64 { std.hot.box_new<Strip>(Strip {}) }
 
 @export("strip_equalize")
 pub fn strip_equalize(handle: u64, settings: [f32]) {

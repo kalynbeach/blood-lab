@@ -115,10 +115,12 @@ pub fn Output.render(mut o: Output, mut lr: [f32]) -> sound.Rendered {
     done
 }
 
-pub struct Strip { mixer: sound.Mixer, primed: bool = false }
+pub struct Strip { mixer: sound.Mixer = sound.Mixer.for_strip(), primed: bool = false }
 
+@budget(max_heap_allocs: 0)
 pub fn Strip.run(mut s: Strip, mut lr: [f32]) -> bool {
-    let _ = s.mixer.feed(.Now, lr)
+    let fed = s.mixer.feed(.Now, lr)
+    assert fed == lr.len() / 2
     if s.primed {
         s.mixer.render(mut lr).limited
     } else {

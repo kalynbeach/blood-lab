@@ -31,16 +31,14 @@ The resampler is the polyphase Blackman-windowed sinc in `pkg/audio`. From 44.1 
 
 `bun plasma/web_audio/proof/run.ts [--built=DIR] [NAME...]` plays invented files through `playback.js` in a muted headless Chromium and records what the worklet sent to the output. It needs `ffmpeg`, `flac`, `lame` and `afconvert`. Set `CHROMIUM_HEADLESS_SHELL` if the Playwright 1208 binary is unavailable. Names select scenarios by prefix.
 
-Without `--built` each run builds the module, and one `blood` build can cancel another in the same checkout. The whole set takes about five minutes, so build once and share it between groups:
+Run `bun plasma/web_audio/proof/run.ts` for the full suite in one browser. This builds the audio module once, generates one set of fixtures and exits with a failure if any check fails. Allow about five minutes. Keep other Blood commands out of the same checkout while the module builds.
+
+If you just ran `bun plasma/web/build.ts` from the workspace root, reuse its audio output for the same sources.
 
 ```sh
-built=$(mktemp -d)
-bun plasma/web_audio/build.ts "$built"
-bun plasma/web_audio/proof/run.ts --built="$built" codecs gapless render late cue withdrawn broken &
-bun plasma/web_audio/proof/run.ts --built="$built" mp3 aac seek surround equalizer controls limiter flood &
-bun plasma/web_audio/proof/run.ts --built="$built" storm busy crossfade rebuild locked video "no isolation" &
-bun plasma/web_audio/proof/run.ts --built="$built" stream &
-wait
+bun plasma/web_audio/proof/run.ts --built=plasma/web/dist/audio
 ```
+
+Append a prefix such as `"seek wav"` for a focused run. Rebuild before reusing the output if the audio module, its dependencies or the scripts in `plasma/web_audio/js` have changed.
 
 Safari and Firefox still need a person. Check that the first click starts both music and video, that MP3, AAC and Apple Lossless files play, that sound returns after a phone call or an unplugged output, and that an hour in a background tab has no gaps. Listen to a gapless album, a crossfade and a fast scrub on real speakers.
