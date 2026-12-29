@@ -63,7 +63,7 @@ final class Movie {
         guard reader.startReading() else { throw reader.error ?? Failure("Cannot start the video decoder.") }
     }
 
-    func frame(advance: Bool = true) throws -> MTLTexture {
+    func frame() throws -> MTLTexture {
         let current = CMTime(value: index, timescale: 60)
         if current >= range.duration {
             while next != nil { next = output.copyNextSampleBuffer() }
@@ -84,7 +84,7 @@ final class Movie {
             next = output.copyNextSampleBuffer()
         }
         if let error = reader.error { throw error }
-        if advance { index += 1 }
+        index += 1
         if let buffer = selected?.imageBuffer {
             let source = CIImage(cvPixelBuffer: buffer).transformed(by: transform)
             let rect = source.extent

@@ -65,11 +65,12 @@ final class Renderer {
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     }
 
-    func frame(drawable: CAMetalDrawable? = nil) throws {
+    func frame(drawable: CAMetalDrawable? = nil, movie: Movie? = nil) throws {
         if let error = last?.error { throw error }
         guard let command = queue.makeCommandBuffer() else { throw Failure("Metal queue unavailable.") }
         let pass = feedback_render(engine.id, &words, 28)
         guard pass != 0 else { throw Failure("Frame refused.") }
+        if pass == 1, let movie { input = try movie.frame() }
         words[30] = input.map { Float($0.width) / Float($0.height) } ?? 0
         if pass >= 2 {
             try draw(command, pair[0], clear: true)

@@ -22,12 +22,17 @@ export async function media(file) {
   }
   try {
     await new Promise((resolve, reject) => {
-      video.onloadeddata = resolve
+      video.onloadeddata = () => {
+        if (!video.videoWidth || !video.videoHeight) return reject(Error("No video track found."))
+        if (video.videoWidth > 8192 || video.videoHeight > 8192) return reject(Error("Video dimensions exceed 8192 pixels."))
+        video.onseeked = resolve
+        video.currentTime = 0
+        if (!video.seeking) resolve()
+      }
       video.onerror = () => reject(Error("Video could not be decoded. Try MP4 or WebM."))
       video.src = url
     })
-    if (!video.videoWidth || !video.videoHeight) throw Error("No video track found.")
-    if (video.videoWidth > 8192 || video.videoHeight > 8192) throw Error("Video dimensions exceed 8192 pixels.")
+    video.onloadeddata = video.onseeked = null
     return { source: video, video, dispose }
   } catch (error) {
     dispose()

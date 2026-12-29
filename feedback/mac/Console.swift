@@ -258,13 +258,12 @@ final class Console: Panel {
         let count = feedback_due(engine.id, last > 0 ? now-last : 0)
         last = now
         for i in 0..<count {
-            if let movie { renderer.input = try movie.frame() }
             let present = !offscreen && i+1 == count
             if present {
                 let size = CGSize(width: CGFloat(renderer.words[28]), height: CGFloat(renderer.words[29]))
                 if stage.surface.drawableSize != size { stage.surface.drawableSize = size }
             }
-            try renderer.frame(drawable: present ? stage.surface.nextDrawable() : nil)
+            try renderer.frame(drawable: present ? stage.surface.nextDrawable() : nil, movie: movie)
             rack.modulate(renderer.words)
         }
         if paused { link?.isPaused = true }
@@ -289,7 +288,7 @@ final class Console: Panel {
             throw error
         }
         guard ticket == generation else { return }
-        let texture = try clip?.frame(advance: false) ?? picture(url, renderer.device)
+        let texture = try clip?.frame() ?? picture(url, renderer.device)
         renderer.input = texture
         movie = clip
         if sources.numberOfItems > engine.layout.sources.count { sources.removeItem(at: engine.layout.sources.count) }

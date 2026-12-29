@@ -11,7 +11,7 @@ await $`plutil -lint build/Feedback.app/Contents/Info.plist`
 await $`bun proof/fixtures.ts`
 await $`bun proof/history.js`
 await $`bun proof/web.js`
-const flags = Bun.argv.includes("--pace") ? ["--pace"] : []
+const flags = Bun.argv.filter(flag => flag === "--pace" || flag === "--window")
 await $`build/Feedback.app/Contents/MacOS/Feedback --proof ${flags}`
 await $`bun proof/offline.js`
-if (flags.length) await $`bun proof/pacing.js`
+if (flags.includes("--pace")) await $`bun proof/pacing.js`

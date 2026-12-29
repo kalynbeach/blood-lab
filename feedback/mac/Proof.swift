@@ -4,27 +4,20 @@ func require(_ condition: Bool, _ message: String) throws {
     if !condition { throw Failure(message) }
 }
 
-@MainActor
-func capture(_ console: Console, _ url: URL) throws {
-    console.layoutSubtreeIfNeeded()
-    let size = console.bounds.size
-    let image = NSImage(size: size)
-    image.lockFocus()
-    guard let context = NSGraphicsContext.current else { throw Failure("Missing snapshot context") }
-    console.displayIgnoringOpacity(console.bounds, in: context)
-    let frame = console.stage.frame
-    let stage = NSRect(x: frame.minX, y: size.height-frame.maxY, width: frame.width, height: frame.height)
-    context.cgContext.draw(try console.renderer.image(), in: stage)
-    image.unlockFocus()
-    guard let bytes = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: bytes),
-          let png = bitmap.representation(using: .png, properties: [:]) else { throw Failure("No panel snapshot") }
-    try png.write(to: url)
+extension FeedbackWindow {
+    func press(_ text: String) throws {
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1,
+                windowNumber: windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text,
+                isARepeat: false, keyCode: text == " " ? 49 : 15) else { throw Failure("Missing key event") }
+        sendEvent(event)
+    }
 }
 
 @MainActor
 func proof() async throws {
     let dir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".evidence/mac")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    if CommandLine.arguments.contains("--window") { try await windowProof(dir) }
     let console = try Console(offscreen: true, reduceMotion: false)
     let window = makeWindow(console)
     defer { window.close() }
@@ -37,12 +30,6 @@ func proof() async throws {
     func click(_ control: NSControl) throws {
         try require(control.sendAction(control.action, to: control.target), "Could not dispatch control")
     }
-    func key(_ text: String) throws {
-        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: now,
-                windowNumber: window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text,
-                isARepeat: false, keyCode: text == " " ? 49 : 15) else { throw Failure("Missing key event") }
-        window.sendEvent(event)
-    }
     let renderer = console.renderer
     let engine = console.engine
     let fixture = dir.deletingLastPathComponent().appendingPathComponent("fixtures")
@@ -51,9 +38,8 @@ func proof() async throws {
         if [1,30,120].contains(i) { try renderer.png().write(to: dir.appendingPathComponent("tide-\(i).png")) }
     }
     try renderer.png().write(to: dir.appendingPathComponent("frame.png"))
-    try capture(console, dir.appendingPathComponent("console.png"))
     try require(!window.isVisible, "Proof must stay offscreen")
-    try key(" ")
+    try window.press(" ")
     try require(console.paused, "Space did not pause")
     let frozen = try renderer.pixels()
     for _ in 0..<20 { try tick() }
@@ -87,7 +73,7 @@ func proof() async throws {
     try require(!engine.load(Data("{}".utf8)) && engine.save() == before, "Bad patch replaced live edits")
     try console.load(saved)
     try require(engine.save() == saved && fader.integerValue == 145, "Recall missed an edit")
-    try key("f")
+    try window.press("f")
     console.layoutSubtreeIfNeeded()
     try require(console.rack.isHidden, "Focus did not hide controls")
     try click(console.focus)
@@ -98,7 +84,7 @@ func proof() async throws {
     console.stage.mouseDown(with: drag)
     let drift = try engine.patch().values
     try require(drift[5] == 500 && drift[6] == -500, "Steering axes \(drift)")
-    try key("r")
+    try window.press("r")
     try require(engine.save() == saved, "Reset did not restore recalled patch")
     print("AppKit controls, drag, shortcuts, 1001 edits, patch, pause, step, clear and reseed passed")
 
@@ -134,7 +120,7 @@ func proof() async throws {
     try click(console.pulse)
     for _ in 0..<15 { try click(console.step); try tick() }
     try require(try renderer.pixels() != black && engine.save() == silent, "Pulse failed or changed the saved patch")
-    try key("r")
+    try window.press("r")
     print("Blend, Draw, Pulse controls and ink history passed")
     try await console.attach(fixture.appendingPathComponent("card.png"), video: false)
     try tick()
@@ -153,6 +139,13 @@ func proof() async throws {
     try require(renderer.input != nil, "Patch change disconnected media")
     try await console.attach(fixture.appendingPathComponent("motion.mp4"), video: true)
     try tick()
+    let frozenClip = try renderer.pixels()
+    let clipPatch = engine.save()
+    try click(console.reset)
+    try tick()
+    try console.load(clipPatch)
+    try tick()
+    try require(try renderer.pixels() == frozenClip, "Reset and recall advanced a paused clip")
     var samples = Set<Data>()
     for i in 0..<135 {
         try click(console.step)
