@@ -85,7 +85,7 @@ priv fn Desk.fault_of(d: Desk, track: player.TrackId) -> player.Fault {
 priv fn Desk.film_check(mut d: Desk, crew: Crew, mut r: Report) needs { Hosts } {
     let films: Vec<player.Item> = []
     for t in d.face.app.player.library.tracks { if t.file.video { films.push(player.Item { track: t.id }) } }
-    if films.is_empty() { r.note("video", true, "none in this folder"); return }
+    if films.is_empty() { return }
     d.say(.Mode(.Stage))
     let good: Vec<player.Item> = []
     for i in 0..films.len() {
@@ -231,10 +231,11 @@ fn smoke(dir: str, folder: str, temp: str, crew: Crew, move r: Report) -> Report
     let half = length / 2
     d.say(.Pause)
     d.linger(crew, 20)
+    d.position = .None
     d.say(.Seek(half))
-    d.linger(crew, 20)
+    let sought = d.until(crew, 5000) { d => d.position is .Some(h) && h.track == first && h.ms == half }
     let at = d.face.app.player.position_ms
-    r.note("seek", at >= half && at < half + 1500, "asked for $half ms, at $at ms of $length ms")
+    r.note("seek", sought && at == half, "asked for $half ms, at $at ms of $length ms")
     d.rest_check(crew, mut r, "idle when paused")
 
     let before = d.drawn

@@ -73,6 +73,7 @@ const chrome = spawn(chromeBin, [
   'about:blank',
 ], { stdio: ['ignore', 'ignore', 'pipe'] })
 
+const closed = new Promise<void>(resolve => chrome.once('close', () => resolve()))
 const killTimer = setTimeout(() => chrome.kill('SIGKILL'), 60000)
 
 async function waitForPort(): Promise<string> {
@@ -83,14 +84,18 @@ async function waitForPort(): Promise<string> {
       const match = /ws:\/\/\S+/.exec(buf)
       if (match) resolvePort(new URL(match[0]).port)
     })
-    chrome.on('exit', code => rejectPort(new Error(`chrome exited early (${code}): ${buf}`)))
+    chrome.once('error', rejectPort)
+    chrome.once('exit', code => rejectPort(new Error(`chrome exited early (${code}): ${buf}`)))
   })
 }
 
 async function capture(port: string, query: string, size: number, outPath: string, transparent: boolean) {
   const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json()
   const ws = new WebSocket(target.webSocketDebuggerUrl)
-  await new Promise<void>(r => { ws.onopen = () => r() })
+  await new Promise<void>((resolve, reject) => {
+    ws.onopen = () => resolve()
+    ws.onerror = () => reject(new Error('Icon browser connection failed'))
+  })
   let seq = 0
   const pending = new Map<number, (v: any) => void>()
   ws.onmessage = ({ data }) => {
@@ -166,8 +171,7 @@ try {
   console.log('Built Plasma brand icons in', brandDir)
 } finally {
   clearTimeout(killTimer)
-  const exited = new Promise(r => chrome.on('exit', r))
   chrome.kill()
-  await exited
+  await closed
   rmSync(workDir, { recursive: true, force: true })
 }

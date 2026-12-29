@@ -9,7 +9,11 @@ async function open(count) {
   const device = await adapter.requestDevice({ requiredFeatures: ['timestamp-query'] })
   device.addEventListener('uncapturederror', e => { throw e.error })
   let code = new TextDecoder().decode(await bytes('module.wgsl'))
-  if (count) code = code.replace('return clamp(shade(pos.xy / frame.resolution, pos.xy), vec4f(0.0), vec4f(1.0));', 'let seen = shade(pos.xy / frame.resolution, pos.xy); return vec4f(f32(shaderIterationBudget)/255.0, seen.y*0.0, 0.0, 1.0);')
+  if (count) {
+    const result = 'return clamp(shade(pos.xy / frame.resolution, pos.xy), vec4f(0.0), vec4f(1.0));'
+    if (!code.includes(result)) throw new Error('Missing shader budget probe site')
+    code = code.replace(result, 'let seen = shade(pos.xy / frame.resolution, pos.xy); let steps = u32(shaderIterationBudget); return vec4f(f32(steps & 255u)/255.0, f32(steps >> 8u)/255.0, seen.y*0.0, 1.0);')
+  }
   const module = device.createShaderModule({ code })
   for (const m of (await module.getCompilationInfo()).messages) console.log(m.lineNum, m.type, m.message)
   const start = performance.now()
@@ -68,12 +72,13 @@ window.draw = async (name, samples, count) => {
   if (count) {
     for (let y = 0; y < h; y++) {
       const start = y*stride
-      for (let i = start; i < start + w*4; i += 4) loops = Math.max(loops, source[i])
+      for (let i = start; i < start + w*4; i += 4) loops = Math.max(loops, source[i] + 256 * source[i + 1])
     }
   } else {
     const out = new Uint8Array(w*h*4)
     for (let y = 0; y < h; y++) out.set(source.subarray(y*stride, y*stride + w*4), y*w*4)
-    await fetch(name + '.webgpu', { method: 'POST', body: out })
+    const reply = await fetch(name + '.webgpu', { method: 'POST', body: out })
+    if (!reply.ok) throw new Error(name + '.webgpu upload failed ' + reply.status)
   }
   for (const b of [pixels, resolve, read]) b.destroy()
   querySet.destroy()
