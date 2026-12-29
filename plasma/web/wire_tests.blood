@@ -35,6 +35,18 @@ test "draining commands clears them and preserves cue cancellation" {
     assert commands(mut m).len() == 0
 }
 
+test "editing the paused track refreshes its media session once" {
+    let m = host_with_track()
+    let id = player.TrackId { raw: 22 }
+    m.app.player.queue.current = .Some(player.Item { track: id })
+    m.app.player.transport = .Paused
+    assert commands(mut m).any { c => c is .Metadata { .. } }
+    let edit = player.TagEdit { title: .Some("New title") }
+    let _ = update(mut m, .Player(.Edit { tracks: [id], tags: edit }), ui.Cmds.new())
+    assert commands(mut m).any { c => c is .Metadata { title, .. } && title == "New title" }
+    assert commands(mut m).is_empty()
+}
+
 priv fn open_folder(mut m: Host, id: u64) {
     let root = player.Root { id: player.RootId { raw: id }, name: "Music", key: "folder:$id" }
     let _ = update(mut m, .Player(.Host(.RootOpened(move root))), ui.Cmds.new())

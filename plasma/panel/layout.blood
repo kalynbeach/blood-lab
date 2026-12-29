@@ -59,10 +59,24 @@ fn starts(a: App) -> f32 { if a.platform is .Mac && !a.full { 94.0 } else { 30.0
 
 fn short_sidebar(a: App) -> f32 { if a.w < 860.0 { 196.0 } else if a.w >= 1600.0 { 240.0 } else { 208.0 } }
 
+priv const PLAYER_HEIGHT: f32 = 236.0
+priv const EQ_HEIGHT: f32 = 152.0
+priv const GAP: f32 = 12.0
+
 pub fn compact_height(a: App) -> f32 {
     let s = a.player.settings
-    236.0 + (if s.compact_eq { 164.0 } else { 0.0 }) + (if s.compact_list { 230.0 } else if noticed(a) { 78.0 } else { 0.0 })
+    PLAYER_HEIGHT + (if s.compact_eq { EQ_HEIGHT + GAP } else { 0.0 }) + (if s.compact_list { 230.0 } else if noticed(a) { 78.0 } else { 0.0 })
 }
+
+fn compact_eq_fits(a: App) -> bool { a.h >= PLAYER_HEIGHT + 96.0 + GAP }
+
+priv fn list_space(a: App) -> f32 {
+    a.h - PLAYER_HEIGHT - GAP - (if a.player.settings.compact_eq && compact_eq_fits(a) { EQ_HEIGHT + GAP } else { 0.0 })
+}
+
+priv fn list_min(a: App) -> f32 { if empty(a) { 160.0 } else { 2.0 * ROW + 8.0 } }
+
+fn compact_list_fits(a: App) -> bool { list_space(a) >= list_min(a) }
 
 fn noticed(a: App) -> bool { a.player.notice.is_some() }
 
@@ -129,7 +143,7 @@ priv fn compact(a: App) -> Layout {
         modes: box(x + w - 194.0, 8.0, 184.0, 24.0)
         seek: box(x + 14.0, 162.0, w - 28.0, 18.0)
         volume: box(x + loud, cy + 14.0, w - loud - 14.0, 18.0)
-        banner: box(x + 20.0, if a.h < 320.0 { 62.0 } else { a.h - 86.0 }, w - 40.0, 66.0)
+        banner: box(x + 20.0, 62.0, w - 40.0, 66.0)
     }
     l.panels.push(glass(box(x + 12.0, 46.0, w - 24.0, 98.0), 10.0, .Deep, 14.0, 0.60))
     l.deck = .Some(Deck {
@@ -145,18 +159,19 @@ priv fn compact(a: App) -> Layout {
         tool(.Shuffle, x + loud - 12.0, cy - 13.0), tool(.Repeat, x + loud - 12.0 + gap, cy - 13.0), volume_icon(x + loud, cy + 14.0)
         tool(.Equalizer, x + w - 28.0 - gap, cy - 13.0), tool(.Queue, x + w - 28.0, cy - 13.0), tool(.Settings, x + starts(a), 20.0)
     ]
-    let y: f32 = 236.0
-    if s.compact_eq {
-        let e = box(x + 12.0, y, w - 24.0, 152.0)
+    if s.compact_eq && compact_eq_fits(a) {
+        let e = box(x + GAP, PLAYER_HEIGHT, w - 24.0, std.f32.min(EQ_HEIGHT, a.h - PLAYER_HEIGHT - GAP))
         l.panels.push(glass(e, 12.0, .Deep, 14.0))
         l.eq = .Some(e)
-        y += 164.0
     }
-    if s.compact_list && a.h - y - 12.0 > 60.0 {
-        let q = box(x + 12.0, y, w - 24.0, a.h - y - 12.0)
+    let room = list_space(a)
+    let below = noticed(a) && room >= (if s.compact_list { list_min(a) + 76.0 } else { 66.0 })
+    if below { l.banner.y = a.h - 78.0 }
+    if s.compact_list && compact_list_fits(a) {
+        let q = box(x + GAP, a.h - GAP - room, w - 24.0, room - (if below { 76.0 } else { 0.0 }))
         l.panels.push(glass(q, 10.0, .Sheet, 8.0))
         if empty(a) { l.welcome = .Some(q) } else {
-            l.queue = .Some(box(q.x + 1.0, q.y + 4.0, q.w - 2.0, q.h - 8.0 - (if noticed(a) { 76.0 } else { 0.0 })))
+            l.queue = .Some(box(q.x + 1.0, q.y + 4.0, q.w - 2.0, q.h - 8.0))
         }
     }
     l

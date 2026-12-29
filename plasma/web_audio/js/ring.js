@@ -16,6 +16,7 @@ export const PLAY = 7
 export const OWNER = 8
 const VOLUME = 9
 export const STILL = 10
+const BYPASS = 11
 const HOLD = 4800
 const WORDS = 16
 const CELL = 128
@@ -34,6 +35,9 @@ export class Ring {
 
   get(word) { return Atomics.load(this.state, word) }
   set(word, value) { Atomics.store(this.state, word, value) }
+
+  get bypass() { return this.get(BYPASS) === 1 }
+  set bypass(value) { this.set(BYPASS, Number(value)) }
 
   get volume() { return this.levels[VOLUME] }
   set volume(value) { this.levels[VOLUME] = value }

@@ -1,6 +1,7 @@
 import { Blood, SETTINGS } from "./blood.js"
 import { ASKED, CAPACITY, CUT, ENDED, GIVEN, MISSES, OWNER, PLAY, RAMP, READ, Ring, STILL, WRITTEN, since } from "./ring.js"
 
+const CEILING = 0.9660508632659912
 const PRIME = 2048
 const STEP = 1 / RAMP
 
@@ -57,6 +58,7 @@ class Drain extends AudioWorkletProcessor {
     const ended = ring.get(ENDED) === 1
     let unread = since(ring.get(WRITTEN), read)
     if (!this.ready && (unread >= PRIME || ended)) this.ready = true
+    const limit = !ring.bypass
     const volume = ring.volume
     for (let i = 0; i < left.length; i++) {
       this.volume = slew(this.volume, volume)
@@ -79,6 +81,12 @@ class Drain extends AudioWorkletProcessor {
         l += tail[this.tailAt * 2]
         r += tail[this.tailAt * 2 + 1]
         this.tailAt++
+        const peak = Math.max(Math.abs(l), Math.abs(r))
+        if (limit && peak > CEILING) {
+          const scale = CEILING / peak
+          l *= scale
+          r *= scale
+        }
       }
       left[i] = l * this.volume
       right[i] = r * this.volume

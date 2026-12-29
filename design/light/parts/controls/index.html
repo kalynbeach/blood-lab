@@ -177,7 +177,7 @@ vec3 catchlight(vec3 c,vec2 n,float band,vec2 toward,float amount){
 vec3 dial(vec2 p,vec3 bg){
   float r=CTL.z;float d=length(p);vec2 n=p/max(d,.001);float prime=KIND>2.5?1.:0.;float clearly=KIND>1.5&&KIND<2.5?1.:0.;
   float w=mix(mix(r*.115,1.5,clearly),r*.115,prime);vec3 c=bg;
-  float drop=length(p-vec2(0.,1.5-PRESS))-r;c*=1.-(1.-OFF)*(.34-.16*PRESS)*exp(-max(drop,0.)*.75)*smoothstep(4.,1.,drop);
+  float drop=length(p-vec2(0.,1.5-PRESS))-r;c*=1.-(1.-OFF)*(.34-.16*PRESS)*exp(-max(drop,0.)*.75)*(1.-smoothstep(1.,4.,drop));
   float lip=cv(abs(d-r-1.)-.25)*smoothstep(-.1,.8,n.y);c=mix(c,mix(vec3(1.),vec3(.62,.70,.88),DEEP),lip*mix(.95,.34,DEEP));
   float up=-n.y*.96+n.x*.20-PRESS*.16;float t=clamp((r-d)/w,0.,1.);
   vec3 ring=chrome(up*(1.14-.34*t)+(t-.5)*.10);
@@ -188,7 +188,8 @@ vec3 dial(vec2 p,vec3 bg){
   float f=r-w;float y=clamp(p.y/f*.5+.5,0.,1.);
   vec3 silver=mix(mix(vec3(.985,.988,.996),vec3(.845,.862,.902),y),mix(vec3(.700,.722,.780),vec3(.835,.850,.888),y),PRESS);
   vec3 graphite=mix(mix(vec3(.330,.345,.395),vec3(.165,.175,.215),y),mix(vec3(.085,.092,.125),vec3(.150,.160,.198),y),PRESS);
-  float spun=cos(2.*atan(p.y,p.x)+1.1);
+  float angle=p.x==0.?sign(p.y)*1.570796327:atan(p.y,p.x);
+  float spun=cos(2.*angle+1.1);
   vec3 metal=mix(silver,graphite,METAL)*(1.+.028*spun*smoothstep(0.,.5,d/f));metal*=1.+HOT*(1.-PRESS)*mix(.02,.20,METAL);
   vec3 glass=bg*mix(1.,.62,PRESS)+vec3(.86,.92,1.)*(mix(.15,.035,y)*(1.-PRESS)+.07*HOT);
   vec3 lens=mix(mix(LENS0,LENS1,y),mix(WAKE0,WAKE1,y),LIT);lens=lens*(1.+.16*HOT)*(1.-.20*PRESS);
@@ -197,14 +198,14 @@ vec3 dial(vec2 p,vec3 bg){
   face+=vec3(.80,.88,1.)*crest*(prime*.46+clearly*.38)*(1.-.75*PRESS);
   float foot=cv(abs(d-f+.75)-.25)*smoothstep(.2,1.,n.y);
   face=mix(face,vec3(1.),foot*mix(mix(.9,.30,METAL),.34,max(prime,clearly))*(1.-prime*LIT));
-  float in1=f-d;float wander=.62+.38*sin(atan(p.y,p.x)*2.+TIME*.9)*sin(atan(p.y,p.x)*3.-TIME*.55);
+  float in1=f-d;float wander=.62+.38*sin(angle*2.+TIME*.9)*sin(angle*3.-TIME*.55);
   float low=.38+.62*smoothstep(-.6,1.,dot(n,SUN));float amp=prime*LIT*low*wander*(.72+.28*LEVEL)*(1.-.35*PRESS);
   float bleed=exp(-max(in1,0.)/1.8);face+=INK*bleed*amp*.55;face=mix(face,mix(INK,vec3(1.),.80),cv(abs(in1-.85)-.35)*amp);
   float turn=acos(clamp(dot(n,SUN),-1.,1.));float hand=n.x*SUN.y-n.y*SUN.x<0.?-1.:1.;
-  float span=smoothstep(1.25,.30,turn)*prime*LIT*(.70+.30*LEVEL)*(1.-.5*PRESS);
+  float span=(1.-smoothstep(.30,1.25,turn))*prime*LIT*(.70+.30*LEVEL)*(1.-.5*PRESS);
   vec3 split=mix(spectrum(.5+hand*turn/2.2),vec3(1.),exp(-turn*turn*18.));
   face=mix(face,split,cv(abs(in1-1.15)-.75)*span);face+=split*exp(-max(in1-1.6,0.)/1.5)*span*.30*step(1.6,in1);
-  float sink=smoothstep(-2.6,.4,length(p-vec2(0.,2.4*PRESS))-f)*PRESS*smoothstep(.55,-.6,n.y);face*=1.-.52*sink;
+  float sink=smoothstep(-2.6,.4,length(p-vec2(0.,2.4*PRESS))-f)*PRESS*(1.-smoothstep(-.6,.55,n.y));face*=1.-.52*sink;
   face=mix(face,mix(bg,face,.30),OFF);
   c=mix(c,face,cv(d-f));
   c=mix(c,vec3(.02,.025,.05),cv(abs(d-f)-.25)*mix(mix(.42,.8,METAL),mix(.30,.85,prime),max(prime,clearly))*(1.-.6*OFF));
@@ -225,7 +226,7 @@ vec3 playhead(vec2 p,vec3 bg){
 }
 vec4 plate(vec2 p,vec2 f){
   vec2 h=SURF.zw*.5;float b=w_box(p-SURF.xy-h,h,SRAD);vec3 c=surface(p);
-  float top=cv(abs(b+.75)-.25)*smoothstep(SURF.y+SRAD,SURF.y,p.y);
+  float top=cv(abs(b+.75)-.25)*(1.-smoothstep(SURF.y,SURF.y+SRAD,p.y));
   vec3 line=SKIND<.5?vec3(.30,.33,.42):SKIND<1.5?vec3(.0):mix(GLASS1*.4,vec3(.62,.72,.92),SKIND>2.5?.5:.0);
   c=mix(c,vec3(1.),top*(SKIND<.5?1.:SKIND<1.5?.24:.30));c=mix(c,line,cv(abs(b+.25)-.25)*.9);
   if(KIND<.5)return vec4(c+grain(f)/255.,cv(b));

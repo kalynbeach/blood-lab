@@ -31,6 +31,7 @@ struct Producer {
     heard: u64 = 0
     reported: u64 = 0
     produced: u64 = 0
+    meter: Vec<u8> = Vec.zeroed_u8(BLOCK)
     pcm: Vec<f32> = Vec.filled(8192, 0.0f32)
 }
 
@@ -252,12 +253,12 @@ fn Producer.fill(mut p: Producer, e: Engine) -> bool needs { Native } {
     }
     let room = std.num.min(Native.room(e.output), BLOCK)
     if room == 0 { return progress }
-    let report = p.mixer.render(mut p.pcm.slice_mut(0, 2 * room))
+    let report = p.mixer.render_metered(mut p.pcm.slice_mut(0, 2 * room), mut p.meter.view_of_mut())
     if report.advanced is .Some(at) { p.join = .Some(p.produced + at) }
     if report.frames > 0 {
-        Native.push(e.output, p.pcm.view_of()[..report.frames * 2])
+        let ceiling = if p.eq.limiter { sound.CEILING.to_f32() } else { 0.0f32 }
+        Native.push(e.output, p.pcm.view_of()[..report.frames * 2], p.meter.view_of()[..report.frames], ceiling)
         p.produced += report.frames
-        if report.limited { Native.limited(e.output) }
     }
     if report.ended { p.end = .Some(p.produced) }
     progress || report.frames > 0
@@ -292,7 +293,7 @@ fn Producer.observe(mut p: Producer, e: Engine) needs { Native } {
         if p.current is .Some(s) {
             let track = s.source.track
             if p.repeat_fault == .None { e.emit(.Ended { track }) }
-            else { e.emit(.Failed { track, fault: p.repeat_fault }) }
+            else { e.emit(.RepeatFailed { track, fault: p.repeat_fault }) }
         }
         p.reset(e)
     } else if tail - p.reported >= 768 || (!p.playing && tail != p.reported) {

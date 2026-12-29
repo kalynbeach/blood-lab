@@ -67,10 +67,11 @@ priv fn commands(mut host: Host) -> Vec<Command> {
     if m.queue.current is .Some(item) && player.position(m, item.track) is .Some(i) {
         let t: view player.Track = m.library.tracks[i]
         let place: view player.Place = t.file.place
-        if host.current != .Some(item.track) || host.refresh {
+        if host.current != .Some(item.track) || host.refresh || host.revision != m.live.metadata_revision {
             out.push(.Metadata { track: item.track.raw, root: place.root.raw, path: place.path.clone(),
                 title: player.title(t), artist: player.artist(t), album: player.album(t), video: t.file.video })
             host.current = .Some(item.track)
+            host.revision = m.live.metadata_revision
         }
     } else if host.current is .Some {
         host.current = .None

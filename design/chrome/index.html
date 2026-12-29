@@ -182,22 +182,26 @@ function put(el,l,t,w,h,p=win){el.style.left=l+'px';el.style.top=t+'px';if(w!=nu
 function btn(cls,html,label,fn){const b=document.createElement('button');b.type='button';b.className=cls;b.innerHTML=html;if(label)b.setAttribute('aria-label',label);b.onclick=fn;return b}
 function knob(n,label,cx,cy,r,fn,p){const b=put(btn('knob'+(n==='play'?' main':''),`<span>${svg(n,r*.95)}</span>`,label,fn),cx-r,cy-r,r*2,r*2,p);if(n==='play')upd.push(()=>{b.firstChild.innerHTML=svg(S.play?'pause':'play',r*.95);b.setAttribute('aria-label',S.play?'Pause':'Play')});return b}
 function toggle(n,label,l,t,p){const b=put(btn('oval',`<span>${svg(n,15)}</span>`,label,()=>{S[n]=!S[n];refresh()}),l,t,38,25,p),d=put(document.createElement('div'),l+45,t+8,10,10,p);upd.push(()=>{b.setAttribute('aria-pressed',S[n]);d.className='led'+(S[n]?' on':'')+(p&&p!==win?' abs':'')})}
-function slider(cls,label,l,t,w,h,get,set,{vert,min=0,max=1,step=.05,text,p}={}){
+function slider(cls,label,l,t,w,h,get,set,{vert,min=0,max=1,step=.05,text,p,clocked}={}){
  const e=document.createElement('div');e.className=cls;e.tabIndex=0;e.setAttribute('role','slider');e.setAttribute('aria-label',label);e.setAttribute('aria-valuemin',min);e.setAttribute('aria-valuemax',max);if(vert)e.setAttribute('aria-orientation','vertical')
  e.innerHTML=`<div class="fill"></div><div class="${vert?'ball':'cap'}"></div>`;put(e,l,t,w,h,p||win)
  const f=e.children[0],c=e.children[1]
- const draw=()=>{const v=get(),k=(v-min)/(max-min);if(vert){const y=8+(1-k)*(h-16),m=h/2;c.style.top=y+'px';f.style.top=Math.min(y,m)+'px';f.style.height=Math.abs(y-m)+'px'}else{c.style.left=k*w+'px';f.style.width=k*w+'px'}e.setAttribute('aria-valuenow',v.toFixed(1));if(text)e.setAttribute('aria-valuetext',text(v))}
+ const draw=()=>{const v=get(),k=(v-min)/(max-min);if(vert){const y=8+(1-k)*(h-16),m=h/2;c.style.top=y+'px';f.style.top=Math.min(y,m)+'px';f.style.height=Math.abs(y-m)+'px'}else{c.style.left=k*w+'px';f.style.width=k*w+'px'}e.setAttribute('aria-valuenow',v.toFixed(2));if(text)e.setAttribute('aria-valuetext',text(v))}
+ upd.push(draw)
+ if(clocked){let last=-1;live.push(()=>{const t=Math.floor(S.pos*2);if(t!==last){last=t;draw()}})}
  const at=ev=>{const r=e.getBoundingClientRect();let k=vert?1-(ev.clientY-r.top-8*r.height/h)/(r.height*(h-16)/h):(ev.clientX-r.left)/r.width;k=Math.max(0,Math.min(1,k));let v=min+k*(max-min);if(vert&&Math.abs(v)<.5)v=0;set(v);refresh()}
  e.onpointerdown=ev=>{e.setPointerCapture(ev.pointerId);at(ev)};e.onpointermove=ev=>{if(e.hasPointerCapture(ev.pointerId))at(ev)}
  e.onkeydown=ev=>{const d={ArrowRight:1,ArrowUp:1,ArrowLeft:-1,ArrowDown:-1}[ev.key];if(d){ev.preventDefault();ev.stopPropagation();set(Math.max(min,Math.min(max,get()+d*step)));refresh()}}
  if(vert)e.ondblclick=()=>{set(0);refresh()}
- upd.push(draw);return e}
-const seek=(l,t,w,p)=>slider('groove','Seek',l,t,w,8,()=>S.pos/T[S.cur].sec,v=>{S.pos=Math.min(v*T[S.cur].sec,T[S.cur].sec-.1)},{step:.02,text:()=>mmss(S.pos)+' of '+T[S.cur].time,p})
+ return e}
+const seek=(l,t,w,p)=>slider('groove','Seek',l,t,w,8,()=>S.pos/T[S.cur].sec,v=>{S.pos=Math.min(v*T[S.cur].sec,T[S.cur].sec-.1)},{step:.02,clocked:true,text:()=>mmss(S.pos)+' of '+T[S.cur].time,p})
 const volume=(l,t,w,p)=>slider('groove small','Volume',l,t,w,8,()=>S.vol,v=>S.vol=v,{text:v=>Math.round(v*100)+'%',p})
 function dots(l,t,w,p){const c=put(cv(w,14),l,t,null,null,p||win);upd.push(()=>{const x=c.x;x.clearRect(0,0,w,14);for(let i=0;i<9;i++){const r=1.6+i*.5,cx=5+i*(w-11)/8;x.beginPath();x.arc(cx,12-r,r,0,7);x.fillStyle=i/8<=S.vol+.01?P.fill1:P.slot1;x.fill();x.strokeStyle=P.sill;x.lineWidth=.6;x.stroke()}})}
 function modes(w){const g=document.createElement('div');g.className='modes';g.setAttribute('role','group');g.setAttribute('aria-label','Mode');for(const m of['library','compact','stage']){const b=btn('',m[0].toUpperCase()+m.slice(1),'',()=>go(m));b.setAttribute('aria-pressed',S.mode===m);g.append(b)}put(g,0,6);g.style.left='auto';g.style.right='10px'}
 const play=i=>{S.cur=i;S.pos=0;S.play=true;refresh()}
-const step=d=>play(S.shuffle&&d>0?(S.cur*7+5)%T.length:(S.cur+d+T.length)%T.length)
+const shuffled=T.slice()
+for(let i=shuffled.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[shuffled[i],shuffled[j]]=[shuffled[j],shuffled[i]]}
+function step(d){const order=S.shuffle?shuffled:T;play(order[(order.indexOf(T[S.cur])+d+order.length)%order.length].i)}
 function lcd(l,t,w,h,draw,label){const c=put(cv(w,h),l,t);c.setAttribute('role','img');live.push(()=>{const x=c.x;x.clearRect(0,0,w,h);glass(x,w,h);draw(x,w,h);x.restore();c.setAttribute('aria-label',label?label():T[S.cur].title+', '+T[S.cur].artist)})}
 function art(tr,s){const c=cv(s,s),n=s*2,o=document.createElement('canvas');o.width=o.height=n;const x=o.getContext('2d'),im=x.createImageData(n,n);field(im,n,n,tr.i*7.3+tr.title.length,1.9,.15);x.putImageData(im,0,0);c.x.imageSmoothingQuality='high';c.x.drawImage(o,0,0,s,s);return c}
 let LUT
@@ -311,8 +315,7 @@ for(const c in COLORS){const[n,h,k]=COLORS[c],b=btn('',`<i style="background:okl
 addEventListener('resize',fit);addEventListener('hashchange',()=>{const m=location.hash.slice(1);if(m!==S.mode&&['library','compact','stage'].includes(m))go(m)})
 addEventListener('keydown',e=>{if(e.target.matches('input')||e.metaKey||e.ctrlKey)return;if(e.code==='Space'&&!e.target.closest('button')){e.preventDefault();S.play=!S.play;refresh()}if(e.shiftKey&&e.code==='Digit1')go('library');if(e.shiftKey&&e.code==='Digit2')go('compact');if(e.shiftKey&&e.code==='Digit3')go('stage')})
 let last=0
-function tick(now){const dt=Math.min(.05,(now-last)/1000);last=now;if(document.hidden){requestAnimationFrame(tick);return}lvl+=((S.play?1:.0)-lvl)*.08;if(S.play){clock+=dt;S.pos+=dt;if(S.pos>=T[S.cur].sec)S.repeat?play(S.cur):step(1);upd0()}else clock+=dt*.12;live.forEach(f=>f());requestAnimationFrame(tick)}
-let lastSec=-1;function upd0(){const s=Math.floor(S.pos*2);if(s!==lastSec){lastSec=s;const e=win.querySelector('[aria-label=Seek]');if(e){const k=S.pos/T[S.cur].sec*100+'%';e.children[0].style.width=k;e.children[1].style.left=k}}}
+function tick(now){const dt=Math.min(.05,(now-last)/1000);last=now;if(document.hidden){requestAnimationFrame(tick);return}lvl+=((S.play?1:.0)-lvl)*.08;if(S.play){clock+=dt;S.pos+=dt;if(S.pos>=T[S.cur].sec)S.repeat?play(S.cur):step(1)}else clock+=dt*.12;live.forEach(f=>f());requestAnimationFrame(tick)}
 if(!['library','compact','stage'].includes(S.mode))S.mode='library'
 document.fonts.load('11px "Departure Mono"').finally(()=>{go(S.mode);window.ready=true;if(!still)requestAnimationFrame(tick)})
 </script></body></html>

@@ -11,7 +11,7 @@ fn capture(dir: str, out: str, temp: str, crew: Crew) -> Report needs { Hosts } 
     let ids: Vec<player.TrackId> = []
     for t in d.face.app.player.library.tracks { ids.push(t.id) }
     r.note("scan", scanned && ids.len() == 24, "${ids.len()} tracks")
-    if ids.len() < 12 { d.close(); return r }
+    if !scanned || ids.len() != 24 { d.close(); return r }
     for i in 0..ids.len() { d.say(.Rate { tracks: [ids[i]], stars: (i * 7 % 6).to_u8() }) }
     d.say(.NewList { name: "Late Shift", tracks: [ids[1], ids[6], ids[9], ids[14]] })
     d.say(.NewList { name: "Slow Mornings", tracks: [ids[2], ids[3], ids[17]] })

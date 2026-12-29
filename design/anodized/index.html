@@ -368,7 +368,7 @@ function bake(){
   const s=document.createElement('canvas');s.width=1180;s.height=1;const y=s.getContext('2d'),sm=y.createImageData(1180,1)
   for(let i=0;i<1180;i++){const u=i/1180,g=.62*Math.exp(-(((u-.41)/.16)**2))+.34*Math.exp(-(((u-.8)/.09)**2))-.1*Math.exp(-(((u-.64)/.09)**2))-.22*Math.exp(-((u/.1)**2))-.24*Math.exp(-(((1-u)/.08)**2)),k=g>0?255:40;sm.data.set([k,k?k:0,k,Math.abs(g)*(g>0?165:110)],i*4)}
   y.putImageData(sm,0,0);document.documentElement.style.setProperty('--sheen',`url(${s.toDataURL()})`)
-  const d=$('.disc'),q=size(d,62,62),n=62*DPR,di=q.createImageData(n,n),rings=Array.from({length:n},()=>(r()-.5)*9)
+  const d=$('.disc'),q=size(d,62,62),n=d.width,di=q.createImageData(n,n),rings=Array.from({length:n},()=>(r()-.5)*9)
   for(let j=0;j<n;j++)for(let i=0;i<n;i++){const a=(i+.5)/n*2-1,b=(j+.5)/n*2-1,R=Math.hypot(a,b),an=Math.atan2(a,-b),o=(j*n+i)*4
     let L=196+34*Math.pow(Math.abs(Math.cos(an)),6)*(b<0?1.2:.8)-16*Math.pow(Math.abs(Math.sin(an)),4)+rings[R*n/2|0]*Math.min(1,R*2)
     if(R>.93)L-=b*48
@@ -498,7 +498,8 @@ const toggle=()=>{S.on=!S.on;playUI()}
 function step(d){const q=S.scene==='compact'?T.slice(0,8):S.view.length?S.view:T,i=q.findIndex(t=>t.i===S.cur)
   if(d<0&&S.pos>3){S.pos=0;drawTime(true);S.dirty=true;return}
   if(S.shuffle){const o=q.filter(t=>t.i!==S.cur);if(o.length)return setTrack(o[Math.random()*o.length|0].i,S.on)}
-  setTrack(q[(i+d+q.length)%q.length].i,S.on)}
+  const at=i<0&&d<0?0:i
+  setTrack(q[(at+d+q.length)%q.length].i,S.on)}
 
 function drawVol(){const x=size($('#volume canvas'),176,36),n=Math.round(S.vol*16),disc=(cx,cy,r,c)=>{x.fillStyle=c;x.beginPath();x.arc(cx,cy,r,0,7);x.fill()}
   for(let i=0;i<16;i++){const r=1.6+i*.2,cx=5.5+i*11,cy=18,on=i<n;disc(cx,cy+1,r+.4,'rgba(255,255,255,.95)');disc(cx,cy-.4,r+.3,'#3A2A1F')
@@ -528,11 +529,14 @@ function cols(){$('#cols').innerHTML=COLS.map(([k,l,c])=>k?`<button data-k="${k}
 function rows(){
   const q=S.q.toLowerCase();let v=base().filter(t=>FIELDS.every(f=>!S.pick[f]||t[f]===S.pick[f])&&(!q||`${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(q)))
   if(S.sort)v=[...v].sort((a,b)=>S.dir*(typeof a[S.sort]==='number'?a[S.sort]-b[S.sort]:a[S.sort].localeCompare(b[S.sort])))
+  if(!v.some(t=>t.i===S.sel))S.sel=v[0]?.i
   S.view=v;const tot=v.reduce((a,t)=>a+t.len,0),h=Math.floor(tot/3600),m=Math.round(tot%3600/60)
   $('#h-name').textContent=SF[S.src][0];$('#h-info').textContent=`${v.length} ${v.length===1?'track':'tracks'}, ${h?h+' hr ':''}${m} min`
   const el=$('#rows')
   el.innerHTML=v.length?v.map(t=>opt('r'+t.i,t.i===S.sel,`<span class="mk">${t.i===S.cur?'<canvas class="bars"></canvas>':''}</span><span>${esc(t.title)}</span><span>${t.artist}</span><span class="${t.bare?'dim':''}">${t.album}</span><span class="dim">${t.kind}</span><span class="num">${fmt(t.len)}</span><span class="pits" aria-label="${t.rating} of 5">${[1,2,3,4,5].map(n=>`<i class="${n<=t.rating?'f':''}" data-n="${n}"></i>`).join('')}</span><span class="num">${t.plays||''}</span>`,'row tr'+(t.i===S.cur?' now':''))).join(''):`<div id="empty">${S.q?`Nothing here matches “${esc(S.q)}”.`:'This playlist is empty.'}</div>`
-  el.setAttribute('aria-activedescendant','r'+S.sel);$('#cols').style.paddingRight=el.offsetWidth-el.clientWidth+'px';S.dirty=true}
+  if(v.length)el.setAttribute('aria-activedescendant','r'+S.sel)
+  else el.removeAttribute('aria-activedescendant')
+  $('#cols').style.paddingRight=el.offsetWidth-el.clientWidth+'px';S.dirty=true}
 function plist(){const v=T.slice(0,8);$('#pl-info').textContent=`${v.length} tracks, ${fmt(v.reduce((a,t)=>a+t.len,0))}`
   const el=$('#plist .scroll');el.innerHTML=v.map((t,i)=>opt('p'+i,i===S.psel,`<span class="n">${i===S.cur?'<canvas class="bars"></canvas>':i+1}</span><span>${esc(t.title)}</span><span class="d">${fmt(t.len)}</span>`,'pr'+(i===S.cur?' now':''))).join('');el.setAttribute('aria-activedescendant','p'+S.psel);S.dirty=true}
 const mark=(root,id)=>{for(const o of $$('[role=option]',root))o.setAttribute('aria-selected',o.id===id);root.setAttribute('aria-activedescendant',id);const o=document.getElementById(id);if(o)o.scrollIntoView({block:'nearest'});S.dirty=true}
@@ -574,7 +578,7 @@ function build(){
   $$('.fader').forEach((f,i)=>{drag(f,(_,y)=>gain(i,(52-y)/45*12,true));keys(f,d=>gain(i,S.gains[i]+d*.5,true));f.ondblclick=()=>gain(i,0,true)})
   $('#cols').onclick=e=>{const b=e.target.closest('[data-k]');if(!b)return;const k=b.dataset.k;if(S.sort===k)S.dir=-S.dir;else{S.sort=k;S.dir=1}cols();rows();$(`#cols [data-k=${k}]`).focus()}
   const R=$('#rows')
-  R.addEventListener('pointerdown',e=>{const o=e.target.closest('.tr');if(!o)return;const n=e.target.dataset.n,i=+o.id.slice(1);S.sel=i;if(n){T[i].rating=T[i].rating===+n?0:+n;const y=R.scrollTop;rows();R.scrollTop=y}else mark(R,o.id)})
+  R.addEventListener('pointerdown',e=>{const o=e.target.closest('.tr');if(!o)return;const n=e.target.dataset.n,i=+o.id.slice(1);S.sel=i;if(n){T[i].rating=T[i].rating===+n?0:+n;const y=R.scrollTop;sources();browser();rows();R.scrollTop=y}else mark(R,o.id)})
   R.ondblclick=e=>{const o=e.target.closest('.tr');if(o&&!e.target.dataset.n)playRow(+o.id.slice(1))}
   const playRow=i=>{const y=R.scrollTop;setTrack(i);R.scrollTop=y}
   nav(R,d=>{const v=S.view;if(!v.length)return;S.sel=v[clamp(v.findIndex(t=>t.i===S.sel)+d,0,v.length-1)].i;mark(R,'r'+S.sel)},()=>S.view.some(t=>t.i===S.sel)&&playRow(S.sel))

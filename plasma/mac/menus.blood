@@ -1,7 +1,7 @@
 namespace mac
 
 @derive(Copy, Eq)
-struct NowPlaying { track: player.TrackId, state: player.Transport, duration_ms: u64, at_ms: u64, at_ns: u64 }
+struct NowPlaying { track: player.TrackId, revision: u64 = 0, state: player.Transport, duration_ms: u64, at_ms: u64, at_ns: u64 }
 
 priv fn bit(on: bool, at: u64) -> u64 { if on { 1u64 << at } else { 0 } }
 
@@ -104,7 +104,7 @@ fn Desk.tell_mac(mut d: Desk) needs { Hosts } {
         Shell.menu(bits)
     }
     let next: Option<NowPlaying> = if m.queue.current is .Some(item) {
-        Option<NowPlaying>.Some(NowPlaying { track: item.track, state: m.transport, duration_ms: m.duration_ms, at_ms: m.position_ms, at_ns: d.now_ns })
+        Option<NowPlaying>.Some(NowPlaying { track: item.track, revision: m.live.metadata_revision, state: m.transport, duration_ms: m.duration_ms, at_ms: m.position_ms, at_ns: d.now_ns })
     } else { .None }
     if !changed(d.playing, next) { return }
     d.playing = next
@@ -119,7 +119,7 @@ fn Desk.tell_mac(mut d: Desk) needs { Hosts } {
 fn changed(old: Option<NowPlaying>, next: Option<NowPlaying>) -> bool {
     let .Some(a) = old else { return next.is_some() }
     let .Some(b) = next else { return true }
-    if a.track != b.track || a.state != b.state || a.duration_ms != b.duration_ms { return true }
+    if a.track != b.track || a.revision != b.revision || a.state != b.state || a.duration_ms != b.duration_ms { return true }
     let want = if a.state is .Playing { a.at_ms + (b.at_ns - a.at_ns) / 1000000 } else { a.at_ms }
     let gap = if want > b.at_ms { want - b.at_ms } else { b.at_ms - want }
     gap > 1500

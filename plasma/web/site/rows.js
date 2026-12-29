@@ -3,7 +3,7 @@ import { EV } from './abi.js'
 const node = id => BigInt(id).toString(16).padStart(16, '0')
 
 function set(element, name, value) {
-  if (element.getAttribute(name) !== value) element.setAttribute(name, value)
+  if (element.getAttribute(name) !== String(value)) element.setAttribute(name, value)
 }
 
 export function rows({ wasm, handle, json, send }) {

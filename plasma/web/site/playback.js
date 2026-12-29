@@ -4,7 +4,7 @@ export function playback({ resolve, notify, warning, video }) {
   let epoch = 0, queued = 0, current, deferred, level = 1, playing = false, at = 0
   const emit = event => {
     if (event.type === 'Ended' && deferred) {
-      event = deferred
+      event = { ...deferred, type: 'RepeatFailed' }
       deferred = null
     }
     if (event.type === 'Advanced') current = event.track

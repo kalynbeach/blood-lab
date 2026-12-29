@@ -4,10 +4,14 @@ const IDLE: f64 = 2.5
 const READING: f64 = 6.0
 
 fn send(mut a: App, move msg: player.Msg, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg>) {
+    if a.player.queue.current.is_none() && msg is .Toggle | .Play | .Restart {
+        msg = player.press_play(a.player, a.source, a.rows, first_picked(a))
+    }
     let effect = reach(a, msg)
     let was = mode(a)
     let plays = a.player.live.play_tallies
     let skips = a.player.live.skip_tallies
+    let dates = a.player.live.date_revision
     player.on(mut a.player, move msg, mut out)
     a.lit.toward(a.now, if a.player.transport is .Playing { 1.0 } else { 0.0 }, 4.3, a.reduced)
     if mode(a) != was {
@@ -20,6 +24,7 @@ fn send(mut a: App, move msg: player.Msg, mut out: Vec<player.Cmd>, mut cmds: ui
         if (played && skipped) || !(effect is .None | .Advance) { effect = .Library }
         else { effect = if played { .Played } else { .Skipped } }
     }
+    if dates != a.player.live.date_revision { effect = .Library }
     match effect {
         .None => ()
         .Rows => refresh(mut a)
@@ -35,7 +40,7 @@ priv fn reach(a: App, msg: player.Msg) -> Reach {
     match msg {
         .Edit { .. } | .Remove(_) | .NewList { .. } | .NewSmart { .. } | .EditSmart { .. } | .Delete(_) | .Rename { .. }
         | .AddTo { .. } | .RemoveFrom { .. } | .MoveIn { .. } | .Unrepeat(_) => .Library
-        .Host(.Scanned { .. }) | .Host(.ScanDone { .. }) | .Host(.Failed { .. }) => .Library
+        .Host(.Scanned { .. }) | .Host(.ScanDone { .. }) | .Host(.Failed { .. }) | .Host(.RepeatFailed { .. }) => .Library
         .Rate { .. } => .Rating
         .Host(.Advanced { .. }) | .Host(.Ended { .. }) => .Advance
         .Settings(s) => if s.sort == a.player.settings.sort { .None } else { .Rows }
@@ -145,12 +150,7 @@ fn edit_search(mut a: App, move text: str) {
 
 priv fn settle_listing(mut a: App) {
     a.basis = player.search_basis(a.player, a.source, a.filter)
-    a.picked.anchor = 0
-    if a.picked.count > 0 {
-        for i in 0..a.picked.marks.len() {
-            if a.picked.marks[i] { a.picked.anchor = i; break }
-        }
-    }
+    a.picked.anchor = first_picked(a) ?? 0
     if !(a.picked.marks.get_cloned(a.picked.cursor) ?? false) { a.picked.cursor = a.picked.anchor }
     settle_scroll(mut a)
 }
@@ -189,6 +189,12 @@ priv fn apply_listing(mut a: App, move listing: player.Listing) {
 
 priv fn row_key(item: player.Item) -> u64 {
     match item.entry { .Some(e) => e.raw * 2 + 1, .None => item.track.raw * 2 }
+}
+
+priv fn first_picked(a: App) -> Option<u64> {
+    if a.picked.count == 0 { return .None }
+    for i in 0..a.picked.marks.len() { if a.picked.marks[i] { return .Some(i) } }
+    .None
 }
 
 fn picks(a: App) -> Vec<u64> {
@@ -243,8 +249,8 @@ fn pick_toggle(mut a: App, i: u64) {
     let on = !a.picked.marks[i]
     a.picked.marks[i] = on
     if on { a.picked.count += 1 } else { a.picked.count -= 1 }
-    a.picked.anchor = i
-    a.picked.cursor = i
+    a.picked.anchor = if on { i } else { first_picked(a) ?? 0 }
+    a.picked.cursor = a.picked.anchor
 }
 
 fn pane_rect(l: Layout, pane: Pane) -> Option<light.Rect> {
@@ -622,6 +628,10 @@ fn slide_by(mut a: App, which: Slide, steps: f32, mut out: Vec<player.Cmd>, mut 
 }
 
 fn enabled(a: App, act: Act) -> bool {
+    if mode(a) == .Compact {
+        if act == .Equalizer { return compact_eq_fits(a) }
+        if act == .Queue { return compact_list_fits(a) }
+    }
     match act {
         .Previous | .Next | .Stop => a.player.queue.current.is_some()
         .Play => a.player.queue.current.is_some() || !empty(a)
@@ -639,11 +649,7 @@ fn perform(mut a: App, act: Act, mut out: Vec<player.Cmd>, mut cmds: ui.Cmds<Msg
         .Shuffle => send(mut a, .Shuffle, mut out, mut cmds)
         .Repeat => send(mut a, .Repeat, mut out, mut cmds)
         .Mute => send(mut a, .Mute, mut out, mut cmds)
-        .Play => {
-            let chosen: Option<u64> = if a.picked.count > 0 { .Some(a.picked.cursor) } else { .None }
-            let msg = if a.player.queue.current.is_none() { player.press_play(a.player, a.source, a.rows, chosen) } else { player.Msg.Toggle }
-            send(mut a, move msg, mut out, mut cmds)
-        }
+        .Play => send(mut a, .Toggle, mut out, mut cmds)
         .Browser | .Equalizer | .Queue => {
             let s = a.player.settings.clone()
             match (s.mode, act) {

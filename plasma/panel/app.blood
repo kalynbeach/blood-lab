@@ -269,10 +269,10 @@ fn narrowed(a: App) -> bool {
 
 fn equalizer_open(a: App) -> bool {
     let s = a.player.settings
-    match s.mode { .Library => s.library_eq, .Compact => s.compact_eq, .Stage => s.stage_eq }
+    match s.mode { .Library => s.library_eq, .Compact => s.compact_eq && compact_eq_fits(a), .Stage => s.stage_eq }
 }
 
 fn queue_open(a: App) -> bool {
     let s = a.player.settings
-    match s.mode { .Library => s.library_queue, .Compact => s.compact_list, .Stage => s.stage_queue }
+    match s.mode { .Library => s.library_queue, .Compact => s.compact_list && compact_list_fits(a), .Stage => s.stage_queue }
 }

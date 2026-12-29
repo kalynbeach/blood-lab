@@ -115,7 +115,7 @@ vec3 w_beam(vec2 p,vec3 col){
   if(SEEK.z<1.)return col;float e=1./DPR;float x=clamp(p.x,SEEK.x,SEEK.x+SEEK.z);float h=SEEK.x+SEEK.z*SEEK.w;vec2 u=p-vec2(x,SEEK.y);float d=length(u);
   float on=1.-smoothstep(h-.5,h+.5,p.x);
   col=mix(col,mix(vec3(.52,.57,.67),vec3(.17,.20,.27),max(DARK,BED)),(1.-smoothstep(.3,e+.3,d))*(1.-on));
-  vec3 hot=mix(INK,vec3(1.),.55);float fade=.35+.65*smoothstep(SEEK.x,h,p.x);
+  vec3 hot=mix(INK,vec3(1.),.55);float fade=.35+.65*smoothstep(SEEK.x,max(h,SEEK.x+.01),p.x);
   float gl=max(DARK,BED);
   col+=INK*on*gl*(exp(-d*.9)*.55+exp(-d*.22)*.16)*fade;
   col=mix(col,mix(INK*.78,hot,gl),(1.-smoothstep(1.,1.+e,d))*on);

@@ -6,6 +6,7 @@ const GESTURES = ["pointerdown", "pointerup", "touchend", "keydown", "click"]
 
 export class Speaker {
   #wire
+  #failed
   #pinned
   #context = null
   #wanted = false
@@ -13,8 +14,9 @@ export class Speaker {
   #watch = 0
   #clock = -1
 
-  constructor(wire, { pinned }) {
+  constructor(wire, { pinned, failed }) {
     this.#wire = wire
+    this.#failed = failed
     this.#pinned = pinned
     for (const type of GESTURES) addEventListener(type, () => this.#open(), { capture: true, passive: true })
     document.addEventListener("visibilitychange", () => { if (!document.hidden) this.#wake() })
@@ -51,7 +53,13 @@ export class Speaker {
     context.onstatechange = () => { if (context === this.#context) this.#wake() }
     context.resume().catch(() => {})
     if (!this.#wanted) this.want(false)
-    this.#wire(context, () => { if (context === this.#context) this.#revive() })
+    this.#wire(context, () => { if (context === this.#context) this.#revive() }).catch(error => {
+      if (context !== this.#context) return
+      this.#context = null
+      context.close().catch(() => {})
+      this.want(false)
+      this.#failed(error)
+    })
   }
 
   #check() {

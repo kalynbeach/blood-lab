@@ -27,8 +27,61 @@ priv fn text_matches(text: str, op: TextOp, value: str) -> bool {
     }
 }
 
+priv fn track_date(t: Track, field: DateField) -> u64 {
+    match field { .Added => t.added_ms, .Played => t.played_ms, .Skipped => t.skipped_ms }
+}
+
+priv fn last_day(date: u64, days: u64) -> u64 { date.saturating_add(days.saturating_mul(86400000)) }
+
 priv fn recent(date: u64, now: u64, days: u64) -> bool {
-    date <= now && now - date <= days.saturating_mul(86400000)
+    date <= now && now <= last_day(date, days)
+}
+
+priv fn dates_through(lists: Vec<Playlist>, tracks: [Track], now: u64) -> u64 {
+    let through = std.u64.MAX
+    for list in lists {
+        let .Smart(s) = list.body else { continue }
+        if !s.live { continue }
+        for rule in s.rules {
+            let .Date { field, op } = rule else { continue }
+            let days = match op {
+                .InLastDays(n) => n
+                .NotInLastDays(n) => n
+                _ => continue
+            }
+            for t in tracks {
+                let date = track_date(t, field)
+                if date == 0 && field != .Added { continue }
+                let end = if date > now { date - 1 } else { last_day(date, days) }
+                if end >= now { through = std.num.min(through, end) }
+            }
+        }
+    }
+    through
+}
+
+fn dates_changed(mut m: Model, first: u64, count: u64) {
+    let .Some(through) = m.live.dates_through else { return }
+    let end = dates_through(m.library.lists, m.library.tracks[first..first + count], m.now_ms)
+    m.live.dates_through = .Some(std.num.min(through, end))
+}
+
+fn clock(mut m: Model, now: u64) -> bool {
+    let before = m.now_ms
+    if before == now { return false }
+    m.now_ms = now
+    let through = if now < before {
+        dates_through(m.library.lists, m.library.tracks, now)
+    } else {
+        m.live.dates_through ?? dates_through(m.library.lists, m.library.tracks, before)
+    }
+    if std.num.max(before, now) <= through {
+        m.live.dates_through = .Some(through)
+        return false
+    }
+    m.live.dates_through = .None
+    m.live.date_revision += 1
+    refresh_source(mut m)
 }
 
 priv fn matches_rule(t: Track, rule: Rule, now: u64, members: Map<ListId, Set<TrackId>>) -> bool {
@@ -57,11 +110,7 @@ priv fn matches_rule(t: Track, rule: Rule, now: u64, members: Map<ListId, Set<Tr
             }
         }
         .Date { field, op } => {
-            let date = match field {
-                .Added => t.added_ms
-                .Played => t.played_ms
-                .Skipped => t.skipped_ms
-            }
+            let date = track_date(t, field)
             let never = date == 0 && field != .Added
             match op {
                 .InLastDays(n) => !never && recent(date, now, n)
@@ -266,9 +315,19 @@ priv fn memberships(m: Model, s: Smart) -> Option<Map<ListId, Set<TrackId>>> {
     .Some(members)
 }
 
+priv fn seed_smart(mut s: Smart, next: u64) {
+    if s.seed == 0 { s.seed = next }
+}
+
+pub fn matching_preview(m: Model, move s: Smart, creating: bool) -> u64 {
+    s.live = true
+    seed_smart(mut s, if creating { m.library.next + 1 } else { m.library.next })
+    matching(m, s)
+}
+
 fn smart_body(m: Model, move s: Smart) -> Body {
     s.frozen.clear()
-    if s.seed == 0 { s.seed = m.library.next }
+    seed_smart(mut s, m.library.next)
     if !s.live {
         s.live = true
         let matches = smart_rows(m, s)

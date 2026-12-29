@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serve } from './serve.ts'
@@ -163,6 +163,14 @@ function instrument(film) {
   }
   FileSystemDirectoryHandle.prototype.queryPermission = async () => sessionStorage.ask ? 'prompt' : 'granted'
   FileSystemDirectoryHandle.prototype.requestPermission = async () => { sessionStorage.removeItem('ask'); return 'granted' }
+  if (location.search === '?read-error') {
+    const getAll = IDBObjectStore.prototype.getAll
+    IDBObjectStore.prototype.getAll = function (...args) {
+      const request = getAll.apply(this, args)
+      if (this.name === 'library') this.transaction.abort()
+      return request
+    }
+  }
   window.library = async change => {
     const db = await new Promise(resolve => { indexedDB.open('plasma').onsuccess = e => resolve(e.target.result) })
     const tx = db.transaction('library', 'readwrite')
@@ -337,7 +345,7 @@ try {
     assert.equal(await run('rows("Tracks").filter(row => /^Take,/.test(row.ariaLabel)).length'), 3, 'one row for each different file')
     await click(400, 351)
     await key('a', 'KeyA', 2)
-    await until('rows("Tracks").every(row => row.ariaSelected === "true")')
+    await until('rows("Tracks").length === 5 && rows("Tracks").every(row => row.ariaSelected === "true")')
     await click(400, 600)
     await until('rows("Tracks").length === 5 && rows("Tracks").every(row => row.ariaSelected === "false")')
     const list = (await call('Accessibility.getFullAXTree')).nodes.filter(n => !n.ignored)
@@ -400,7 +408,7 @@ try {
     await mode(2)
     await until('events.some(e => e.type === "SaveFailed")')
     await run('IDBObjectStore.prototype.add = originalAdd; document.querySelector("#error button").click()')
-    await until('events.some(e => e.type === "Saved")')
+    await until('events.findLastIndex(e => e.type === "Saved") > events.findLastIndex(e => e.type === "SaveFailed")')
     await run('library((store, versions) => store.add("other", [versions.at(-1) + 1, 0]))')
     await run(`IDBObjectStore.prototype.add = function (...args) {
       const request = originalAdd.apply(this, args)
@@ -415,6 +423,15 @@ try {
     await until('document.querySelector("#error").textContent.includes("another tab")')
     await run('library((store, versions) => { store.get([versions.at(-1), 0]).onsuccess = e => { window.newest = e.target.result } })')
     assert.equal(await run('newest'), 'other', 'a stale tab that closes keeps the newer library')
+    await visit(isolated.url.href + '?read-error')
+    await until('document.querySelector("#error").textContent.includes("storage is unavailable")')
+    await mode(2)
+    await run('dispatchEvent(new Event("pagehide"))')
+    await run(`library((store, versions) => {
+      store.get([versions.at(-1), 0]).onsuccess = e => window.newest = e.target.result
+      store.get('damaged-' + versions.at(-1)).onsuccess = e => window.archived = e.target.result
+    })`)
+    assert(await run('newest === "other" && archived === undefined'))
     await run('library((store, versions) => store.put("broken", [window.broken = versions.at(-1), 0]))')
     const broken = await run('broken')
     await visit(isolated.url.href + '?corrupt')
@@ -434,12 +451,38 @@ try {
     assert.deepEqual(imported, names.map((name, i) => [name, name.endsWith('.mp4') ? videoFacts.duration : Math.round((i + 1) * 1000 / 64)]), 'mixed files keep drop order and their own facts around an unreadable one')
     const seen = await run('events.filter(e => e.type === "Batch").map(e => e.seen)')
     assert.deepEqual([seen[0], seen.at(-1)], [1, 66])
-    console.info('Saved reload, reconnect, quota failure and retry, stale writer refused while closing, damaged copy retained, older copy opened')
+    const music = join(profile, 'music'), locked = join(music, 'Locked')
+    for (const name of ['Alpha', 'Zulu']) await Bun.write(join(music, name, 'Red Signal.mp4'), film)
+    await mkdir(locked)
+    await chmod(locked, 0)
+    try {
+      await run('events.length = 0')
+      const data = { items: [], files: [music], dragOperationsMask: 1 }
+      for (const type of ['dragEnter', 'dragOver', 'drop']) await call('Input.dispatchDragEvent', { type, x: 400, y: 351, data })
+      await until('events.some(e => e.type === "Done" || e.type === "Cancel")')
+    } finally {
+      await chmod(locked, 0o700)
+    }
+    assert.equal(await run('events.find(e => e.type === "Done")?.unread'), 1, 'a locked subfolder counts as unread')
+    assert.deepEqual(await run('events.flatMap(e => e.files?.map(f => f.path) ?? []).sort()'), ['Alpha/Red Signal.mp4', 'Zulu/Red Signal.mp4'], 'the folders beside a locked one')
+    console.info('Saved reload, reconnect, quota failure and retry, stale writer refused while closing, damaged copy retained, older copy opened, locked subfolder skipped')
   }
   await call('Network.emulateNetworkConditions', {offline:false, latency:0, downloadThroughput:-1, uploadThroughput:-1})
   await visit(plain.url.href + '?still')
   assert.equal(await run('crossOriginIsolated || !!navigator.gpu'), false)
   if (!basic) {
+    await run(`(async () => {
+      const root = await navigator.storage.getDirectory()
+      const gone = await root.getDirectoryHandle('removed', { create: true })
+      await root.removeEntry('removed')
+      window.pick = showDirectoryPicker
+      window.showDirectoryPicker = async () => gone
+      btn(/choose.*folder/i).click()
+    })()`)
+    await until('events.some(e => e.type === "Cancel")')
+    assert(!await run('events.some(e => e.type === "Done")'))
+    await run('window.showDirectoryPicker = pick')
+    assert(await run('Math.abs(document.querySelector("video").volume - 0.72) < 1e-6'))
     await plain.stop(true)
     assert(await run(`(async () => {
       const [name] = await caches.keys()

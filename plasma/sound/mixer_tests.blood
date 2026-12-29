@@ -85,6 +85,17 @@ test "look-ahead reaches across a block and a join without moving the peak" {
     assert out[2050] < out[4094] && out[4094] < 0.1
 }
 
+test "limiter marks follow the samples through the attack across a block" {
+    let m = Mixer.new()
+    let pcm = Vec.filled(4096, 0.25f32)
+    pcm[2048] = 16.0
+    assert m.feed(.Now, pcm) == 2048
+    let meter = Vec.zeroed_u8(2048)
+    let report = m.render_metered(mut pcm.view_of_mut(), mut meter.view_of_mut())
+    assert report.limited && report.frames == 2048
+    for i in 0..meter.len() { assert (meter[i] != 0) == (i >= 977) }
+}
+
 test "a preset change retains filter history and both bypass paths settle to the input" {
     let m = Mixer.new()
     let source = Vec.filled(8192, 0.0f32)

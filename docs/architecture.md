@@ -39,7 +39,7 @@ The host runs one producer: a Blood thread on macOS, a Worker on the web. Both w
 - `Mixer.render` fills a block and says where the next track took over. With a fade, that is where the overlap starts. The host turns that produced frame into `Advanced` when the listener reaches it, never when it is produced.
 - `Ended` means the last frame was heard and nothing was cued.
 - `Advanced` names the incoming track.
-- `Failed` for a cued track arrives as soon as the host knows, while the current track plays on. The reducer cues another, so playback stays gapless. When the bad cue is the current track itself, the host holds the event until that track ends.
+- `Failed` for a cued track arrives as soon as the host knows, while the current track plays on. The reducer cues another, so playback stays gapless. When the bad cue is the current track itself, the host sends `RepeatFailed` after the current track finishes naturally. A decoder failure on the current pass remains `Failed` and never earns completion credit.
 - `heard_ms` counts played time since the track loaded. Seeking does not add to it.
 - Every event about a track names the track. The reducer ignores an event for a track that is no longer current.
 - Volume and mute are applied after the ring, at the output, with a short ramp. They must not wait behind buffered audio.

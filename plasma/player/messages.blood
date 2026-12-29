@@ -75,6 +75,7 @@ pub enum Event {
     Advanced { track: TrackId }
     Ended { track: TrackId }
     Failed { track: TrackId, fault: Fault }
+    RepeatFailed { track: TrackId, fault: Fault }
     RootOpened(Root)
     RootAccess { root: RootId, access: Access }
     Scanning { root: RootId, seen: u64, folder: str }

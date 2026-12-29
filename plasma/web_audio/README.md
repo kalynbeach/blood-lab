@@ -11,7 +11,7 @@ audio.load({ track, file, at, play })
 audio.cue({ track, file, fade })
 ```
 
-`openAudio` returns at once and queues commands until its Worker is ready. The other commands are `play`, `pause`, `halt`, `seek(ms)`, `volume(0..1)`, `equalize({ on, preamp, bands, limiter })` and `copyHeard(out)`. `cue(null)` clears the cue. `limiting` is true while the sound being heard was held down by the limiter within the last tenth of a second. `emit` receives `Loaded`, `Position`, `Advanced`, `Ended` and `Failed` as `plasma/web/events.blood` declares them. `docs/architecture.md` says when each is sent.
+`openAudio` returns at once and queues commands until its Worker is ready. The other commands are `play`, `pause`, `halt`, `seek(ms)`, `volume(0..1)`, `equalize({ on, preamp, bands, limiter })` and `copyHeard(out)`. `cue(null)` clears the cue. `limiting` is true while the sound being heard was held down by the limiter within the last tenth of a second. `emit` receives `Loaded`, `Position`, `Advanced`, `Ended`, `RepeatFailed` and `Failed` as `plasma/web/events.blood` declares them. `docs/architecture.md` says when each is sent.
 
 The page owns the `<video>` element and its clock. `playVideo` and `pauseVideo` send its sound through the same equalizer, limiter and volume.
 

@@ -64,6 +64,10 @@ int32_t plasma_light_draw(const void *frame, size_t frameSize, const void *param
         [blit endEncoding];
         [command commit];
         [command waitUntilCompleted];
+        if (command.status != MTLCommandBufferStatusCompleted || !read.contents) {
+            fprintf(stderr, "Metal readback failed: %s\n", command.error.localizedDescription.UTF8String ?: "missing pixels");
+            return 0;
+        }
         memcpy(pixels, read.contents, pixelSize);
         return 1;
     }
