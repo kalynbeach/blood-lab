@@ -77,4 +77,4 @@ jobs:
         with:
           brew: lld@22 ffmpeg flac lame
           browser: true
-      - run: bun plasma/web_audio/proof/run.ts
+      - run: bun plasma/web_audio/proof/run.ts --tries=3

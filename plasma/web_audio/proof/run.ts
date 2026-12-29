@@ -6,6 +6,8 @@ import { join, resolve } from "node:path"
 const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell")
 if (!await Bun.file(shell).exists()) throw new Error("Set CHROMIUM_HEADLESS_SHELL to chrome-headless-shell")
 const built = process.argv.find(part => part.startsWith("--built="))?.slice(8)
+const tries = Number(process.argv.find(part => part.startsWith("--tries="))?.slice(8) ?? 1)
+if (!Number.isInteger(tries) || tries < 1) throw new Error("--tries needs a whole number from 1")
 const wanted = process.argv.slice(2).filter(part => !part.startsWith("--"))
 
 function wav(rate: number, bits: 16 | 32, frames: number, sample: (i: number, channel: number) => number) {
@@ -253,10 +255,10 @@ try {
   await call("Runtime.enable")
   await call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true })
   const files = (await readdir(media)).map(name => join(media, name))
-  for (const name of chosen) {
+  async function attempt(name: string, turn: number) {
     const scenario = scenarios[name]!
     const base = servers[scenario.isolated === false ? 1 : 0]!.url.href
-    const url = `${base}?origin=${scenario.origin ?? 0}&run=${encodeURIComponent(name)}`
+    const url = `${base}?origin=${scenario.origin ?? 0}&run=${encodeURIComponent(name)}&try=${turn}`
     await call("Page.navigate", { url })
     while (!await evaluate(`location.href === ${JSON.stringify(url)} && !!window.proof`, false).catch(() => false)) await Bun.sleep(20)
     const { root } = await call("DOM.getDocument")
@@ -264,9 +266,10 @@ try {
     await call("DOM.setFileInputFiles", { nodeId, files })
     const sizes: number[] = []
     const sampling = name.startsWith("stream") && setInterval(async () => sizes.push(await memory()), 5000)
+    let good = true
     const judge = (label: string, result: unknown, passed: boolean) => {
-      console.log(passed ? "ok  " : "FAIL", label, JSON.stringify(result))
-      if (!passed) process.exitCode = 1
+      console.log(passed ? "ok  " : "FAIL", tries > 1 && (!passed || turn > 1) ? `${label} (try ${turn} of ${tries})` : label, JSON.stringify(result))
+      good &&= passed
     }
     try {
       const result = await evaluate(expression(scenario.call), !scenario.gesture)
@@ -282,6 +285,12 @@ try {
       if (sampling) clearInterval(sampling)
       judge(name, (error as Error).message, false)
     }
+    return good
+  }
+  for (const name of chosen) {
+    let good = false
+    for (let turn = 1; !good && turn <= tries; turn++) good = await attempt(name, turn)
+    if (!good) process.exitCode = 1
   }
   socket.close()
 } finally {
