@@ -80,7 +80,7 @@ async function scan({ handle, entries, loose }) {
   }
   async function walk(directory, prefix) {
     for await (const [name, child] of directory.entries()) {
-      if (child.kind === 'directory') await walk(child, prefix + name + '/')
+      if (child.kind === 'directory') await walk(child, prefix + name + '/').catch(() => { unread++ })
       else await enqueue(prefix + name, child)
     }
   }

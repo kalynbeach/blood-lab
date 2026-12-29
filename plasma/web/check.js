@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serve } from './serve.ts'
@@ -451,7 +451,21 @@ try {
     assert.deepEqual(imported, names.map((name, i) => [name, name.endsWith('.mp4') ? videoFacts.duration : Math.round((i + 1) * 1000 / 64)]), 'mixed files keep drop order and their own facts around an unreadable one')
     const seen = await run('events.filter(e => e.type === "Batch").map(e => e.seen)')
     assert.deepEqual([seen[0], seen.at(-1)], [1, 66])
-    console.info('Saved reload, reconnect, quota failure and retry, stale writer refused while closing, damaged copy retained, older copy opened')
+    const music = join(profile, 'music'), locked = join(music, 'Locked')
+    for (const name of ['Alpha', 'Zulu']) await Bun.write(join(music, name, 'Red Signal.mp4'), film)
+    await mkdir(locked)
+    await chmod(locked, 0)
+    try {
+      await run('events.length = 0')
+      const data = { items: [], files: [music], dragOperationsMask: 1 }
+      for (const type of ['dragEnter', 'dragOver', 'drop']) await call('Input.dispatchDragEvent', { type, x: 400, y: 351, data })
+      await until('events.some(e => e.type === "Done" || e.type === "Cancel")')
+    } finally {
+      await chmod(locked, 0o700)
+    }
+    assert.equal(await run('events.find(e => e.type === "Done")?.unread'), 1, 'a locked subfolder counts as unread')
+    assert.deepEqual(await run('events.flatMap(e => e.files?.map(f => f.path) ?? []).sort()'), ['Alpha/Red Signal.mp4', 'Zulu/Red Signal.mp4'], 'the folders beside a locked one')
+    console.info('Saved reload, reconnect, quota failure and retry, stale writer refused while closing, damaged copy retained, older copy opened, locked subfolder skipped')
   }
   await call('Network.emulateNetworkConditions', {offline:false, latency:0, downloadThroughput:-1, uploadThroughput:-1})
   await visit(plain.url.href + '?still')
