@@ -3,21 +3,12 @@ namespace player
 @derive(Copy, Eq)
 enum Outcome { Stops, Loops, TakesQueued, StepsOn, Wraps, Finishes }
 
-@derive(Copy)
-struct TransitionRow {
-    end: bool
-    next: bool
-    stop_after: Option<bool>
-    repeat: Option<Repeat>
-    queued: Option<bool>
-    last: Option<bool>
-    outcome: Outcome
-}
+@derive(Copy, Eq)
+enum Forward { Next, Joined, Ended }
 
 @derive(Copy)
 struct Situation {
-    next: bool
-    joined: bool
+    action: Forward
     shuffle: bool
     stop_after: bool
     repeat: Repeat
@@ -25,32 +16,15 @@ struct Situation {
     last: bool
 }
 
-fn transition_table() -> Vec<TransitionRow> {
-    [
-        TransitionRow { end: true, next: false, stop_after: .Some(true), repeat: .None, queued: .None, last: .None, outcome: .Stops }
-        TransitionRow { end: true, next: false, stop_after: .Some(false), repeat: .Some(.One), queued: .None, last: .None, outcome: .Loops }
-        TransitionRow { end: false, next: true, stop_after: .None, repeat: .Some(.One), queued: .Some(true), last: .None, outcome: .TakesQueued }
-        TransitionRow { end: false, next: true, stop_after: .None, repeat: .Some(.One), queued: .Some(false), last: .Some(false), outcome: .StepsOn }
-        TransitionRow { end: false, next: true, stop_after: .None, repeat: .Some(.One), queued: .Some(false), last: .Some(true), outcome: .Wraps }
-        TransitionRow { end: true, next: true, stop_after: .Some(false), repeat: .Some(.Off), queued: .Some(true), last: .None, outcome: .TakesQueued }
-        TransitionRow { end: true, next: true, stop_after: .Some(false), repeat: .Some(.Off), queued: .Some(false), last: .Some(false), outcome: .StepsOn }
-        TransitionRow { end: true, next: true, stop_after: .Some(false), repeat: .Some(.Off), queued: .Some(false), last: .Some(true), outcome: .Finishes }
-        TransitionRow { end: true, next: true, stop_after: .Some(false), repeat: .Some(.All), queued: .Some(true), last: .None, outcome: .TakesQueued }
-        TransitionRow { end: true, next: true, stop_after: .Some(false), repeat: .Some(.All), queued: .Some(false), last: .Some(false), outcome: .StepsOn }
-        TransitionRow { end: true, next: true, stop_after: .Some(false), repeat: .Some(.All), queued: .Some(false), last: .Some(true), outcome: .Wraps }
-    ]
-}
-
-fn row_applies(r: TransitionRow, s: Situation) -> bool {
-    let armed = s.stop_after && !s.next
-    let trigger = if s.next { r.next } else { r.end }
-    trigger && (r.stop_after ?? armed) == armed && (r.repeat ?? s.repeat) == s.repeat && (r.queued ?? s.queued) == s.queued && (r.last ?? s.last) == s.last
-}
-
 fn walk_transition(s: Situation) needs { std.test.Asserts } {
-    let found = transition_table().filter { r => row_applies(r, s) }
-    assert found.len() == 1
-    let want = found[0].outcome
+    let want: Outcome = match (s.action == .Next, s.stop_after, s.repeat, s.queued, s.last) {
+        (false, true, _, _, _) => .Stops
+        (false, false, .One, _, _) => .Loops
+        (_, _, _, true, _) => .TakesQueued
+        (_, _, _, _, false) => .StepsOn
+        (_, _, .Off, _, _) => .Finishes
+        _ => .Wraps
+    }
     let d = demo_deck(5, 0)
     if s.shuffle { d.send(.Shuffle) }
     d.send(.StartContext(if s.last { 4 } else { 1 }))
@@ -60,17 +34,17 @@ fn walk_transition(s: Situation) needs { std.test.Asserts } {
     d.start_loaded()
     let before = d.m.queue.clone()
     let from = d.now()
-    if s.next {
-        d.send(.Next)
-    } else if s.joined {
-        d.reach_end()
-    } else {
-        d.cue = .None
-        d.send(.Host(.Ended { track: TrackId { raw: from } }))
+    match s.action {
+        .Next => d.send(.Next)
+        .Joined => d.reach_end()
+        .Ended => {
+            d.cue = .None
+            d.send(.Host(.Ended { track: TrackId { raw: from } }))
+        }
     }
     let q = d.m.queue
     let moved = want is .TakesQueued | .StepsOn | .Wraps
-    let gapless = s.joined && !s.next && (moved || want == .Loops)
+    let gapless = s.action == .Joined && (moved || want == .Loops)
     assert q.repeat == s.repeat && !q.stop_after
     assert d.m.position_ms == 0
     assert (d.m.transport == .Stopped) == (want is .Stops | .Finishes)
@@ -93,15 +67,13 @@ fn walk_transition(s: Situation) needs { std.test.Asserts } {
 }
 
 test "every row of the forward transition table" {
-    for next in [false, true] {
-        for joined in [false, true] {
-            for shuffle in [false, true] {
-                for stop_after in [false, true] {
-                    for repeat in [Repeat.Off, Repeat.All, Repeat.One] {
-                        for queued in [false, true] {
-                            for last in [false, true] {
-                                walk_transition(Situation { next, joined, shuffle, stop_after, repeat, queued, last })
-                            }
+    for action in [Forward.Next, .Joined, .Ended] {
+        for shuffle in [false, true] {
+            for stop_after in [false, true] {
+                for repeat in [Repeat.Off, Repeat.All, Repeat.One] {
+                    for queued in [false, true] {
+                        for last in [false, true] {
+                            walk_transition(Situation { action, shuffle, stop_after, repeat, queued, last })
                         }
                     }
                 }

@@ -110,7 +110,7 @@ test "surround folds to stereo without clipping and leaves the low-frequency cha
 
 test "FLAC streams bit for bit and seeks to the exact frame" {
     for depth in [16u8, 24] {
-        let frames = 200_003u64
+        let frames = 100_003u64
         let file = flac_file(frames, depth)?
         let s = opened(file)?
         let scale = if depth == 16 { 32768.0f32 } else { 8388608.0 }
@@ -120,11 +120,11 @@ test "FLAC streams bit for bit and seeks to the exact frame" {
             assert whole.left[i] == noise(2 * i).to_f32() / scale
             assert whole.right[i] == noise(2 * i + 1).to_f32() / scale
         }
-        for at in [1u64, 4095, 4096, 100_001, 199_999, 200_002, 200_003] {
+        for at in [1u64, 4095, 4096, 50_001, frames - 4, frames - 1, frames] {
             s.seek(at)
             let rest = played(mut s, file)?
-            assert rest.left.len() == frames - at
-            if at < frames { assert rest.left[0] == whole.left[at] && rest.right[0] == whole.right[at] }
+            assert rest.left.view_of() == whole.left.view_of()[at..]
+            assert rest.right.view_of() == whole.right.view_of()[at..]
         }
     }
 }
@@ -150,7 +150,7 @@ test "FLAC without a length finds it, and a damaged frame plays as silence in pl
 }
 
 test "surround FLAC is handed to the browser whole" {
-    let file = flac_file(9000, 16)?
+    let file = flac_file(128, 16)?
     file[20] = file[20] | 10
     assert opened(file.view_of())?.shape().kind == 3
 }

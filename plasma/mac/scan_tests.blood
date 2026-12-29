@@ -107,7 +107,7 @@ test "stopping a scan of loose files leaves the rest unread" {
         let sweep = sweep_of(t.path(), .Files)
         for i in 0..1500 {
             sweep.first.push("$i.wav")
-            write_wav("${t.path()}/$i.wav", player.Tags { title: "Tape $i" }, b"", 10, 0, 200.0)?
+            write_wav("${t.path()}/$i.wav", player.Tags { title: "Tape $i" }, b"", 10, 10, 200.0)?
         }
         let s = Scanner.new()
         defer Scanner.close(move s)
@@ -118,7 +118,12 @@ test "stopping a scan of loose files leaves the rest unread" {
             defer std.tasks.Task.join_ok(move work)
             defer s.shutdown()
             let end = std.sys.Clock.now() + 10000000000
-            while files_in(all).is_empty() && std.sys.Clock.now() < end { if s.poll() is .Some(e) { all.push(e.clone()) } }
+            while std.sys.Clock.now() < end {
+                if s.poll() is .Some(e) && e is .Scanned { .. } {
+                    all.push(e.clone())
+                    break
+                }
+            }
         }
         while s.poll() is .Some(e) { all.push(e.clone()) }
         let read = files_in(all).len()
