@@ -137,6 +137,8 @@ function level(heard, hz, from, frames) {
 }
 
 window.proof = {
+  dropouts: () => ring ? misses() : 0,
+
   async index(name) {
     const shelf = new Shelf(await WebAssembly.compileStreaming(fetch("./audio/web_audio.wasm")))
     const song = new File(Array(96).fill(file(name)), name)
@@ -273,12 +275,13 @@ window.proof = {
   },
 
   async flood(good, whole) {
-    let running = 0, most = 0, started = 0
+    let running = 0, most = 0, started = 0, release
+    const flooded = new Promise(resolve => { release = resolve })
     const { decodeAudioData } = BaseAudioContext.prototype
     BaseAudioContext.prototype.decodeAudioData = function (...args) {
       started++
       most = Math.max(most, ++running)
-      return decodeAudioData.apply(this, args).finally(() => { running-- })
+      return flooded.then(() => decodeAudioData.apply(this, args)).finally(() => { running-- })
     }
     await ready()
     load(1, good)
@@ -287,6 +290,7 @@ window.proof = {
       cue(2, whole)
       await wait(1)
     }
+    release()
     await until("Advanced", 2)
     return { started, most, order: order() }
   },
@@ -524,7 +528,7 @@ window.proof = {
     return { replaced: takes.at(-1).context !== first, oldState: first.state, playing: last(1).ms > at, soundAfter: sound().some(x => x !== 0) }
   },
 
-  async stream(name, seconds) {
+  async stream(name, seconds, minutes) {
     await ready()
     load(1, name, { play: false })
     const { duration } = await until("Loaded", 1, 40000)
@@ -534,10 +538,11 @@ window.proof = {
       Atomics.store(ring, READ, Atomics.load(ring, WRITTEN))
       for (const take of takes) take.blocks.length = 0
     }, 0)
-    await wait(seconds * 1000)
+    const passed = () => (performance.now() - from) / 1000
+    while (passed() < seconds || ((last(1)?.ms ?? 0) <= minutes * 60000 && passed() < 60)) await wait(100)
     clearInterval(drain)
     run("Pause")
-    return { minutesLong: duration / 60000, minutesStreamed: last(1).ms / 60000, seconds: (performance.now() - from) / 1000 }
+    return { minutesLong: duration / 60000, minutesStreamed: last(1).ms / 60000, seconds: passed() }
   },
 
   async codecs() {

@@ -33,7 +33,7 @@ enum Presence { Screen, Offscreen }
 struct Heard { track: player.TrackId, ms: u64, heard_ms: u64, at_ns: u64 }
 
 @derive(Copy, Eq)
-struct Tally { ui: u64 = 0, light: u64 = 0, presents: u64 = 0, drops: u64 = 0, loads: u64 = 0, joins: u64 = 0 }
+struct Tally { ui: u64 = 0, light: u64 = 0, presents: u64 = 0, drops: u64 = 0, pictures: u64 = 0, loads: u64 = 0, joins: u64 = 0 }
 
 struct Desk {
     face: Face
@@ -412,6 +412,7 @@ priv fn Desk.roll_film(mut d: Desk) -> bool needs { Paint } {
         if size is .Some(s) {
             if d.face.app.picture != Option<ui.Size>.Some(s) { d.scene.invalidate() }
             d.face.app.picture = .Some(s)
+            d.drawn.pictures += 1
             return true
         }
     }

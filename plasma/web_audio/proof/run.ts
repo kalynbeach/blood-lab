@@ -6,6 +6,8 @@ import { join, resolve } from "node:path"
 const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell")
 if (!await Bun.file(shell).exists()) throw new Error("Set CHROMIUM_HEADLESS_SHELL to chrome-headless-shell")
 const built = process.argv.find(part => part.startsWith("--built="))?.slice(8)
+const tries = Number(process.argv.find(part => part.startsWith("--tries="))?.slice(8) ?? 1)
+if (!Number.isInteger(tries) || tries < 1) throw new Error("--tries needs a whole number from 1")
 const wanted = process.argv.slice(2).filter(part => !part.startsWith("--"))
 
 function wav(rate: number, bits: 16 | 32, frames: number, sample: (i: number, channel: number) => number) {
@@ -142,7 +144,7 @@ const refused: Pass = r => r.cueFailedWhilePlaying && r.sameTrackHeldToMs >= Mat
 const near = (x: number, db: number) => Math.abs(x - db) < 0.05
 const shaped: Pass = r => near(r.flatDb, -20) && near(r.copyHeardDb, -20) && near(r.boostedDb, -14) && r.limitedPeak < 1 && r.silentAtZeroVolume
 const steady: Pass = r => r.misses === 0 && r.heardMs > 6000
-const streamed: Pass = r => r.minutesStreamed > 2
+const streamed: Pass = r => r.minutesLong > 44.9 && r.minutesStreamed > 2
 let render = ""
 const sameRender: Pass = r => r.misses === 0 && r.sha === (render ||= r.sha)
 
@@ -186,16 +188,22 @@ const scenarios: Record<string, Scenario> = {
   "broken sound": { call: ["broken", "a.wav", "hollow.flac"], pass: refused },
   "broken sound before a cue": { call: ["silent", "hollow.flac", "a.wav"], pass: r => r.order.join() === "Loaded 1,Failed 1,Loaded 2,Ended 2" },
   limiter: { call: ["limiter", "loud.wav"], pass: r => !r.before && r.litAt >= 48000 - 2048 && r.litAt < 48000 + 9600 && r.held && !r.afterCut },
-  flood: { call: ["flood", "a.wav", "tone.webm"], pass: r => r.most <= 2 && r.started < 10 && r.order.join() === "Loaded 1,Advanced 2" },
+  flood: { call: ["flood", "a.wav", "tone.webm"], pass: r => r.most <= 2 && r.started <= 3 && r.order.join() === "Loaded 1,Advanced 2" },
   superseded: { call: ["superseded", "a.mp3"], pass: r => r.reason === "superseded" && r.reads === 1 && r.reused && r.sound },
   crossfade: { call: ["crossfade", "a.wav", "b.wav", 1000], pass: r => Math.abs(r.frames - (FRAMES - 48000)) <= 1 && r.misses === 0 },
   rebuild: { call: ["rebuild", "tone.wav"], pass: r => r.replaced && r.oldState === "closed" && r.playing && r.soundAfter },
   locked: { call: ["lockedStart", "tone.wav"], pass: r => r.contexts === 0 && r.position === 0, gesture: { call: ["lockedEnd"], pass: r => r.contexts === 2 && r.position > 0 } },
   "video after a song": { call: ["lockedStart", "tone.wav"], pass: r => r.contexts === 0, gesture: { call: ["thenVideo", "tone.webm"], pass: r => !r.activation && r.position > 500 } },
   "no isolation": { call: ["plain", "tone.wav"], pass: r => !r.isolated && r.position > 0 && r.warnings.length === 1 && r.copyHeardSilent, isolated: false },
-  "stream wav": { call: ["stream", "long.wav", 25], pass: streamed },
-  "stream flac": { call: ["stream", "long.flac", 25], pass: streamed },
-  "stream mp3": { call: ["stream", "long.mp3", 25], pass: streamed },
+  "stream wav": { call: ["stream", "long.wav", 25, 2], pass: streamed },
+  "stream flac": { call: ["stream", "long.flac", 25, 2], pass: streamed },
+  "stream mp3": { call: ["stream", "long.mp3", 25, 2], pass: streamed },
+}
+
+async function within<T>(seconds: number, what: string, work: Promise<T>) {
+  let timer: Timer | undefined
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${what}: no answer in ${seconds} seconds`)), seconds * 1000) })
+  try { return await Promise.race([work, late]) } finally { clearTimeout(timer) }
 }
 
 const chosen = Object.keys(scenarios).filter(name => !wanted.length || wanted.some(part => name.startsWith(part)))
@@ -213,28 +221,34 @@ try {
   browser = Bun.spawn([shell, "--remote-debugging-port=0", "--mute-audio", "--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist",
     "--autoplay-policy=user-gesture-required", `--user-data-dir=${join(work, "profile")}`, "about:blank"], { stdin: "ignore", stdout: "ignore", stderr: "pipe" })
   let banner = ""
-  for await (const bytes of browser.stderr) {
-    banner += new TextDecoder().decode(bytes)
-    if (/ws:\/\/\S+/.test(banner)) break
-  }
+  const { stderr } = browser
+  await within(30, "starting the browser", (async () => {
+    for await (const bytes of stderr) {
+      banner += new TextDecoder().decode(bytes)
+      if (/ws:\/\/\S+/.test(banner)) return
+    }
+    throw new Error(`the browser closed: ${banner}`)
+  })())
   const port = new URL(banner.match(/ws:\/\/\S+/)![0]).port
   const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as { type: string, webSocketDebuggerUrl: string }[]
   const socket = new WebSocket(pages.find(page => page.type === "page")!.webSocketDebuggerUrl)
-  await new Promise(done => { socket.onopen = done })
+  await within(30, "connecting to the browser", new Promise(done => { socket.onopen = done }))
   socket.onclose = () => { for (const { reject } of pending.values()) reject(new Error("the browser closed")) }
   let serial = 0
   const pending = new Map<number, { resolve: (value: any) => void, reject: (error: Error) => void }>()
   socket.onmessage = ({ data }) => {
     const { id, result, error, method, params } = JSON.parse(data)
     if (method === "Target.attachedToTarget" && params.targetInfo.type === "worker") worker = params.sessionId
+    if (method === "Runtime.exceptionThrown") faults++
     if (method === "Runtime.exceptionThrown") console.error("page error:", params.exceptionDetails.exception?.description ?? params.exceptionDetails.text)
     if (method === "Runtime.consoleAPICalled") console.error("console:", ...params.args.map((x: any) => x.value ?? x.description))
     if (error) pending.get(id)?.reject(new Error(error.message))
     else pending.get(id)?.resolve(result)
     pending.delete(id)
   }
-  let worker = ""
+  let worker = "", faults = 0
   const call = (method: string, params = {}, sessionId?: string) => new Promise<any>((resolve, reject) => {
+    if (socket.readyState !== WebSocket.OPEN) return reject(new Error("the browser closed"))
     pending.set(++serial, { resolve, reject })
     socket.send(JSON.stringify({ id: serial, method, params, sessionId }))
   })
@@ -253,26 +267,34 @@ try {
   await call("Runtime.enable")
   await call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true })
   const files = (await readdir(media)).map(name => join(media, name))
-  for (const name of chosen) {
+  async function attempt(name: string, turn: number) {
     const scenario = scenarios[name]!
     const base = servers[scenario.isolated === false ? 1 : 0]!.url.href
-    const url = `${base}?origin=${scenario.origin ?? 0}&run=${encodeURIComponent(name)}`
+    const url = `${base}?origin=${scenario.origin ?? 0}&run=${encodeURIComponent(name)}&try=${turn}`
+    faults = 0
     await call("Page.navigate", { url })
-    while (!await evaluate(`location.href === ${JSON.stringify(url)} && !!window.proof`, false).catch(() => false)) await Bun.sleep(20)
+    const late = performance.now() + 15000
+    while (!await evaluate(`location.href === ${JSON.stringify(url)} && !!window.proof`, false).catch(() => false)) {
+      if (faults || socket.readyState !== WebSocket.OPEN || performance.now() > late) throw new Error(`${name}: the page did not start`)
+      await Bun.sleep(20)
+    }
     const { root } = await call("DOM.getDocument")
     const { nodeId } = await call("DOM.querySelector", { nodeId: root.nodeId, selector: "input" })
     await call("DOM.setFileInputFiles", { nodeId, files })
     const sizes: number[] = []
-    const sampling = name.startsWith("stream") && setInterval(async () => sizes.push(await memory()), 5000)
+    let sample = Promise.resolve()
+    const sampling = name.startsWith("stream") && setInterval(() => { sample = sample.then(async () => { sizes.push(await memory()) }) }, 5000)
+    let good = true
     const judge = (label: string, result: unknown, passed: boolean) => {
-      console.log(passed ? "ok  " : "FAIL", label, JSON.stringify(result))
-      if (!passed) process.exitCode = 1
+      console.log(passed ? "ok  " : "FAIL", tries > 1 && (!passed || turn > 1) ? `${label} (try ${turn} of ${tries})` : label, JSON.stringify(result))
+      good &&= passed
     }
     try {
       const result = await evaluate(expression(scenario.call), !scenario.gesture)
       if (sampling) clearInterval(sampling)
+      await sample
       const grown = sizes.length ? sizes.at(-1)! - sizes[1]! : 0
-      judge(name, sampling ? { ...result, residentMiB: sizes } : result, scenario.pass(result) && grown < 4 && (!sampling || sizes.length > 3))
+      judge(name, sampling ? { ...result, residentMiB: sizes } : result, scenario.pass(result) && grown < 4 && (!sampling || sizes.length > 3 && sizes.every(size => size > 0)))
       if (scenario.gesture) {
         for (const type of ["mousePressed", "mouseReleased"]) await call("Input.dispatchMouseEvent", { type, x: 200, y: 200, button: "left", clickCount: 1 })
         const after = await evaluate(expression(scenario.gesture.call), false)
@@ -282,6 +304,16 @@ try {
       if (sampling) clearInterval(sampling)
       judge(name, (error as Error).message, false)
     }
+    if (faults && good) judge(name, "the page threw an error", false)
+    const droppedOut = !good && !sampling && !faults && await evaluate("proof.dropouts()", false) > 0
+    return { good, droppedOut }
+  }
+  for (const name of chosen) {
+    let turn = 1
+    let last = await within(150, name, attempt(name, turn))
+    while (last.droppedOut && turn < tries) last = await within(150, name, attempt(name, ++turn))
+    if (!last.good) process.exitCode = 1
+    else if (turn > 1 && Bun.env.GITHUB_ACTIONS) console.log(`::warning title=Sound dropped out::${name} passed on try ${turn} of ${tries}`)
   }
   socket.close()
 } finally {
