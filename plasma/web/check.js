@@ -363,14 +363,14 @@ try {
     await until('rows("Tracks").some(row => /2 of 5 stars/.test(row.ariaLabel))')
     await run('document.querySelector("#surface").focus()')
     await key('e', 'KeyE')
+    const playing = await run('events.length')
     await key('c', 'KeyC')
-    await until('events.some(e => e.type === "Position" && e.ms > 0)')
-    const drawn = async () => {
-      const before = await run('framesDrawn')
-      await Bun.sleep(500)
-      return await run('framesDrawn') - before
-    }
-    assert(await drawn() < 8, 'the equalizer holds still with reduced motion')
+    await until(`navigator.mediaSession.playbackState === "playing" && events.slice(${playing}).filter(e => e.type === "Position" && e.ms > 0).length >= 2`)
+    const drawn = await run(`new Promise(done => {
+      const before = framesDrawn
+      setTimeout(() => done(framesDrawn - before), 500)
+    })`)
+    assert(drawn < 8, 'the equalizer holds still with reduced motion: ' + drawn + ' frames')
     await call('Emulation.setEmulatedMedia', { features: [{name:'prefers-color-scheme',value:'dark'}, {name:'prefers-reduced-motion',value:'no-preference'}] })
     await until('document.body.dataset.motion !== "reduced"')
     assert(await run('moves(3000)'), 'the equalizer moves without WebGPU')
