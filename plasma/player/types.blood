@@ -133,6 +133,7 @@ pub struct Sort { pub column: Column = .Artist, pub down: bool = false }
 @derive(Copy, Eq, bind.Pack)
 pub enum Source { Music, List(ListId) }
 
+@derive(Eq)
 pub struct Filter {
     pub search: str = ""
     pub genres: Vec<str> = []
