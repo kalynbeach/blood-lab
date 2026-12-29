@@ -4,7 +4,10 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { serve } from "./serve.ts"
 
-const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), "Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell")
+const linux = process.platform === "linux"
+const shell = Bun.env.CHROMIUM_HEADLESS_SHELL ?? join(homedir(), linux
+  ? ".cache/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-linux64/chrome-headless-shell"
+  : "Library/Caches/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-mac-arm64/chrome-headless-shell")
 if (!await Bun.file(shell).exists()) throw Error("Set CHROMIUM_HEADLESS_SHELL to chrome-headless-shell")
 
 const NAMES = {
@@ -121,7 +124,7 @@ async function browse({ sound, flags = [], permission }: Launch = {}) {
   const file = join(profile, "microphone.wav")
   if (sound) await Bun.write(file, sound)
   const child = Bun.spawn([shell, "--remote-debugging-port=0", "--mute-audio", "--window-size=960,640", "--user-data-dir=" + profile,
-    "--use-fake-device-for-media-stream", "--disable-features=AudioServiceSandbox", "--use-fake-ui-for-media-stream" + (permission === "denied" ? "=deny" : ""), ...sound ? ["--use-file-for-fake-audio-capture=" + file] : [], ...flags, "about:blank"], { stderr: "pipe", stdout: "ignore" })
+    "--use-fake-device-for-media-stream", "--disable-features=AudioServiceSandbox", "--use-fake-ui-for-media-stream" + (permission === "denied" ? "=deny" : ""), ...sound ? ["--use-file-for-fake-audio-capture=" + file] : [], ...linux && Bun.env.GITHUB_ACTIONS ? ["--no-sandbox"] : [], ...flags, "about:blank"], { stderr: "pipe", stdout: "ignore" })
   const close = async () => {
     open.delete(close)
     child.kill("SIGKILL")

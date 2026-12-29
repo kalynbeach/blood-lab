@@ -1,0 +1,47 @@
+name: Unison for Mac
+
+on:
+  pull_request:
+    paths: &paths
+      - package.lock
+      - unison/package.lock
+      - unison/**/*.blood
+      - "!unison/web/**"
+      - "!unison/pitch/tools/**"
+      - "!unison/panel/tools/**"
+      - "!unison/pitch/*_tests.blood"
+      - "!unison/tuner/*_tests.blood"
+      - "!unison/panel/*_tests.blood"
+      - unison/panel/fonts/**
+      - unison/brand/Unison.icns
+      - unison/mac/**
+      - .github/workflows/unison-mac.yml
+      - .github/actions/setup/**
+      - "!**/*.md"
+      - "!**/.gitignore"
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unison-mac-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Unison Mac app
+    runs-on: macos-26
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: blood test mac
+        working-directory: unison
+      - run: bun unison/mac/bundle.ts
+      - name: Read a string, draw and open the window with the signed app
+        run: bun unison/mac/check.ts --window

@@ -56,10 +56,13 @@ From `unison/`:
 ```sh
 blood check && blood test
 bun web/build.ts && bun web/check.ts
+bun mac/bundle.ts && bun mac/check.ts
 APP=mac/build/Unison.app/Contents/MacOS/Unison
 $APP --hear FILE.wav --trace
 $APP --render tuned OUT.png --size 960x640 --scale 2
 blood run shoot.main
 ```
 
-`--hear` plays a file through the same path as the microphone and prints what the tuner would show. `--render` draws one named state without a window. `shoot` prints its options and draws every state at any size. `web/check.ts` plays generated tones into headless Chromium's microphone.
+`--hear` plays a file through the same path as the microphone and prints what the tuner would show. `--render` draws one named state without a window. `shoot` prints its options and draws every state at any size. `web/check.ts` plays generated tones into headless Chromium's microphone. `mac/check.ts` checks the signed app's readings, drawing and reference tones without making a sound. Add `--window` to open its window too.
+
+Pull requests that change Unison run [the tests and the web app](../.github/workflows/unison-web.yml) on Linux and [the Mac app](../.github/workflows/unison-mac.yml) on a Mac.
