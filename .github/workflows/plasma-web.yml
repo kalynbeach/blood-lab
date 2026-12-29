@@ -46,5 +46,5 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - run: bun plasma/web/check.js
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      - run: bun plasma/web_audio/proof/run.ts --built=plasma/web/dist/audio --tries=3
+      - run: bun plasma/web_audio/proof/run.ts --built=plasma/web/dist/audio --tries=5
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
