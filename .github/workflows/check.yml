@@ -1,0 +1,78 @@
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  blood:
+    name: Blood
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: blood check
+      - run: blood lint
+        if: ${{ !cancelled() }}
+      - run: blood test
+        if: ${{ !cancelled() }}
+
+  mac:
+    name: Mac app
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          brew: ffmpeg flac
+      - run: bun plasma/mac/bundle.ts
+      - run: bun plasma/mac/check.ts mac-check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: mac-check
+          path: mac-check
+          if-no-files-found: ignore
+
+  web:
+    name: Web app
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          brew: lld@22
+          browser: true
+      - run: bun plasma/web/build.ts
+      - run: bun plasma/web/check.js
+
+  sound:
+    name: Web sound
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          brew: lld@22 ffmpeg flac lame
+          browser: true
+      - run: bun plasma/web_audio/proof/run.ts
