@@ -15,7 +15,8 @@ fn found_file(move path: str, move tags: Tags) -> Found {
 }
 
 fn library_fixture() -> Model {
-    let m = Model { now_ms: 345600000 }
+    let m = Model {}
+    library_msg(mut m, .Host(.Clock { now_ms: 345600000 }))
     let root = sample_root().id
     library_msg(mut m, .Host(.RootOpened(sample_root())))
     let files: Vec<Found> = [
@@ -71,13 +72,30 @@ test "browser cascades left to right and search intersects terms across fields" 
     assert title(t) == "0_ink 01.2" && genre(t) == "Unknown Genre"
     assert artist(t) == "Unknown Artist" && album(t) == "Untitled Album"
     let b = browse(m, .Music, Filter { genres: ["Glow", "Haze"], artists: ["Atlas"] })
-    assert b.genres == ["Glow", "Haze", "Unknown Genre"]
+    assert b.genres == ["Glow", "Haze", ""]
     assert b.artists == ["Atlas", "The Hélices"] && b.albums == ["Mote"]
     let f = Filter { search: "  hELIces\t2017   nIMBUS FLAC  ", genres: ["Glow"] }
     assert rows(m, .Music, f, Sort {}) == [Item { track: m.library.tracks[1].id }]
-    assert rows(m, .Music, Filter { search: "0_ink", genres: ["Unknown Genre"] }, Sort {}).len() == 1
+    assert rows(m, .Music, Filter { search: "0_ink", genres: [""] }, Sort {}).len() == 1
     assert rows(m, .Music, Filter { search: "helices", genres: ["Haze"] }, Sort {}).is_empty()
     assert fold_text("Bühne Ångström 東京 한글") == fold_text("BÜHNE angstrom 東京 한글")
+}
+
+test "literal browser labels stay distinct from missing tags" {
+    let m = library_fixture()
+    let tagged = Item { track: m.library.tracks[0].id }
+    let blank = Item { track: m.library.tracks[2].id }
+    let patch = TagEdit { genre: .Some("Unknown Genre"), artist: .Some("Unknown Artist"), album: .Some("Untitled Album") }
+    library_msg(mut m, .Edit { tracks: [tagged.track], tags: patch })
+    let b = browse(m, .Music, Filter {})
+    assert b.genres == ["Glow", "Haze", "Unknown Genre", ""]
+    assert b.artists.contains("Unknown Artist") && b.artists.contains("")
+    assert b.albums.contains("Untitled Album") && b.albums.contains("")
+    assert rows(m, .Music, Filter { genres: ["Unknown Genre"] }, Sort {}) == [tagged]
+    assert rows(m, .Music, Filter { artists: ["Unknown Artist"] }, Sort {}) == [tagged]
+    assert rows(m, .Music, Filter { albums: ["Untitled Album"] }, Sort {}) == [tagged]
+    let f = Filter { genres: [""], artists: [""], albums: [""] }
+    assert listing(m, .Music, mut f, Sort {}).rows == [blank]
 }
 
 test "sort respects articles numeric runs disc track and missing values in both directions" {

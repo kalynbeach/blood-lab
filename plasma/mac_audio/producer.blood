@@ -292,7 +292,7 @@ fn Producer.observe(mut p: Producer, e: Engine) needs { Native } {
         if p.current is .Some(s) {
             let track = s.source.track
             if p.repeat_fault == .None { e.emit(.Ended { track }) }
-            else { e.emit(.Failed { track, fault: p.repeat_fault }) }
+            else { e.emit(.RepeatFailed { track, fault: p.repeat_fault }) }
         }
         p.reset(e)
     } else if tail - p.reported >= 768 || (!p.playing && tail != p.reported) {

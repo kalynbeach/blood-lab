@@ -411,10 +411,7 @@ fn arrive(mut m: Model, trigger: Trigger, move step: Step, mut out: Vec<Cmd>) ->
 
 fn heard_from_host(mut m: Model, move event: Event, mut out: Vec<Cmd>) -> bool {
     match move event {
-        .Clock { now_ms } => {
-            m.now_ms = now_ms
-            false
-        }
+        .Clock { now_ms } => clock(mut m, now_ms)
         .Loaded { track, duration_ms } => {
             if !is_live(m, track) { return false }
             if duration_ms > 0 { m.duration_ms = duration_ms }
@@ -438,6 +435,13 @@ fn heard_from_host(mut m: Model, move event: Event, mut out: Vec<Cmd>) -> bool {
             true
         }
         .Failed { track, fault } => failed(mut m, track, fault, mut out)
+        .RepeatFailed { track, fault } => {
+            if !is_live(m, track) { return false }
+            let done = finished(m)
+            let changed = failed(mut m, track, fault, mut out)
+            count_play(mut m, done)
+            changed
+        }
         .Saved => {
             m.dirty = false
             if m.notice is .Some(.Full) { m.notice = .None }
@@ -499,7 +503,6 @@ fn failed(mut m: Model, track: TrackId, fault: Fault, mut out: Vec<Cmd>) -> bool
         m.live.cued = .None
         return true
     }
-    let done = if cued { finished(m) } else { Option<TrackId>.None }
     match std.mem.replace(mut m.live.origin, .Forward) {
         .Picked(held) => {
             explain_failures(mut m)
@@ -519,7 +522,6 @@ fn failed(mut m: Model, track: TrackId, fault: Fault, mut out: Vec<Cmd>) -> bool
             advance(mut m, .Fault, move step, mut out)
         }
     }
-    count_play(mut m, done)
     true
 }
 
@@ -589,6 +591,7 @@ fn count_play(mut m: Model, track: Option<TrackId>) {
     m.library.tracks[i].plays += 1
     m.library.tracks[i].played_ms = m.now_ms
     m.live.play_tallies += 1
+    dates_changed(mut m, i, 1)
     reconcile(mut m)
 }
 
@@ -599,5 +602,6 @@ fn count_skip(mut m: Model, track: Option<TrackId>) {
     m.library.tracks[i].skips += 1
     m.library.tracks[i].skipped_ms = m.now_ms
     m.live.skip_tallies += 1
+    dates_changed(mut m, i, 1)
     reconcile(mut m)
 }

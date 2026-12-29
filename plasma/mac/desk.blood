@@ -269,7 +269,16 @@ fn Desk.work(mut d: Desk, crew: Crew) needs { Hosts } {
 
 fn Desk.clock(mut d: Desk) needs { std.sys.Clock } {
     let wall = wall_ms()
-    if wall >= d.face.app.player.now_ms + 1000 { d.hear(.Clock { now_ms: wall }) }
+    let before = d.face.app.player.now_ms
+    if wall < before || wall - before >= 1000 { d.hear(.Clock { now_ms: wall }) }
+}
+
+fn Desk.mark_position(mut d: Desk, h: Heard) -> bool {
+    if d.loading.is_some() { return false }
+    let .Some(item) = d.face.app.player.queue.current else { return false }
+    if item.track != h.track { return false }
+    d.position = .Some(h)
+    true
 }
 
 priv fn Desk.listen(mut d: Desk, p: mac_audio.Engine) needs { Hosts } {
@@ -280,9 +289,8 @@ priv fn Desk.listen(mut d: Desk, p: mac_audio.Engine) needs { Hosts } {
         if event is .Loaded { track, .. } && d.loading == Option<player.TrackId>.Some(track) { d.loading = .None }
         match event {
             .Position { track, ms, heard_ms } => {
-                if d.loading.is_some() { continue }
-                late = .Some(Heard { track, ms, heard_ms, at_ns: d.now_ns })
-                d.position = late
+                let h = Heard { track, ms, heard_ms, at_ns: d.now_ns }
+                if d.mark_position(h) { late = .Some(h) }
             }
             other => {
                 if late is .Some(h) { d.hear(.Position { track: h.track, ms: h.ms, heard_ms: h.heard_ms }) }
@@ -342,10 +350,7 @@ priv fn Desk.run(mut d: Desk, cmd: player.Cmd, crew: Crew) needs { Hosts } {
         }
         .Cue(c) => {
             let next = if c is .Some(x) { x.clone() } else { crew.playback.send(cmd, ""); return }
-            if d.path_of(next.place) is .Some(path) { crew.playback.send(cmd, path) } else {
-                crew.playback.send(.Cue(.None), "")
-                d.hear(.Failed { track: next.item.track, fault: .Missing })
-            }
+            crew.playback.send(cmd, d.path_of(next.place) ?? "")
         }
         .Play | .Pause | .Seek(_) | .Halt => {
             crew.playback.send(cmd, "")

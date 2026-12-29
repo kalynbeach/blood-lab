@@ -163,19 +163,20 @@ fn is_whole_list(m: Model, source: Source, rows: Vec<Item>) -> bool {
     }
 }
 
-fn source_base(m: Model) -> Option<Vec<Item>> {
-    let .List(id) = m.queue.source else { return .None }
-    let .Some(i) = list_position(m.library, id) else { return .None }
-    match m.library.lists[i].body {
+fn refresh_source(mut m: Model) -> bool {
+    let .List(id) = m.queue.source else { return false }
+    let .Some(i) = list_position(m.library, id) else { return false }
+    let base = match m.library.lists[i].body {
         .Manual(entries) => {
             let live = list_items(entries)
-            .Some(if m.queue.follows { live } else { keep_items(m.queue.base, live) })
+            if m.queue.follows { live } else { keep_items(m.queue.base, live) }
         }
         .Smart(s) => {
             let live = smart_members(m, s)
-            .Some(m.queue.base.filter { x => live.contains(x.track) })
+            m.queue.base.filter { x => live.contains(x.track) }
         }
     }
+    rebase(mut m.queue, move base)
 }
 
 fn drop_removed(m: Model, items: Vec<Item>) -> Option<Vec<Item>> {
@@ -212,8 +213,8 @@ fn scatter(items: Vec<Item>, from: u64, move extra: Vec<Item>, mut rng: std.rand
     out
 }
 
-fn rebase(mut q: Queue, move base: Vec<Item>) {
-    if base == q.base { return }
+fn rebase(mut q: Queue, move base: Vec<Item>) -> bool {
+    if base == q.base { return false }
     let kept = item_set(base)
     let passed: u64 = 0
     let anchor: Option<Item> = .None
@@ -238,13 +239,14 @@ fn rebase(mut q: Queue, move base: Vec<Item>) {
         q.order = base.clone()
         q.base = base
     }
+    true
 }
 
 fn reconcile(mut m: Model) {
     if drop_removed(m, m.queue.up_next) is .Some(kept) { m.queue.up_next = kept }
     if drop_removed(m, m.queue.history) is .Some(kept) { m.queue.history = kept }
-    if source_base(m) is .Some(base) { rebase(mut m.queue, move base) }
-    if drop_removed(m, m.queue.base) is .Some(base) { rebase(mut m.queue, move base) }
+    let _ = refresh_source(mut m)
+    if drop_removed(m, m.queue.base) is .Some(base) { let _ = rebase(mut m.queue, move base) }
     if m.live.loaded == .Nothing { forget_removed(mut m) }
 }
 

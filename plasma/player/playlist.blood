@@ -106,12 +106,14 @@ fn playlist_on(mut m: Model, move msg: Msg) -> bool {
             let id = ListId { raw: m.library.next }
             if !valid_smart(m.library, id, smart) { return false }
             let _ = fresh(mut m.library)
+            m.live.dates_through = .None
             let body = smart_body(m, move smart)
             m.library.lists.push(Playlist { id, name, body })
         }
         .EditSmart { list, smart } => {
             let .Some(i) = list_position(m.library, list) else { return false }
             if m.library.lists[i].body is .Manual(_) || !valid_smart(m.library, list, smart) { return false }
+            m.live.dates_through = .None
             m.library.lists[i].body = smart_body(m, move smart)
         }
         _ => return false

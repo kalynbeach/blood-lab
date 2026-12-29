@@ -48,7 +48,8 @@ test "starter lists update with ratings counts and dates and stay deleted" {
         .Date { field: .Skipped, op: .Before(101) }
     ], true) == 1
     assert smart_count(m, [.Date { field: .Played, op: .Never }], true) == 3
-    m.now_ms += 31 * 86400000
+    library_msg(mut m, .Host(.Clock { now_ms: m.now_ms + 31 * 86400000 }))
+    assert m.live.date_revision == 1
     assert ordered_list(m, m.library.lists[0].id).is_empty()
     let list = m.library.lists[0].id
     library_msg(mut m, .Delete(list))
@@ -60,6 +61,46 @@ test "starter lists update with ratings counts and dates and stay deleted" {
 
 priv fn member_rule(id: ListId, inside: bool) -> Smart {
     Smart { rules: [.Playlist { list: id, inside }] }
+}
+
+test "rolling dates prune a dependent queue and withdraw its cue at the first expired millisecond" {
+    let d = deck_of(library_fixture())
+    let recent = d.m.library.lists[0].id
+    let smart = member_rule(recent, true)
+    smart.limit = .Some(Limit { count: 2, unit: .Items, by: .Artist })
+    d.send(.NewSmart { name: "Also recent", smart })
+    let list = d.m.library.lists[4].id
+    let picks = ordered_list(d.m, list)
+    let expires = position(d.m, picks[1].track) ?? fail std.NotFound {}
+    d.m.library.tracks[expires].added_ms -= 1
+    d.send(.Start { source: .List(list), rows: picks.clone(), at: 0 })
+    assert d.cued() == picks[1].track.raw
+    let last = d.m.now_ms + 30 * 86400000 - 1
+    d.send(.Host(.Clock { now_ms: last }))
+    assert d.out.is_empty() && d.m.queue.order == picks && d.m.live.date_revision == 0
+    d.send(.Host(.Clock { now_ms: last + 1 }))
+    let after = ordered_list(d.m, list)
+    assert after.len() == 2 && after[1] != picks[1]
+    assert d.now() == picks[0].track.raw && d.m.queue.order == [picks[0]] && d.cue.is_none()
+    assert d.out.any { c => c is .Save }
+    d.send(.Host(.Clock { now_ms: last }))
+    assert d.m.live.date_revision == 2 && ordered_list(d.m, list) == picks
+    assert d.broken.is_empty()
+}
+
+test "a counted play schedules its own expiry even after the last date check" {
+    let d = deck_of(library_fixture())
+    let smart = Smart { rules: [.Date { field: .Played, op: .NotInLastDays(1) }] }
+    d.send(.NewSmart { name: "Rested", smart })
+    let list = d.m.library.lists[4].id
+    d.send(.Host(.Clock { now_ms: d.m.now_ms + 1 }))
+    d.start(.Music, 0)
+    d.start_loaded()
+    d.hear(25000)
+    assert ordered_list(d.m, list).len() == 3
+    d.send(.Host(.Clock { now_ms: d.m.now_ms + 86400001 }))
+    assert d.m.live.date_revision == 1 && ordered_list(d.m, list).len() == 4
+    assert d.out.is_empty() && d.broken.is_empty()
 }
 
 test "membership dependencies reject self and indirect cycles and respect snapshots" {

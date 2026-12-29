@@ -211,7 +211,10 @@ pub fn Deck.cued(d: Deck) -> u64 { match d.cue { .Some(c) => c.item.track.raw, .
 
 pub fn Deck.join(d: Deck) -> Option<Join> { match d.cue { .Some(c) => .Some(c.join), .None => .None } }
 
-pub fn Deck.track(d: Deck, raw: u64) -> Track { d.m.library.tracks[position(d.m, TrackId { raw }) ?? 0].clone() }
+pub fn Deck.track(d: Deck, raw: u64) -> Track fails { std.NotFound } {
+    let i = position(d.m, TrackId { raw }) ?? fail std.NotFound {}
+    d.m.library.tracks[i].clone()
+}
 
 pub fn Deck.loads(d: Deck) -> u64 { d.out.filter({ c => c is .Load(_) }).len() }
 

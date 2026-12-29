@@ -93,12 +93,13 @@ priv fn library_after(dir: str, steps: Vec<Step>) -> Seen needs { Hosts, std.tas
                         d.obey(crew)
                         assert d.until(crew, 5000) { d => d.position.is_some() }
                     }
-                    d.say(.Seek(900))
-                    d.obey(crew)
-                    std.sys.Clock.sleep(std.time.millis(50))
+                    let .Some(old) = d.position else { assert false; return seen }
+                    let late = Heard { ms: 900, ..old }
                     d.say(.Previous)
                     d.obey(crew)
-                    d.work(crew)
+                    assert d.loading.is_some() && !d.mark_position(late)
+                    assert d.until(crew, 5000) { d => d.position is .Some(h) && h.track != old.track }
+                    assert !d.mark_position(late)
                     seen.heard_ms = d.heard_ms()
                 }
                 .RetryBehind => {

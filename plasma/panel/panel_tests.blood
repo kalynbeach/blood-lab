@@ -63,6 +63,24 @@ test "nothing overlaps or leaves the window, and a scene stays inside the light'
     }
 }
 
+test "resizing Compact keeps the equalizer and queue usable around a notice" {
+    let a = full(demo.app(), .Compact, true, true)
+    a.w = 440.0
+    a.player.notice = .Some(.Halted)
+    for h in 240..721u64 {
+        a.h = h.to_f32()
+        let l = layout(a)
+        assert l.eq.is_some() == enabled(a, .Equalizer) && l.queue.is_some() == enabled(a, .Queue)
+        if l.eq is .Some(e) { assert e.h >= 96.0 && e.y + e.h <= a.h && !overlap(e, l.banner) }
+        if l.queue is .Some(q) {
+            assert q.h >= ROW * 2.0 && q.y + q.h <= a.h && !overlap(q, l.banner)
+            if l.eq is .Some(e) { assert !overlap(q, e) }
+        }
+    }
+    let tall = layout(a)
+    assert tall.eq.is_some() && tall.queue.is_some()
+}
+
 test "every view draws at its own size and at the smallest, in both themes, with a name on every control" {
     for name in demo.views() {
         for theme in [player.Theme.Dark, .Light] {
@@ -111,6 +129,10 @@ test "an ease lands exactly and then stops asking for frames" {
 
 test "durations, dates and numbers read back as they were written" {
     assert duration("3:30") == .Some(210u64) && duration("1:02:03") == .Some(3723u64) && duration("3:").is_none() && duration("x").is_none()
+    assert duration("999999999:0:0:0:0:0:0").is_none() && duration("1:60").is_none()
+    assert day_ms("1970-01-01") == .Some(0u64) && day_ms("2000-02-29") == .Some(951782400000u64)
+    assert day_text(951782400000) == "2000-02-29"
+    assert day_ms("2025-02-31").is_none() && day_ms("2100-02-29").is_none() && day_ms("2024-04-31").is_none()
     assert number(" 42 ") == .Some(42u64) && number("").is_none() && number("-1").is_none()
     assert clock(0) == "0:00" && clock(59) == "0:59" && clock(3600) == "1:00:00"
     assert grouped(1234567) == "1,234,567" && tracks(1) == "1 track" && tracks(1000) == "1,000 tracks"
@@ -128,7 +150,7 @@ test "renaming a smart playlist preserves its rules and tracks" {
             assert a.sheet is .None
             let .Some(saved) = list_of(a, list.id) else { assert false; return }
             assert saved.name == "My ${list.name}"
-            assert saved.body is .Smart(back) && back.rules.len() == s.rules.len() && back.all == s.all && back.live == s.live
+            assert saved.body is .Smart(back) && back.rules == s.rules && back.limit == s.limit && back.all == s.all && back.live == s.live
             assert player.rows(a.player, .List(list.id), player.Filter {}, player.Sort {}) == before
             checked = true
         }
@@ -312,8 +334,9 @@ test "rating in a filtered library updates the sort, rolling dates and smart que
     demo.tell(mut a, .Search("Marrow"))
     let kept = a.rows.clone()
     demo.tell(mut a, .Player(.Host(.Clock { now_ms: a.player.now_ms + 31 * 86400000 })))
+    assert a.counts[0] == 0
     demo.tell(mut a, .Player(.Rate { tracks: [second], stars: 0 }))
-    assert a.counts[0] == 0 && a.counts[1] == 1
+    assert a.counts[1] == 1
     assert a.player.live.cued.is_none() && a.player.queue.order.len() == 1
     assert a.rows == kept && a.total == 12 && a.rows.len() == 2
     let s = a.player.settings.clone()

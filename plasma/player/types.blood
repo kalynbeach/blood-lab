@@ -97,7 +97,7 @@ pub enum DateField { Added, Played, Skipped }
 @derive(Copy, Eq, bind.Pack)
 pub enum DateOp { InLastDays(u64), NotInLastDays(u64), Before(u64), After(u64), Never }
 
-@derive(bind.Pack)
+@derive(Eq, bind.Pack)
 pub enum Rule {
     Text { field: TextField, op: TextOp, value: str }
     Number { field: NumberField, op: NumberOp }
@@ -259,6 +259,9 @@ pub struct Held {
 pub enum Origin { Forward, Back, Picked(Held) }
 
 pub struct Live {
+    pub metadata_revision: u64 = 0
+    pub date_revision: u64 = 0
+    dates_through: Option<u64> = .None
     pub loaded: Loaded = .Nothing
     pub heard_before_ms: u64 = 0
     pub origin: Origin = .Forward

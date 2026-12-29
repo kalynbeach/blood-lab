@@ -18,9 +18,9 @@ let requests = 0, opening = 0, line = []
 const waiting = new Map()
 
 const send = message => postMessage({ load, epoch, ...message })
-const fail = (track, { missing, message }) => {
+const fail = (track, { missing, message }, type = "Failed") => {
   console.warn("This file cannot play:", message)
-  send({ type: "Failed", track, missing })
+  send({ type, track, missing })
 }
 
 class Mixer {
@@ -81,6 +81,8 @@ class Deck {
     this.rewind(null)
   }
 
+  get length() { return mixer.length(this.source.frames, this.source.rate) }
+
   rewind(wanted) {
     this.queue = []
     this.queued = 0
@@ -131,10 +133,14 @@ function admit() {
   }
 }
 
-function refuse(fault) {
-  const { track, joined } = next
+function refuse(deck, fault) {
+  const { track, joined } = deck
+  if (deck === now) {
+    clear()
+    return fail(track, fault)
+  }
   if (joined) mixer.dropNext()
-  next.close()
+  deck.close()
   next = null
   if (base?.deck.track === track) held = fault
   else fail(track, fault)
@@ -147,27 +153,15 @@ async function prepare(deck) {
     if (deck.closed) return shelf.retire(source, true)
     deck.source = source
   } catch (error) {
-    if (deck.closed) return
-    const fault = faultOf(error)
-    if (deck === now) {
-      now = base = null
-      fail(deck.track, fault)
-    } else if (deck === next) refuse(fault)
+    if (!deck.closed) refuse(deck, faultOf(error))
     return
   }
-  if (deck === now) begin(deck)
+  if (deck === now) place(deck, deck.at)
   else pump(deck)
 }
 
-function begin(deck) {
-  const frames = mixer.length(deck.source.frames, deck.source.rate)
-  send({ type: "Loaded", track: deck.track, duration: Math.round(frames * 1000 / RATE) })
-  place(deck, deck.at)
-}
-
 function place(deck, frame) {
-  const { source } = deck
-  deck.rewind(mixer.start(false, source.rate, Math.min(frame, mixer.length(source.frames, source.rate))))
+  deck.rewind(mixer.start(false, deck.source.rate, Math.min(frame, deck.length)))
   pump(deck)
 }
 
@@ -175,29 +169,39 @@ async function pump(deck) {
   if (deck.pumping || !deck.source) return
   deck.pumping = true
   while (!deck.closed) {
-    if (deck.wanted !== null) {
-      deck.source.seek(deck.wanted)
-      deck.wanted = null
-    }
     if (deck.done || deck.queued >= QUEUED) break
     let block = null, broken = null
     try {
+      if (deck.wanted !== null) {
+        const wanted = deck.wanted
+        deck.wanted = null
+        deck.source.seek(wanted)
+      }
       block = await deck.source.read()
     } catch (error) {
       broken = faultOf(error)
       broken.trapped = error instanceof WebAssembly.RuntimeError
     }
-    if (deck.closed) break
+    if (deck.closed) {
+      deck.broken = broken
+      break
+    }
     if (deck.wanted !== null && !broken?.trapped) continue
     if (block) {
       deck.queue.push(block)
       deck.queued += block.left.length
-      deck.sounded ||= block.left.length > 0
+      if (!deck.sounded && block.left.length) {
+        deck.sounded = true
+        if (deck === now) {
+          send({ type: "Loaded", track: deck.track, duration: Math.round(deck.length * 1000 / RATE) })
+          report()
+        }
+      }
     } else {
       deck.done = true
-      deck.broken = broken ?? (deck.sounded || deck.at ? null : new Unplayable("silent"))
-      if (deck === next && !deck.sounded) {
-        refuse(deck.broken)
+      deck.broken = broken
+      if (!deck.sounded && (broken || !deck.source.frames || deck.at < deck.length)) {
+        refuse(deck, broken ?? new Unplayable("silent"))
         break
       }
     }
@@ -285,6 +289,7 @@ function count(mark, read) {
 }
 
 function report(step = 1) {
+  if (!base.deck.sounded) return
   const frame = base.frame + base.counted
   if (told >= 0 && Math.abs(frame - told) < step) return
   told = frame
@@ -313,10 +318,10 @@ function observe() {
     ending = null
     report()
     const { deck } = base
-    const failure = deck.broken ?? held
-    held = null
-    if (failure) fail(deck.track, failure)
+    if (deck.broken) fail(deck.track, deck.broken)
+    else if (held) fail(deck.track, held, "RepeatFailed")
     else send({ type: "Ended", track: deck.track })
+    held = null
     base.over = true
   }
 }
