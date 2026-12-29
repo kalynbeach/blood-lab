@@ -1,0 +1,5 @@
+Package {
+    name: "als"
+    caps: []
+    deps: [Dep { name: "xml", source: .Blood }]
+}
