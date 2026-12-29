@@ -85,7 +85,7 @@ async function fullScreen() {
 }
 
 let paint, synced
-async function open({ wasm, handle }, send, resize) {
+async function open({ module, wasm, handle }, send, resize) {
   const { write, read, json } = bridge(wasm)
   let ready = false, pending = false, closed = false
   window.addEventListener('pagehide', e => { if (!e.persisted) closed = true })
@@ -110,10 +110,10 @@ async function open({ wasm, handle }, send, resize) {
     restore: text => !!wasm.plasma_restore(handle, ...write(text)),
     snapshot: () => read(wasm.plasma_save(handle)), notify, warning,
   })
-  const files = library({ roots: json(wasm.plasma_roots(handle)), ...store, notify, warning })
+  const files = library({ module, roots: json(wasm.plasma_roots(handle)), ...store, notify, warning })
   const audio = playback({ resolve: files.resolve, notify, warning, video })
   const display = media({
-    video, notify, resolve: files.resolve,
+    module, video, notify, resolve: files.resolve,
     size(slot, w, h) {
       if (closed) return
       wasm.plasma_size(handle, slot, w, h)
