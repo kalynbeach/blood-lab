@@ -35,6 +35,7 @@ test "empty unfinished deck waits and reports the join on the next block" {
 
 test "replacing the following cue mid-fade preserves both sides of the overlap" {
     let m = Mixer.new()
+    let capacity = m.room(.Next)
     let left = [0.0f32; 256]
     let right = [0.0f32; 256]
     for i in 0u64..128 {
@@ -45,8 +46,10 @@ test "replacing the following cue mid-fade preserves both sides of the overlap" 
     m.join(96)
     let report = render_join(mut m, left, right, mut out.slice_mut(0, 160))
     assert report == Rendered { frames: 80, advanced: .Some(32) }
+    assert m.room(.Next) == capacity - 48
     assert m.feed(.Next, left) == 128
     m.drop_next()
+    assert m.room(.Next) == capacity - 48
     assert m.feed(.Next, [0.2, 0.1]) == 1
     m.finish(.Next)
     assert m.render(mut out.slice_mut(160, 400)) == Rendered { frames: 81, advanced: .Some(80), ended: true }

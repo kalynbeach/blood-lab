@@ -1,4 +1,5 @@
 import { CUT, MISSES, READ, WRITTEN } from "./audio/ring.js"
+import { openSource, Shelf } from "./audio/sources.js"
 import { playback } from "./playback.js"
 
 const RAMP = 1440
@@ -67,8 +68,7 @@ async function ready(limiter = false) {
   equalize({ limiter })
   run("Volume", { value: 1 })
   run("Play")
-  while (!takes.length) await wait(5)
-  await wait(100)
+  while (!takes[0]?.blocks.length) await wait(5)
 }
 
 function sound(take = takes.at(-1)) {
@@ -136,6 +136,41 @@ function level(heard, hz, from, frames) {
 }
 
 window.proof = {
+  dropouts: () => ring ? misses() : 0,
+
+  async index(name) {
+    const shelf = new Shelf(await WebAssembly.compileStreaming(fetch("./audio/web_audio.wasm")))
+    const song = new File(Array(96).fill(file(name)), name)
+    async function read(short) {
+      let reads = 0, largest = 0, shortReads = 0
+      const input = {
+        name, size: song.size,
+        slice(at, end) {
+          reads++
+          largest = Math.max(largest, end - at)
+          if (short && end - at > 65536) {
+            shortReads++
+            return song.slice(at, end - 1)
+          }
+          return song.slice(at, end)
+        },
+      }
+      const source = await openSource(input, shelf, () => { throw new Error("expected streaming") })
+      try {
+        source.seek(Math.floor(source.frames * 0.9))
+        const { left, right } = await source.read()
+        const pcm = new Uint8Array(await new Blob([left, right]).arrayBuffer())
+        return { frames: source.frames, reads, largest, shortReads, pcm }
+      } finally {
+        shelf.retire(source, true)
+      }
+    }
+    const normal = await read(false), short = await read(true)
+    const same = normal.frames === short.frames && normal.pcm.length === short.pcm.length &&
+      normal.pcm.some(Boolean) && normal.pcm.every((byte, i) => byte === short.pcm[i])
+    return { same, reads: normal.reads, largest: normal.largest, fallbackReads: short.reads, shortReads: short.shortReads }
+  },
+
   async gapless(a, b, whole, frames) {
     await ready()
     load(1, a)
@@ -239,12 +274,13 @@ window.proof = {
   },
 
   async flood(good, whole) {
-    let running = 0, most = 0, started = 0
+    let running = 0, most = 0, started = 0, release
+    const flooded = new Promise(resolve => { release = resolve })
     const { decodeAudioData } = BaseAudioContext.prototype
     BaseAudioContext.prototype.decodeAudioData = function (...args) {
       started++
       most = Math.max(most, ++running)
-      return decodeAudioData.apply(this, args).finally(() => { running-- })
+      return flooded.then(() => decodeAudioData.apply(this, args)).finally(() => { running-- })
     }
     await ready()
     load(1, good)
@@ -253,8 +289,32 @@ window.proof = {
       cue(2, whole)
       await wait(1)
     }
+    release()
     await until("Advanced", 2)
     return { started, most, order: order() }
+  },
+
+  async superseded(name) {
+    const shelf = new Shelf(await WebAssembly.compileStreaming(fetch("./audio/web_audio.wasm")))
+    const song = file(name)
+    let reads = 0, closed = false
+    const input = {
+      name, size: song.size,
+      slice(at, end) {
+        reads++
+        return song.slice(at, end)
+      },
+    }
+    const decode = () => { throw new Error("expected streaming") }
+    const first = await openSource(song, shelf, decode)
+    shelf.retire(first, true)
+    const opening = openSource(input, shelf, decode, () => closed)
+    closed = true
+    const reason = await opening.then(() => null, error => error.message)
+    const source = await openSource(song, shelf, decode)
+    const block = await source.read()
+    shelf.retire(source, true)
+    return { reason, reads, reused: source.reader === first.reader, sound: block.left.some(Boolean) }
   },
 
   async storm(name, frames) {
@@ -301,13 +361,41 @@ window.proof = {
     return { ...compare(sound(), reference, ms * 48, reference[0].length), misses: misses() }
   },
 
+  async whole(name, ms, transferable) {
+    await ready()
+    const reference = await samples(name)
+    const channels = []
+    const { getChannelData } = AudioBuffer.prototype
+    AudioBuffer.prototype.getChannelData = function (channel) {
+      let data = getChannelData.call(this, channel)
+      if (!transferable) {
+        const memory = new WebAssembly.Memory({ initial: Math.ceil(data.byteLength / 65536) })
+        const view = new Float32Array(memory.buffer, 0, data.length)
+        view.set(data)
+        data = view
+      }
+      channels.push(data)
+      return data
+    }
+    load(1, name, { play: false })
+    await until("Loaded", 1)
+    AudioBuffer.prototype.getChannelData = getChannelData
+    run("Seek", { ms })
+    run("Play")
+    await until("Ended", 1)
+    await wait(200)
+    const detached = channels.filter(data => !data.length).length
+    return { ...compare(sound(), reference, ms * 48, reference[0].length), misses: misses(), channels: channels.length, detached }
+  },
+
   async seekCompressed(name, whole, ms) {
     await ready()
     load(1, name, { play: false })
     await until("Loaded", 1)
     run("Seek", { ms })
     run("Play")
-    await wait(1500)
+    const deadline = performance.now() + 1500
+    while (!(last(1)?.ms >= ms + 500) && performance.now() < deadline) await wait(5)
     const [left, right] = await samples(whole)
     let first = ms * 48 + 1
     while (!left[first] && !right[first]) first++
@@ -440,7 +528,7 @@ window.proof = {
     return { replaced: takes.at(-1).context !== first, oldState: first.state, playing: last(1).ms > at, soundAfter: sound().some(x => x !== 0) }
   },
 
-  async stream(name, seconds) {
+  async stream(name, seconds, minutes) {
     await ready()
     load(1, name, { play: false })
     const { duration } = await until("Loaded", 1, 40000)
@@ -450,10 +538,11 @@ window.proof = {
       Atomics.store(ring, READ, Atomics.load(ring, WRITTEN))
       for (const take of takes) take.blocks.length = 0
     }, 0)
-    await wait(seconds * 1000)
+    const passed = () => (performance.now() - from) / 1000
+    while (passed() < seconds || ((last(1)?.ms ?? 0) <= minutes * 60000 && passed() < 60)) await wait(100)
     clearInterval(drain)
     run("Pause")
-    return { minutesLong: duration / 60000, minutesStreamed: last(1).ms / 60000, seconds: (performance.now() - from) / 1000 }
+    return { minutesLong: duration / 60000, minutesStreamed: last(1).ms / 60000, seconds: passed() }
   },
 
   async codecs() {

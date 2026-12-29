@@ -18,7 +18,8 @@ test "manual repeats retain identity across sorting moves and removals" {
     assert entries.len() == 4 && entries[0].entry != entries[2].entry
     assert rows(m, .List(list), Filter {}, Sort {})[0] == entries[1]
     assert ordered_list(m, list) == entries
-    library_msg(mut m, .MoveIn { list, from: 3, to: 0 })
+    let .Some(last) = entries[3].entry else { assert false; return }
+    library_msg(mut m, .MoveIn { list, entries: [last], before: 0 })
     assert ordered_list(m, list)[0] == entries[3]
     library_msg(mut m, .RemoveFrom { list, entries: [entries[0].entry ?? EntryId { raw: 0 }] })
     assert ordered_list(m, list) == [entries[3], entries[1], entries[2]]

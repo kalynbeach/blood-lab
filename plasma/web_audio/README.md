@@ -29,18 +29,16 @@ The resampler is the polyphase Blackman-windowed sinc in `pkg/audio`. From 44.1 
 
 `bun plasma/web_audio/build.ts OUT_DIR` builds the module and copies the scripts. `plasma/web/build.ts` runs it.
 
-`bun plasma/web_audio/proof/run.ts [--built=DIR] [NAME...]` plays invented files through `playback.js` in a muted headless Chromium and records what the worklet sent to the output. It needs `ffmpeg`, `flac`, `lame` and `afconvert`. Set `CHROMIUM_HEADLESS_SHELL` if the Playwright 1208 binary is unavailable. Names select scenarios by prefix.
+`bun plasma/web_audio/proof/run.ts [--built=DIR] [--shard=N/5] [--tries=N] [NAME...]` plays invented files through `playback.js` in a muted headless Chromium and records what the worklet sent to the output. On a Mac it needs `ffmpeg`, `flac`, `lame` and `afconvert`. On Linux it needs only an `ffmpeg` with LAME, VP8 and Opus, and uses the AAC and 8-bit FLAC files kept beside it, because FFmpeg cannot make equivalent ones. Set `CHROMIUM_HEADLESS_SHELL` if the Playwright 1208 binary is unavailable. Names select scenarios by prefix. `--tries` repeats a scenario that failed while the sound dropped out, up to N runs in all, and prints every failure. Any other failure is final. `--shard` runs one of the five groups of scenarios. The GitHub checks run each group on its own Linux machine and allow 2 tries.
 
-Without `--built` each run builds the module, and one `blood` build can cancel another in the same checkout. The whole set takes about five minutes, so build once and share it between groups:
+Run `bun plasma/web_audio/proof/run.ts` for the full suite in one browser. This builds the audio module once, generates one set of fixtures and exits with a failure if any check fails. Allow about five minutes. Keep other Blood commands out of the same checkout while the module builds.
+
+If you just ran `bun plasma/web/build.ts` from the workspace root, reuse its audio output for the same sources.
 
 ```sh
-built=$(mktemp -d)
-bun plasma/web_audio/build.ts "$built"
-bun plasma/web_audio/proof/run.ts --built="$built" codecs gapless render late cue withdrawn broken &
-bun plasma/web_audio/proof/run.ts --built="$built" mp3 aac seek surround equalizer controls limiter flood &
-bun plasma/web_audio/proof/run.ts --built="$built" storm busy crossfade rebuild locked video "no isolation" &
-bun plasma/web_audio/proof/run.ts --built="$built" stream &
-wait
+bun plasma/web_audio/proof/run.ts --built=plasma/web/dist/audio
 ```
+
+Append a prefix such as `"seek wav"` for a focused run. Rebuild before reusing the output if the audio module, its dependencies or the scripts in `plasma/web_audio/js` have changed.
 
 Safari and Firefox still need a person. Check that the first click starts both music and video, that MP3, AAC and Apple Lossless files play, that sound returns after a phone call or an unplugged output, and that an hour in a background tab has no gaps. Listen to a gapless album, a crossfade and a fast scrub on real speakers.
