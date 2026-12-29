@@ -1,0 +1,41 @@
+namespace lab
+
+@derive(std.Json)
+struct Op {
+    k: u32
+    x: f32
+    y: f32
+    w: f32 = 0.0
+    h: f32 = 0.0
+    s: f32
+    c: str
+    t: str = ""
+}
+
+@derive(std.Json)
+struct Frame {
+    moving: bool
+    side: u64
+    grains: u64
+    ops: Vec<Op> = []
+    cursor: str = "default"
+    status: str
+}
+
+pub fn render(mut a: App, mut vertices: [f32], exporting: bool) -> str {
+    let count = if a.study.grains { COUNT } else { 0u64 }
+    if vertices.len() < (SIDE * SIDE + count) * 8 { return "" }
+    if a.dirty {
+        a.field = waves.solve(a.study.plate, SIDE)
+        if a.trace.is_empty() { a.trace = spectrum(a.study.plate) }
+        a.cloud.clear()
+        a.dirty = false
+    }
+    if a.cloud.is_empty() && a.study.grains { a.cloud = scatter(a.field, a.study, count) }
+    let c = camera(a, exporting)
+    mesh(mut vertices, c, a.field, a.study.grains)
+    if a.study.grains { dust(mut vertices, c, a) }
+    let f = Frame { moving: moving(a), side: SIDE, grains: count, status: "" }
+    if !exporting { panel(mut f, a, c) }
+    std.json.encode(f)
+}

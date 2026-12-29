@@ -1,0 +1,116 @@
+namespace lab
+
+@derive(Copy, Eq)
+enum Control {
+    None, Open, Save, Export, Help, Play, Step, Reset, Rate, Seed
+    Grains, Field, Flat, Spatial, Plate, A, B, Gain, Phase, Damping, Aspect, Lift
+    Tune, Dial, Clock, Sweep, Prev, Next, Study(u64), Mode(u64)
+}
+
+@derive(Copy)
+struct Hit { id: Control, box: Rect }
+
+fn hit(id: Control, x: f32, y: f32, w: f32, h: f32) -> Hit {
+    Hit { id, box: Rect { x, y, w, h } }
+}
+
+fn Rect.has(b: Rect, x: f32, y: f32) -> bool {
+    x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h
+}
+
+fn selectable(a: App, id: Control) -> bool {
+    if id is .Mode(i) {
+        if i >= a.field.modes.len() { return false }
+        let m = a.field.modes[i]
+        return m.amplitude > 0.0 && m.hz <= 1800.0
+    }
+    true
+}
+
+fn control_name(id: Control) -> str {
+    match id {
+        .None => "", .Open => "Open", .Save => "Save", .Export => "Export PNG", .Help => "Guide"
+        .Play => "Play", .Step => "Step", .Reset => "Scatter", .Rate => "Speed", .Seed => "New seed"
+        .Grains => "Grains", .Field => "Field", .Flat => "Plan", .Spatial => "Spatial"
+        .Plate => "Plate", .A => "Driver A", .B => "Driver B", .Gain => "B strength", .Phase => "B phase"
+        .Damping => "Damping", .Aspect => "Aspect ratio", .Lift => "Height"
+        .Clock => "Cycle phase", .Tune => "Frequency", .Dial => "Fine tune", .Sweep => "Sweep", .Prev => "Previous mode", .Next => "Next mode"
+        .Study(i) => match i { 0 => "Clover", 1 => "Weave", 2 => "Split", _ => "Echo" }
+        .Mode(i) => "Mode ${i + 1}"
+    }
+}
+
+fn control_value(p: waves.Plate, id: Control, lift: f32) -> f64 {
+    match id {
+        .Gain => p.gain, .Phase => p.phase / 360.0, .Damping => (p.damping / 0.001).ln() / 50.0f64.ln()
+        .Aspect => (p.aspect - 1.0) * 2.0, .Lift => lift.to_f64() * 5.0
+        _ => (p.hz - 25.0) / 1775.0
+    }
+}
+
+fn preset(i: u64) -> waves.Plate {
+    let p = initial().plate
+    if i == 1 { p.hz = waves.frequency(1.0, 4, 7); p.ax = 0.27; p.ay = 0.27 }
+    if i == 2 {
+        p.hz = waves.frequency(1.0, 2, 9)
+        p.ax = 0.30
+        p.ay = 0.30
+        p.bx = 0.70
+        p.by = 0.70
+        p.gain = 1.0
+        p.phase = 180.0
+    }
+    if i == 3 {
+        p.aspect = 1.25
+        p.hz = 724.7
+        p.ax = 0.31
+        p.ay = 0.68
+        p.bx = 0.78
+        p.by = 0.29
+        p.gain = 0.73
+        p.phase = 72.0
+        p.damping = 0.006
+    }
+    p
+}
+
+fn rail(a: App) -> f32 { a.w - 322.0 }
+
+fn controls(a: App) -> Vec<Hit> {
+    let x = rail(a)
+    let l = x + 22.0
+    let h = a.h
+    let unit = (h - 56.0) / 624.0
+    let hits: Vec<Hit> = [
+        hit(.Tune, 28.0, h - 85.0, x - 56.0, 72.0)
+        hit(.Dial, 24.0, h - 142.0, 184.0, 52.0)
+        hit(.Prev, 214.0, h - 131.0, 33.0, 32.0)
+        hit(.Next, 250.0, h - 131.0, 33.0, 32.0)
+        hit(.Sweep, 294.0, h - 131.0, 78.0, 32.0)
+        hit(.Play, x - 239.0, h - 131.0, 69.0, 32.0)
+        hit(.Step, x - 166.0, h - 131.0, 44.0, 32.0)
+        hit(.Rate, x - 118.0, h - 131.0, 40.0, 32.0)
+        hit(.Reset, x - 74.0, h - 131.0, 60.0, 32.0)
+        hit(.Grains, l, 56.0 + 16.0 * unit, 67.0, 30.0)
+        hit(.Field, l + 68.0, 56.0 + 16.0 * unit, 60.0, 30.0)
+        hit(.Flat, l + 144.0, 56.0 + 16.0 * unit, 59.0, 30.0)
+        hit(.Spatial, l + 204.0, 56.0 + 16.0 * unit, 74.0, 30.0)
+        hit(.A, l, 56.0 + 88.0 * unit, 136.0, 32.0)
+        hit(.B, l + 142.0, 56.0 + 88.0 * unit, 136.0, 32.0)
+        hit(.Plate, stage(a).x, stage(a).y, stage(a).w, stage(a).h)
+    ]
+    hits.push(hit(.Clock, x - 126.0, h - 171.0, 108.0, 24.0))
+    let sliders: Vec<Control> = [.Gain, .Phase, .Aspect, .Damping, .Lift]
+    for i in 0..sliders.len() {
+        let id = sliders[i]
+        hits.push(hit(id, l, 56.0 + (128.0 + i.to_f32() * 46.0) * unit, 278.0, 44.0))
+    }
+    for i in 0..3 { hits.push(hit(.Mode(i), l, 56.0 + (404.0 + i.to_f32() * 26.0) * unit, 278.0, 26.0 * unit)) }
+    for i in 0..4 { hits.push(hit(.Study(i), l + i.to_f32() * 70.0, 56.0 + 529.0 * unit, 67.0, 32.0)) }
+    hits.push(hit(.Seed, l + 178.0, 56.0 + 577.0 * unit, 100.0, 30.0))
+    hits.push(hit(.Help, a.w - 333.0, 13.0, 62.0, 30.0))
+    hits.push(hit(.Open, a.w - 254.0, 13.0, 62.0, 30.0))
+    hits.push(hit(.Save, a.w - 188.0, 13.0, 62.0, 30.0))
+    hits.push(hit(.Export, a.w - 116.0, 13.0, 96.0, 30.0))
+    hits
+}

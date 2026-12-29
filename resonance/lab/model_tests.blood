@@ -1,0 +1,211 @@
+namespace lab
+
+test "saved mid-transition experiment restores the same frozen projection and seed" {
+    let a = start(false)
+    let _ = event(mut a, 4, 86.0, 0.0, 0)
+    let _ = event(mut a, 6, 0.1, 0.0, 0)
+    assert a.study.tilt > 0.0 && a.study.tilt < 1.0
+    let snapshot = save(a)
+    let b = start(true)
+    assert load(mut b, snapshot)
+    assert !moving(b)
+    assert save(b) == snapshot
+    let first = camera(a, true).project(0.23, 0.64, 0.82)
+    let restored = camera(b, true).project(0.23, 0.64, 0.82)
+    assert first.x == restored.x && first.y == restored.y
+    let _ = event(mut b, 4, 86.0, 0.0, 0)
+    assert b.study.tilt == 0.0
+}
+
+test "invalid documents do not replace the running experiment" {
+    let a = start(false)
+    let before = save(a)
+    let invalid = a.study.clone()
+    invalid.plate.damping = 0.0
+    assert !load(mut a, std.json.encode(invalid))
+    invalid = a.study.clone()
+    invalid.version += 1
+    assert !load(mut a, std.json.encode(invalid))
+    let plate = std.json.encode(a.study.plate)
+    assert !load(mut a, before.replace(plate, "{}"))
+    assert !load(mut a, "{")
+    assert !load(mut a, [255u8, 0])
+    assert save(a) == before && moving(a)
+}
+
+test "a completed return to plan reopens with driver placement enabled" {
+    let a = start(false)
+    a.playing = false
+    for _ in 0..2 {
+        let _ = event(mut a, 4, 86.0, 0.0, 0)
+        for _ in 0..40 { let _ = event(mut a, 6, 1.0 / 120.0, 0.0, 0) }
+        assert !moving(a)
+    }
+    let b = start(true)
+    assert load(mut b, save(a))
+    let _ = event(mut b, 1, 572.0, 411.0, 0)
+    assert b.study.plate.ax > 0.6
+}
+
+test "sweep and cycle phase depend on elapsed ticks rather than host frames" {
+    let a = start(true)
+    let b = start(true)
+    let _ = event(mut a, 1, 330.0, 745.0, 0)
+    let _ = event(mut a, 3, 330.0, 745.0, 0)
+    let _ = event(mut b, 1, 330.0, 745.0, 0)
+    let _ = event(mut b, 3, 330.0, 745.0, 0)
+    for _ in 0..10 { let _ = event(mut a, 6, 0.1, 0.0, 0) }
+    for _ in 0..60 { let _ = event(mut b, 6, 1.0 / 60.0, 0.0, 0) }
+    assert a.study.ticks == 360 && a.study.plate.hz == 1135.1
+    assert save(a) == save(b)
+    let _ = event(mut a, 1, 900.0, 700.0, 0)
+    let _ = event(mut a, 2, 750.0, 700.0, 0)
+    let _ = event(mut a, 3, 750.0, 700.0, 0)
+    assert !moving(a) && cycle(a.study) == 210 && a.study.ticks == 360
+}
+
+test "a keyboard step at the clock limit still yields a reopenable frame" {
+    let a = start(true)
+    a.study.ticks = 1000000000
+    let _ = event(mut a, 4, 46.0, 0.0, 0)
+    let file = save(a)
+    assert load(mut a, file)
+    assert cycle(a.study) == 1000000001 % 240
+    assert a.study.ticks >= 144
+}
+
+test "irregular and high refresh clocks reach the same sweep tick and stop on the first terminal tick" {
+    for fps in [10u64, 50, 60, 165] {
+        let a = start(true)
+        a.study.plate.hz = 1751.9
+        let _ = event(mut a, 1, 330.0, 745.0, 0)
+        let _ = event(mut a, 3, 330.0, 745.0, 0)
+        for _ in 0..(4 * fps) { let _ = event(mut a, 6, 1.0 / fps.to_f64(), 0.0, 0) }
+        assert a.study.ticks == 540 && a.study.plate.hz == 1799.9
+        let _ = event(mut a, 6, 0.09, 0.0, 0)
+        assert !moving(a) && a.study.ticks == 541 && a.study.plate.hz == 1800.0
+        let _ = event(mut a, 1, 330.0, 745.0, 0)
+        let _ = event(mut a, 3, 330.0, 745.0, 0)
+        let _ = event(mut a, 6, 0.012, 0.0, 0)
+        assert a.study.plate.hz == 25.0 && a.study.ticks == 541
+    }
+}
+
+test "a keyboard action ends a drag before replacing its subject" {
+    let a = start(true)
+    let _ = event(mut a, 1, 75.0, 745.0, 0)
+    let _ = event(mut a, 4, 52.0, 0.0, 0)
+    let _ = event(mut a, 2, 175.0, 745.0, 0)
+    assert a.study.plate.hz == preset(3).hz
+    let _ = event(mut a, 1, 489.0, 393.0, 0)
+    let before = save(a)
+    let _ = event(mut a, 4, 63.0, 0.0, 0)
+    let _ = event(mut a, 2, 550.0, 420.0, 0)
+    assert a.help && save(a) == before
+}
+
+test "drag release applies the last coordinate but never replays a stationary modifier change" {
+    let a = start(true)
+    let hz = a.study.plate.hz
+    let _ = event(mut a, 1, 96.0, 745.0, 0)
+    let _ = event(mut a, 3, 196.0, 745.0, 0)
+    assert a.study.plate.hz == hz + 10.0
+    let _ = event(mut a, 1, 96.0, 745.0, 1)
+    let _ = event(mut a, 2, 126.0, 745.0, 1)
+    let _ = event(mut a, 3, 126.0, 745.0, 0)
+    assert a.study.plate.hz == hz + 40.0
+    let _ = event(mut a, 1, 96.0, 745.0, 0)
+    let _ = event(mut a, 0, 960.0, 680.0, 0)
+    let _ = event(mut a, 3, 186.0, 560.0, 0)
+    assert a.study.plate.hz == hz + 40.0
+}
+
+test "keyboard nudges leave minimum damping and reach the next plate mode" {
+    let a = start(true)
+    a.study.plate.damping = 0.001
+    a.focus = .Damping
+    let _ = event(mut a, 4, 39.0, 0.0, 0)
+    assert a.study.plate.damping > 0.001
+    a.focus = .Phase
+    let _ = event(mut a, 4, 39.0, 0.0, 4)
+    assert a.study.plate.phase == 1.0
+    a.focus = .Next
+    let _ = event(mut a, 4, 13.0, 0.0, 0)
+    assert (a.study.plate.hz - 1214.16776839).abs() < 0.000001
+    a.study.plate.aspect = 1.015
+    a.study.plate.hz = waves.frequency(1.015, 1, 1)
+    let _ = event(mut a, 4, 39.0, 0.0, 1)
+    let _ = event(mut a, 4, 37.0, 0.0, 1)
+    let _ = event(mut a, 4, 13.0, 0.0, 0)
+    assert a.study.plate.hz == waves.frequency(1.015, 2, 1)
+}
+
+test "trackpad deltas accumulate only on the control under the pointer" {
+    let a = start(true)
+    let hz = a.study.plate.hz
+    let _ = event(mut a, 2, 96.0, 745.0, 0)
+    for _ in 0..19 { let _ = event(mut a, 5, 1.0, 0.0, 0) }
+    assert a.study.plate.hz == hz
+    let _ = event(mut a, 5, 2.0, 0.0, 0)
+    assert a.study.plate.hz == hz - 1.0
+    let _ = event(mut a, 2, 1139.0, 311.0, 0)
+    let _ = event(mut a, 5, -20.0, 0.0, 0)
+    assert a.study.plate.phase == 1.0
+}
+
+test "seeded settling reduces motion at grain sites and repeats exactly" {
+    let e = initial()
+    let field = waves.solve(e.plate, SIDE)
+    let cloud = scatter(field, e, 1024)
+    let original = scatter(field, e, 1024)
+    let before = 0.0f32
+    let after = 0.0f32
+    for i in 0..cloud.len() {
+        let particle = cloud[i]
+        let start = value(field.samples, position(particle, 0.0))
+        let rest = value(field.samples, position(particle, 1.0))
+        before += start.re * start.re + start.im * start.im
+        after += rest.re * rest.re + rest.im * rest.im
+        assert particle.end.x == original[i].end.x && particle.end.y == original[i].end.y
+    }
+    assert before > 0.0 && after < before * 0.1
+    e.seed += 1
+    assert scatter(field, e, 1)[0].start.x != cloud[0].start.x
+}
+
+test "mode selection preserves the narrow fundamental and skips cancelled rows" {
+    let a = start(true)
+    a.study.plate.hz = 30.0
+    a.study.plate.damping = 0.001
+    a.field = waves.solve(a.study.plate, 17)
+    a.focus = .Mode(0)
+    let _ = event(mut a, 4, 13.0, 0.0, 0)
+    assert (a.study.plate.hz - 30.35419421).abs() < 0.00000001
+    assert (waves.solve(a.study.plate, 17).peak - 0.127277).abs() < 0.00001
+    a.study.plate.bx = 0.5
+    a.study.plate.by = 0.5
+    a.study.plate.gain = 1.0
+    a.study.plate.phase = 180.0
+    a.study.plate.hz = 833.0
+    a.field = waves.solve(a.study.plate, 17)
+    let _ = event(mut a, 4, 13.0, 0.0, 0)
+    assert a.study.plate.hz == 833.0
+    assert frequency_text(waves.frequency(1.255, 8, 3)) != frequency_text(waves.frequency(1.255, 1, 7))
+}
+
+test "the trace resolves both sides of the narrow fundamental" {
+    let p = initial().plate
+    p.damping = 0.001
+    let points = spectrum(p)
+    let top = waves.rms(p, [waves.frequency(1.0, 1, 1)])[0]
+    for hz in [29.3f64, 30.4, 31.0, 33.1] {
+        let x = ((hz - 25.0) / 1775.0).to_f32()
+        let i = 1u64
+        while points[i].x < x { i += 1 }
+        let a = points[i - 1]
+        let b = points[i]
+        let y = a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x)
+        let db = 20.0 * (waves.rms(p, [hz])[0] / top).log10()
+        assert ((y.to_f64() - 1.0) * 80.0 - db).abs() < 1.0
+    }
+}
