@@ -10,7 +10,7 @@ function place(element, slot) {
   })
 }
 
-export function media({ video, size, resolve, notify }) {
+export function media({ module, video, size, resolve, notify }) {
   const cover = document.querySelector('#cover')
   const session = navigator.mediaSession
   let current, worker, url
@@ -59,7 +59,7 @@ export function media({ video, size, resolve, notify }) {
       publish()
       size(2, cover.width, cover.height)
     }
-    worker.postMessage({ art })
+    worker.postMessage({ module, art })
   }
   video.onresize = () => size(3, video.videoWidth, video.videoHeight)
   video.onemptied = () => size(3, 0, 0)

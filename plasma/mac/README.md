@@ -7,6 +7,7 @@ bun plasma/mac/bundle.ts            # plasma/mac/build/Plasma.app
 APP=plasma/mac/build/Plasma.app/Contents/MacOS/Plasma
 $APP --capture DIR                  # pictures of every mode in both themes
 $APP --smoke FOLDER                 # play a folder silently and print JSON
+bun plasma/mac/check.ts [DIR]       # run both with made-up songs and videos, and save the results
 ```
 
 Both check modes keep their library in a new folder under `/private/tmp` and remove it afterwards. They never select the sound device. Neither shows a window. `--smoke` also opens one hidden window, to check the menu bar, the window sizes and the event loop. The exit code is 1 when any check fails.
