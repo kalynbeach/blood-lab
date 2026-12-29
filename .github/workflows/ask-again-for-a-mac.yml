@@ -2,7 +2,12 @@ name: Ask again for a Mac
 
 on:
   workflow_run:
-    workflows: [Plasma for Mac]
+    workflows:
+      - Archive for Mac
+      - Eigen for Mac
+      - Feedback for Mac
+      - Plasma for Mac
+      - Resonance for Mac
     types: [requested]
 
 permissions:
