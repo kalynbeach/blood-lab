@@ -5,13 +5,26 @@ on:
     paths: &paths
       - workspace.blood
       - package.lock
-      - plasma/**
+      - plasma/**/*.blood
       - "!plasma/web/**"
       - "!plasma/web_audio/**"
+      - "!plasma/**/*_tests.blood"
+      - "!plasma/**/*_spec.blood"
+      - "!plasma/**/tests.blood"
+      - plasma/mac/**
+      - plasma/mac_audio/**
+      - plasma/light/tools/metal/**
+      - plasma/panel/tools/shoot/**
+      - plasma/panel/fonts/DepartureMono-Regular.otf
+      - plasma/panel/fonts/OFL.txt
+      - plasma/brand/Plasma.icns
       - "!plasma/**/*.md"
+      - "!plasma/**/.gitignore"
+      - "!plasma/mac_audio/tests/*.[cm]"
       - .github/workflows/plasma-mac.yml
       - .github/actions/setup/**
-      - .github/screen.swift
+      - .github/test.ts
+      - .github/screen.c
   push:
     branches: [main]
     paths: *paths
@@ -25,32 +38,54 @@ concurrency:
 
 jobs:
   check:
-    name: Blood and Mac app
+    name: Mac app
     runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/blood/v1/pkgs
+            ~/.cache/blood/objs
+          key: blood-mac-arm64-${{ hashFiles('package.lock', 'workspace.blood', 'plasma/**/package.blood') }}
       - uses: ./.github/actions/setup
         id: setup
-        with:
-          brew: ffmpeg flac
-      - run: blood check
-      - run: blood lint
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-      - run: blood test
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      - name: Install FFmpeg
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 5 --max-time 60 https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-arm64.gz -o ffmpeg.gz
+          echo '8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa  ffmpeg.gz' | shasum -a 256 -c -
+          mkdir -p bin
+          gunzip -c ffmpeg.gz > bin/ffmpeg
+          chmod +x bin/ffmpeg
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: bun plasma/mac/bundle.ts
         id: app
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       - name: Make the screen large enough for Plasma's window
         id: screen
         if: ${{ !cancelled() && steps.app.outcome == 'success' }}
-        run: swift .github/screen.swift
-      - run: bun plasma/mac/check.ts mac-check
+        run: |
+          clang .github/screen.c -framework CoreGraphics -framework CoreFoundation -o "$RUNNER_TEMP/screen"
+          "$RUNNER_TEMP/screen"
+      - name: Test Mac packages and play files through Plasma
         id: played
-        if: ${{ !cancelled() && steps.screen.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        env:
+          BLOOD_NO_VERDICT_CACHE: 1
+          PLAY: ${{ steps.screen.outcome == 'success' }}
+        run: |
+          time nice -n 15 bun .github/test.ts &
+          tests=$!
+          status=0
+          if [[ $PLAY == true ]]; then
+            time bun plasma/mac/check.ts mac-check || status=$?
+          fi
+          wait "$tests"
+          exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.played.outcome == 'failure' }}
         with:
