@@ -1,9 +1,9 @@
 name: Set up Plasma's tools
 description: Install Bun, the Blood release this commit pins and any extra tools
 inputs:
-  brew:
-    description: Homebrew packages to install
-    default: ""
+  ffmpeg:
+    description: Set to true to install the FFmpeg that makes the sound and video files the checks play
+    default: "false"
   browser:
     description: Set to true to install the headless Chromium the browser checks use
     default: "false"
@@ -26,14 +26,22 @@ runs:
         echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
         "$HOME/.blood/bin/blood" --version
         "$HOME/.blood/bin/blood" pkg fetch
-    - name: Install ${{ inputs.brew }}
-      if: inputs.brew != ''
+    - name: Install FFmpeg
+      if: inputs.ffmpeg == 'true'
       shell: bash
-      env:
-        HOMEBREW_NO_AUTO_UPDATE: 1
-        HOMEBREW_NO_INSTALL_CLEANUP: 1
-        PACKAGES: ${{ inputs.brew }}
-      run: brew install --quiet $PACKAGES
+      run: |
+        case "$RUNNER_OS $RUNNER_ARCH" in
+          "macOS ARM64") build=darwin-arm64 hash=8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa ;;
+          "Linux X64") build=linux-x64 hash=bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa ;;
+          *) echo "::error::No FFmpeg is pinned for $RUNNER_OS $RUNNER_ARCH"; exit 1 ;;
+        esac
+        mkdir -p "$RUNNER_TEMP/ffmpeg"
+        cd "$RUNNER_TEMP/ffmpeg"
+        curl -fsSL --retry 3 --max-time 60 "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-$build.gz" -o ffmpeg.gz
+        echo "$hash  ffmpeg.gz" | shasum -a 256 -c -
+        gunzip ffmpeg.gz
+        chmod +x ffmpeg
+        echo "$PWD" >> "$GITHUB_PATH"
     - name: Install headless Chromium
       if: inputs.browser == 'true'
       shell: bash
