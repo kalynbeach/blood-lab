@@ -197,6 +197,11 @@ try {
   await capture("invalid")
   assert.deepEqual(await save("after-invalid"), initial)
   await run(`(() => {
+    const pending = Promise.withResolvers()
+    const earlier = new TextEncoder().encode(JSON.stringify(${JSON.stringify(swept)}))
+    const slow = { size: earlier.byteLength, arrayBuffer: () => pending.promise }
+    dispatchEvent(Object.assign(new Event("drop"), { dataTransfer: { files: [slow] } }))
+    window.finishSlowDrop = () => pending.resolve(earlier.buffer)
     const study = ${JSON.stringify(initial)}
     const p = study.plate
     Object.assign(p, { bx: p.ax, by: p.ay, phase: 180, gain: 1 })
@@ -208,6 +213,8 @@ try {
   const cancelled = await save("cancellation")
   assert.equal(cancelled.plate.gain, 1)
   assert.equal(cancelled.plate.phase, 180)
+  await run("finishSlowDrop()")
+  assert.deepEqual(await save("latest"), cancelled, "A delayed file replaced the newer experiment")
   await reopen(join(out, "initial.resonance.json"))
   await key("?")
   await capture("help")

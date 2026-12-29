@@ -103,14 +103,16 @@ async function start() {
     }
   }
 
+  let openRequest = 0
   async function open(file) {
     if (!file) return
+    const request = ++openRequest
     if (file.size > fileCapacity) return report(4)
-    let data
-    try { data = new Uint8Array(await file.arrayBuffer()) }
-    catch { return report(4) }
-    buffer(data.length).set(data)
-    wasm.rs_load(handle, bytes, data.length)
+    const data = await file.arrayBuffer().catch(() => null)
+    if (request !== openRequest) return
+    if (!data) return report(4)
+    buffer(data.byteLength).set(new Uint8Array(data))
+    wasm.rs_load(handle, bytes, data.byteLength)
     last = undefined
     refresh()
   }
