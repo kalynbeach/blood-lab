@@ -69,6 +69,24 @@ impl bind.Pack for Preset {
 
 priv const SAVE_PREFIX: str = "Plasma/1:"
 
+pub struct SaveSnapshot { priv model: Model }
+
+pub fn snapshot(m: Model) -> SaveSnapshot {
+    let lib = m.library
+    let library = Library {
+        next: lib.next, started: lib.started, roots: lib.roots.clone()
+        tracks: lib.tracks.clone(), lists: lib.lists.clone(), pending: lib.pending.clone()
+        extensions: lib.extensions.clone()
+    }
+    SaveSnapshot { model: Model {
+        library, queue: m.queue.clone(), settings: m.settings.clone(), transport: m.transport
+        position_ms: m.position_ms, duration_ms: m.duration_ms, heard_ms: m.heard_ms, counted: m.counted
+        scan: m.scan.clone(), notice: m.notice.clone(), back: m.back, now_ms: m.now_ms, dirty: m.dirty
+    } }
+}
+
+pub fn SaveSnapshot.encode(s: SaveSnapshot) -> str { save(s.model) }
+
 pub fn save(m: Model) -> str {
     let data = Vec.with_capacity<u8>(m.library.tracks.len() * 128 + 512)
     m.pack(mut data.items)

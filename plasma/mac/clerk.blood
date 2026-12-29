@@ -5,7 +5,7 @@ const ART_SIDE: u32 = 640
 struct Picture { w: u32, h: u32, rgba: Vec<u8> }
 
 enum Chore {
-    Keep { dir: str, model: player.Model, frames: Frames }
+    Keep { dir: str, snapshot: player.SaveSnapshot, frames: Frames }
     Art { track: player.TrackId, path: str }
 }
 
@@ -38,7 +38,7 @@ fn Clerk.shutdown(c: Clerk) { c.chores.close() }
 fn Clerk.run(c: view Clerk) needs { std.sys.Fs, Disk, Bell } {
     while (try c.chores.recv()).ok() is .Some(chore) {
         let done: Done = match chore {
-            .Keep { dir, model, frames } => .Kept(keep_all(dir, model, frames))
+            .Keep { dir, snapshot, frames } => .Kept(keep_all(dir, snapshot, frames))
             .Art { track, path } => .Art { track, picture: cover_of(path) }
         }
         let _ = c.done.try_send(done)
@@ -46,9 +46,9 @@ fn Clerk.run(c: view Clerk) needs { std.sys.Fs, Disk, Bell } {
     }
 }
 
-fn keep_all(dir: str, model: player.Model, frames: Frames) -> bool needs { std.sys.Fs } {
+fn keep_all(dir: str, snapshot: player.SaveSnapshot, frames: Frames) -> bool needs { std.sys.Fs } {
     try {
-        keep(dir, player.save(model))?
+        keep(dir, snapshot.encode())?
         keep_frames(dir, frames)?
         true
     } catch { std.sys.IoError { .. } => false }
