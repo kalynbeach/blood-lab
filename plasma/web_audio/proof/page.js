@@ -68,8 +68,7 @@ async function ready(limiter = false) {
   equalize({ limiter })
   run("Volume", { value: 1 })
   run("Play")
-  while (!takes.length) await wait(5)
-  await wait(100)
+  while (!takes[0]?.blocks.length) await wait(5)
 }
 
 function sound(take = takes.at(-1)) {
@@ -395,7 +394,8 @@ window.proof = {
     await until("Loaded", 1)
     run("Seek", { ms })
     run("Play")
-    await wait(1500)
+    const deadline = performance.now() + 1500
+    while (!(last(1)?.ms >= ms + 500) && performance.now() < deadline) await wait(5)
     const [left, right] = await samples(whole)
     let first = ms * 48 + 1
     while (!left[first] && !right[first]) first++
