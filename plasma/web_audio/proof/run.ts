@@ -186,16 +186,16 @@ const scenarios: Record<string, Scenario> = {
   "broken sound": { call: ["broken", "a.wav", "hollow.flac"], pass: refused },
   "broken sound before a cue": { call: ["silent", "hollow.flac", "a.wav"], pass: r => r.order.join() === "Loaded 1,Failed 1,Loaded 2,Ended 2" },
   limiter: { call: ["limiter", "loud.wav"], pass: r => !r.before && r.litAt >= 48000 - 2048 && r.litAt < 48000 + 9600 && r.held && !r.afterCut },
-  flood: { call: ["flood", "a.wav", "tone.webm"], pass: r => r.most <= 2 && r.started < 10 && r.order.join() === "Loaded 1,Advanced 2" },
+  flood: { call: ["flood", "a.wav", "tone.webm"], pass: r => r.most <= 2 && r.started <= 3 && r.order.join() === "Loaded 1,Advanced 2" },
   superseded: { call: ["superseded", "a.mp3"], pass: r => r.reason === "superseded" && r.reads === 1 && r.reused && r.sound },
   crossfade: { call: ["crossfade", "a.wav", "b.wav", 1000], pass: r => Math.abs(r.frames - (FRAMES - 48000)) <= 1 && r.misses === 0 },
   rebuild: { call: ["rebuild", "tone.wav"], pass: r => r.replaced && r.oldState === "closed" && r.playing && r.soundAfter },
   locked: { call: ["lockedStart", "tone.wav"], pass: r => r.contexts === 0 && r.position === 0, gesture: { call: ["lockedEnd"], pass: r => r.contexts === 2 && r.position > 0 } },
   "video after a song": { call: ["lockedStart", "tone.wav"], pass: r => r.contexts === 0, gesture: { call: ["thenVideo", "tone.webm"], pass: r => !r.activation && r.position > 500 } },
   "no isolation": { call: ["plain", "tone.wav"], pass: r => !r.isolated && r.position > 0 && r.warnings.length === 1 && r.copyHeardSilent, isolated: false },
-  "stream wav": { call: ["stream", "long.wav", 25], pass: streamed },
-  "stream flac": { call: ["stream", "long.flac", 25], pass: streamed },
-  "stream mp3": { call: ["stream", "long.mp3", 25], pass: streamed },
+  "stream wav": { call: ["stream", "long.wav", 25, 2], pass: streamed },
+  "stream flac": { call: ["stream", "long.flac", 25, 2], pass: streamed },
+  "stream mp3": { call: ["stream", "long.mp3", 25, 2], pass: streamed },
 }
 
 const chosen = Object.keys(scenarios).filter(name => !wanted.length || wanted.some(part => name.startsWith(part)))
