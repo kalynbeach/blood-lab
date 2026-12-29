@@ -126,11 +126,12 @@ export function lighting({ wasm, handle, read, copyHeard, limiting, refresh }) {
       if (picture !== drawn) still(fallback, scale, dark, JSON.parse(details))
       drawn = picture
     }
-    last = now
     const live = gpu || state & 16 ? moving : moving & 2
-    if (live && state & 16) refresh()
-    if (live && !(state & 4)) redraw()
-    else last = 0
+    const equalizer = live && state & 16
+    const animate = live && !(state & 4)
+    last = equalizer || animate ? now : 0
+    if (equalizer) refresh()
+    if (animate) redraw()
   }
   async function connect() {
     if (!navigator.gpu || closed) return
