@@ -53,7 +53,7 @@ function fixtures() {
   }
   if (files.has("tone.webm")) files.add("tone.wav")
   if (files.has("center.flac")) files.add("whole.wav")
-  if (files.has("stereo8.flac")) files.add("whole.wav")
+  if (mac && files.has("stereo8.flac")) files.add("whole.wav")
   if (files.has("hollow.flac")) files.add("a44.flac")
   for (const name of ["a", "b"]) {
     if (files.has(name + ".mp3")) files.add(name + ".wav")
@@ -83,7 +83,10 @@ async function prepare() {
     "loud.wav": () => wav(48000, 32, 48000 * 4, i => i < 48000 ? tone(i) : 14 * tone(i)),
   }
   for (const [name, generate] of Object.entries(sources)) if (files.has(name)) await save(name, generate())
-  for (const name of ["whole44", "a44", "b44"]) if (files.has(name + ".flac")) await $`flac -s -f ${name}.wav`.cwd(media).quiet()
+  const flac = (name: string, level = 5) => mac
+    ? $`flac -s -f -${level} ${name}.wav`.cwd(media).quiet()
+    : $`ffmpeg -v error -i ${name}.wav -c:a flac -sample_fmt s16 -compression_level ${level} ${name}.flac`.cwd(media).quiet()
+  for (const name of ["whole44", "a44", "b44"]) if (files.has(name + ".flac")) await flac(name)
   if (files.has("hollow.flac")) {
     const hollow = await Bun.file(join(media, "a44.flac")).bytes()
     let sound = 4
@@ -93,16 +96,21 @@ async function prepare() {
   for (const name of ["a", "b"]) {
     if (files.has(name + ".mp3")) {
       await $`ffmpeg -v error -y -i ${name}.wav -c:a pcm_s16le ${name}16.wav`.cwd(media).quiet()
-      await $`lame --quiet -b 256 ${name}16.wav ${name}.mp3`.cwd(media).quiet()
+      if (mac) await $`lame --quiet -b 256 ${name}16.wav ${name}.mp3`.cwd(media).quiet()
+      else await $`ffmpeg -v error -i ${name}16.wav -c:a libmp3lame -b:a 256k ${name}.mp3`.cwd(media).quiet()
     }
-    if (files.has(name + "44.mp3")) await $`lame --quiet -V 2 ${name}44.wav ${name}44.mp3`.cwd(media).quiet()
+    if (files.has(name + "44.mp3")) {
+      if (mac) await $`lame --quiet -V 2 ${name}44.wav ${name}44.mp3`.cwd(media).quiet()
+      else await $`ffmpeg -v error -i ${name}44.wav -c:a libmp3lame -q:a 2 ${name}44.mp3`.cwd(media).quiet()
+    }
     if (files.has(name + "44.m4a")) {
       if (mac) await $`afconvert -f m4af -d aac -b 256000 ${name}44.wav ${name}44.m4a`.cwd(media).quiet()
       else await Bun.write(join(media, name + "44.m4a"), Bun.file(join(import.meta.dir, name + "44.m4a")))
     }
   }
   if (files.has("center.flac")) await $`ffmpeg -v error -y -i whole.wav -af ${"pan=5.1|c2=c0"} -c:a flac center.flac`.cwd(media).quiet()
-  if (files.has("stereo8.flac")) {
+  if (!mac && files.has("stereo8.flac")) await Bun.write(join(media, "stereo8.flac"), Bun.file(join(import.meta.dir, "stereo8.flac")))
+  if (mac && files.has("stereo8.flac")) {
     await $`ffmpeg -v error -y -i whole.wav -c:a pcm_u8 stereo8.wav`.cwd(media).quiet()
     await $`flac -s -f stereo8.wav`.cwd(media).quiet()
   }
@@ -110,8 +118,11 @@ async function prepare() {
   const long = ["wav", "flac", "mp3"].filter(kind => files.has(`long.${kind}`))
   if (long.length) {
     await $`ffmpeg -v error -y -f lavfi -i ${"aevalsrc=0.2*sin(2*PI*t*(200+t/9))|0.2*sin(2*PI*330*t):s=44100:d=90"} -af aloop=loop=29:size=${90 * 44100} -c:a pcm_s16le long.wav`.cwd(media).quiet()
-    if (long.includes("flac")) await $`flac -s -f -1 long.wav`.cwd(media).quiet()
-    if (long.includes("mp3")) await $`lame --quiet -b 192 -q 9 long.wav long.mp3`.cwd(media).quiet()
+    if (long.includes("flac")) await flac("long", 1)
+    if (long.includes("mp3")) {
+      if (mac) await $`lame --quiet -b 192 -q 9 long.wav long.mp3`.cwd(media).quiet()
+      else await $`ffmpeg -v error -i long.wav -c:a libmp3lame -b:a 192k -compression_level 9 long.mp3`.cwd(media).quiet()
+    }
   }
   if (built) await $`cp -R ${resolve(built)} ${join(site, "audio")}`.quiet()
   else await $`bun ${resolve(import.meta.dir, "../build.ts")} ${join(site, "audio")}`.quiet()
@@ -194,7 +205,7 @@ const groups: Record<string, Scenario>[] = [{
   "stream wav": { call: ["stream", "long.wav", 25, 2], pass: streamed },
 }, {
   limiter: { call: ["limiter", "loud.wav"], pass: r => !r.before && r.litAt >= 48000 - 2048 && r.litAt < 48000 + 9600 && r.held && !r.afterCut },
-  flood: { call: ["flood", "a.wav", "tone.webm"], pass: r => r.most <= 2 && r.started <= 3 && r.order.join() === "Loaded 1,Advanced 2" },
+  flood: { call: ["flood", "a.wav", "stereo8.flac"], pass: r => r.most <= 2 && r.started <= 3 && r.order.join() === "Loaded 1,Advanced 2" },
   superseded: { call: ["superseded", "a.mp3"], pass: r => r.reason === "superseded" && r.reads === 1 && r.reused && r.sound },
   crossfade: { call: ["crossfade", "a.wav", "b.wav", 1000], pass: r => Math.abs(r.frames - (FRAMES - 48000)) <= 1 && r.misses === 0 },
   rebuild: { call: ["rebuild", "tone.wav"], pass: r => r.replaced && r.oldState === "closed" && r.playing && r.soundAfter },
