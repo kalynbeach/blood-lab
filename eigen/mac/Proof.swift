@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 
 private struct Failed: LocalizedError {
     let message: String
@@ -146,4 +147,78 @@ private struct Failed: LocalizedError {
     guard colors.count > 10 else { throw Failed(message: "Empty export") }
     print("Sampled \(original.attempted), \(original.failures) failed. Camera, color, library replay and 32-matrix enumeration passed.")
     print("PNG \(image.width) × \(image.height) decoded with \(colors.count) channel values.")
+}
+
+@MainActor func exerciseWindow(_ studio: Studio, _ window: NSWindow, _ out: URL) async throws {
+    guard CGPreflightScreenCaptureAccess(), let desk = window.contentView else {
+        throw Failed(message: "Window proof requires existing screen capture permission.")
+    }
+    try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    window.collectionBehavior = [.transient, .ignoresCycle]
+    window.level = .init(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+    window.ignoresMouseEvents = true
+    window.animationBehavior = .none
+    window.orderBack(nil)
+    defer { window.orderOut(nil) }
+    studio.recipe = Recipe(family: 3, order: 2, x: 0.2, y: 0.3, span: 4, palette: 3, exposure: 3)
+    try await until(studio) { studio.canExport }
+    guard let plate = findPlate(desk) else { throw Failed(message: "No native canvas") }
+    func checkRoot(_ bitmap: NSBitmapImageRep, _ rect: CGRect, _ x: Double, _ y: Double, _ name: String) throws {
+        let column = Int(rect.minX + x * rect.width)
+        let row = Int(Double(bitmap.pixelsHigh) - rect.minY - y * rect.height)
+        for i in (column - 2)...(column + 2) {
+            for j in (row - 2)...(row + 2) {
+                if let color = bitmap.colorAt(x: i, y: j)?.usingColorSpace(.sRGB), color.redComponent > 0.4 { return }
+            }
+        }
+        throw Failed(message: "\(name) missing +i at (\(column), \(row))")
+    }
+    func capture(_ name: String, _ x: Double, _ y: Double) async throws {
+        try await until(studio) { studio.canExport }
+        try await Task.sleep(for: .milliseconds(180))
+        guard !NSApp.isActive, !window.isKeyWindow,
+              let target = try await SCShareableContent.currentProcess.windows.first(where: { $0.windowID == window.windowNumber })
+        else { throw Failed(message: "No background test window") }
+        let config = SCStreamConfiguration()
+        config.width = Int(window.frame.width)
+        config.height = Int(window.frame.height)
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        config.ignoreGlobalClipSingleWindow = true
+        let image = try await SCScreenshotManager.captureImage(
+            contentFilter: SCContentFilter(desktopIndependentWindow: target), configuration: config)
+        try png(image).write(to: out.appendingPathComponent(name + ".png"))
+        try checkRoot(NSBitmapImageRep(cgImage: image), plate.convert(plate.bounds, to: nil), x, y, name)
+    }
+    func mouse(_ type: NSEvent.EventType, _ x: Double, _ y: Double, _ clicks: Int = 1) {
+        let p = plate.convert(CGPoint(x: plate.bounds.width * x, y: plate.bounds.height * y), to: nil)
+        let event = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
+        window.sendEvent(event)
+    }
+    try await capture("roots", 0.45, 0.675)
+    mouse(.leftMouseDown, 0.45, 0.675, 2)
+    try await capture("zoom", 0.45, 0.675)
+    guard studio.recipe.span == 2, let cursor = studio.cursor, abs(cursor.x + 0.05) < 0.001, abs(cursor.y - 0.175) < 0.001
+    else { throw Failed(message: "Wrong pointer coordinates after zoom") }
+    mouse(.leftMouseDragged, 0.58, 0.55)
+    mouse(.leftMouseUp, 0.58, 0.55)
+    try await capture("drag", 0.58, 0.55)
+    window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: "\u{f703}", charactersIgnoringModifiers: "\u{f703}",
+        isARepeat: false, keyCode: 124)!)
+    try await capture("right", 0.53, 0.55)
+    try studio.save("Upper half")
+    studio.recipe.reset()
+    window.setContentSize(NSSize(width: 845, height: 610))
+    try await capture("small", 0.5, 0.75)
+    guard let saved = try Study.load(studio.directory).studies.first else { throw StudioError.library }
+    studio.restore(saved.recipe)
+    try await capture("restored", 0.53, 0.55)
+    let url = out.appendingPathComponent("print.png")
+    try await studio.export(to: url)
+    guard let bitmap = NSBitmapImageRep(data: try Data(contentsOf: url)), bitmap.pixelsWide == 3000, bitmap.pixelsHigh == 3000
+    else { throw StudioError.image }
+    try checkRoot(bitmap, CGRect(x: 0, y: 0, width: 3000, height: 3000), 0.53, 0.55, "print")
+    print("Tracked +i through window zoom, drag, right arrow, resize, replay and export.")
 }

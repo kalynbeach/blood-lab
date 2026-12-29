@@ -35,7 +35,7 @@ let recipe = initial,
   paused = false,
   exporting = false,
   failed = false
-let toast, request, drag
+let toast, request, pointer, drag
 
 function notice(message, persistent = false) {
   clearTimeout(toast)
@@ -158,6 +158,7 @@ function change(next, resume = false) {
     art.style.transform = `translate(${dx}%, ${dy}%) scale(${previous.span / next.span})`
   }
   recipe = next
+  readPosition()
   revision++
   for (const id of fields) $(id).value = recipe[id]
   $("familyName").textContent = families[recipe.family]
@@ -221,29 +222,51 @@ function point(event) {
     0.5 - (event.clientY - bounds.top) / bounds.height,
   ]
 }
+function readPosition() {
+  const label = $("position")
+  if (!pointer) {
+    label.hidden = true
+    return
+  }
+  const [u, v] = point(pointer)
+  label.hidden = Math.abs(u) > 0.5 || Math.abs(v) > 0.5
+  label.textContent =
+    "Re " + (recipe.x + u * recipe.span).toFixed(5) + "   Im " + (recipe.y + v * recipe.span).toFixed(5)
+}
+new ResizeObserver(readPosition).observe(plate)
+window.addEventListener("resize", readPosition)
+window.addEventListener("scroll", readPosition)
 plate.onwheel = (e) => {
   e.preventDefault()
   zoom(Math.exp(-clamp(e.deltaY * (e.deltaMode ? 0.04 : 0.002), -1, 1)), ...point(e))
 }
 plate.ondblclick = (e) => zoom(2, ...point(e))
 plate.onpointerdown = (e) => {
-  if (!e.isPrimary || e.button !== 0) return
+  if (!e.isPrimary || e.button !== 0 || drag) return
   plate.setPointerCapture(e.pointerId)
-  drag = { point: point(e), x: recipe.x, y: recipe.y }
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY }
+  pointer = { clientX: e.clientX, clientY: e.clientY }
+  readPosition()
 }
-plate.onlostpointercapture = () => (drag = undefined)
-plate.onpointerleave = () => ($("position").hidden = true)
-plate.onpointermove = (e) => {
-  if (!e.isPrimary) return
-  const [u, v] = point(e)
+plate.onlostpointercapture = (e) => {
+  if (drag?.id === e.pointerId) drag = undefined
+}
+plate.onpointerleave = (e) => {
+  if (!e.isPrimary || (drag && drag.id !== e.pointerId)) return
+  pointer = undefined
+  readPosition()
+}
+plate.onpointerenter = plate.onpointermove = (e) => {
+  if (!e.isPrimary || (drag && drag.id !== e.pointerId)) return
+  pointer = { clientX: e.clientX, clientY: e.clientY }
   if (drag) {
-    const x = constrain(drag.x + (drag.point[0] - u) * recipe.span)
-    const y = constrain(drag.y + (drag.point[1] - v) * recipe.span)
+    const { width, height } = plate.getBoundingClientRect()
+    const x = constrain(recipe.x + ((drag.x - e.clientX) / width) * recipe.span)
+    const y = constrain(recipe.y + ((e.clientY - drag.y) / height) * recipe.span)
+    drag.x = e.clientX
+    drag.y = e.clientY
     change({ ...recipe, x, y })
-  }
-  $("position").hidden = false
-  $("position").textContent =
-    "Re " + (recipe.x + u * recipe.span).toFixed(5) + "   Im " + (recipe.y + v * recipe.span).toFixed(5)
+  } else readPosition()
 }
 $("minus").onclick = () => zoom(0.8)
 $("plus").onclick = () => zoom(1.25)

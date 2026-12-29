@@ -1,10 +1,15 @@
 import SwiftUI
 
+enum ProofMode: String {
+    case view = "--proof"
+    case window = "--window-proof"
+}
+
 @main @MainActor struct Eigen {
     static func main() {
         let app = NSApplication.shared
-        let proof = CommandLine.arguments.dropFirst().first == "--proof"
-        app.setActivationPolicy(proof ? .prohibited : .regular)
+        let proof = CommandLine.arguments.dropFirst().first.flatMap(ProofMode.init(rawValue:))
+        app.setActivationPolicy(proof == nil ? .regular : .prohibited)
         let delegate = Delegate(proof: proof)
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
@@ -12,18 +17,18 @@ import SwiftUI
 }
 
 @MainActor final class Delegate: NSObject, NSApplicationDelegate {
-    let proof: Bool
+    let proof: ProofMode?
     var window: NSWindow?
 
-    init(proof: Bool) { self.proof = proof }
+    init(proof: ProofMode?) { self.proof = proof }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let directory = proof
+        let directory = proof != nil
             ? FileManager.default.temporaryDirectory.appendingPathComponent("Eigen-\(UUID().uuidString)")
             : URL.applicationSupportDirectory.appendingPathComponent("lab.blood.eigen/Studies")
         let studio = Studio(directory: directory)
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1190, height: 820),
-                              styleMask: proof ? .borderless : [.titled, .closable, .miniaturizable, .resizable],
+                              styleMask: proof == .view ? .borderless : [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.title = "Eigen"
@@ -34,11 +39,16 @@ import SwiftUI
         window.contentView = desk
         self.window = window
         studio.render()
-        if proof {
+        if let proof {
             Task {
                 do {
-                    let target = CommandLine.arguments.dropFirst(2).first ?? "proof/mac"
-                    try await exercise(studio, desk, URL(filePath: target, directoryHint: .isDirectory))
+                    let target = CommandLine.arguments.dropFirst(2).first ?? (proof == .window ? "proof/window" : "proof/mac")
+                    let out = URL(filePath: target, directoryHint: .isDirectory)
+                    if proof == .window {
+                        try await exerciseWindow(studio, window, out)
+                    } else {
+                        try await exercise(studio, desk, out)
+                    }
                     try FileManager.default.removeItem(at: directory)
                     exit(0)
                 } catch {

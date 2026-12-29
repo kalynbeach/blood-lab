@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { mkdir } from "node:fs/promises"
 import { resolve } from "node:path"
 import { chromium } from "playwright-core"
+import { initial } from "./site/recipe.js"
 import { serve } from "./serve.ts"
 
 const proof = resolve(import.meta.dir, "../proof/web")
@@ -204,6 +205,37 @@ try {
   assert(await page.locator(".scroll").evaluate((el) => el.scrollWidth <= el.clientWidth))
   await shot("phone")
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.setViewportSize({ width: 1108, height: 924 })
+  await page.click("#library")
+  await page.setInputFiles("#file", {
+    name: "roots.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ ...initial, family: 3, order: 2, span: 4 })),
+  })
+  await page.locator("#collection").waitFor({ state: "hidden" })
+  await complete()
+  const plate = await page.locator("#plate").boundingBox()
+  const real = plate.x + plate.width / 2
+  const imaginary = plate.y + plate.height / 4
+  await page.mouse.click(real, imaginary)
+  await page.keyboard.press("ArrowUp")
+  assert.match(await page.innerText("#position"), /Im 1\.24000/)
+  await page.keyboard.press("0")
+  await page.mouse.down()
+  await page.mouse.wheel(0, -500 * Math.log(2))
+  await page.waitForFunction(() => document.querySelector("#zoom").value === "2.00×")
+  await page.mouse.move(real + 1, imaginary)
+  await page.mouse.up()
+  await complete()
+  assert.match(await page.innerText("#position"), /Im 1\.00000/)
+  const roots = await shot("roots")
+  const bright = await page.evaluate(async ([url, x, y]) => {
+    const image = await createImageBitmap(await (await fetch(url)).blob())
+    const ctx = new OffscreenCanvas(5, 5).getContext("2d")
+    ctx.drawImage(image, 2 - x, 2 - y)
+    return ctx.getImageData(0, 0, 5, 5).data.some((value, i) => i % 4 === 0 && value > 100)
+  }, ["data:image/png;base64," + roots.toString("base64"), real + 1, imaginary])
+  assert(bright, "Expected +i under the pointer after zooming mid-drag")
   assert.deepEqual(errors, [])
   console.info({ partial, original, zoomed, panned, pngBytes: png.length, errors })
 } finally {

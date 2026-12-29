@@ -56,27 +56,31 @@ final class PlateView: NSView {
                                        owner: self, userInfo: nil))
     }
 
-    override func mouseMoved(with event: NSEvent) { studio.cursor = focus(event) }
+    override func mouseEntered(with event: NSEvent) { focus(event) }
+    override func mouseMoved(with event: NSEvent) { focus(event) }
     override func mouseExited(with event: NSEvent) { studio.cursor = nil }
 
-    private func focus(_ event: NSEvent) -> CGPoint {
+    @discardableResult private func focus(_ event: NSEvent) -> CGPoint {
         let p = convert(event.locationInWindow, from: nil)
-        return CGPoint(x: p.x / bounds.width - 0.5, y: p.y / bounds.height - 0.5)
+        let point = CGPoint(x: p.x / bounds.width - 0.5, y: p.y / bounds.height - 0.5)
+        studio.cursor = bounds.contains(p) ? point : nil
+        return point
     }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        last = focus(event)
-        if event.clickCount == 2 { studio.recipe.zoom(2, at: focus(event)) }
+        last = event.locationInWindow
+        let point = focus(event)
+        if event.clickCount == 2 { studio.recipe.zoom(2, at: point) }
     }
 
     override func mouseUp(with event: NSEvent) { last = nil }
 
     override func mouseDragged(with event: NSEvent) {
         guard let origin = last else { return }
-        let next = focus(event)
-        studio.cursor = next
-        studio.recipe.pan(origin.x - next.x, origin.y - next.y)
+        focus(event)
+        let next = event.locationInWindow
+        studio.recipe.pan((origin.x - next.x) / bounds.width, (origin.y - next.y) / bounds.height)
         last = next
     }
 

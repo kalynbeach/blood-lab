@@ -4,7 +4,7 @@ Explore eigenvalue distributions of small real Bohemian matrices. Drag to pan an
 
 ## Run
 
-Use Blood 0.0.22, Bun and the Xcode command line tools on Apple silicon with macOS 15 or later. The web build uses LLVM 22’s `wasm-ld`. Set `BLOOD_WASM_LD` if it lives outside `/opt/homebrew/opt/lld@22/bin`. Both builds use the repository’s copy of Departure Mono with its OFL license.
+Use Blood 0.0.26, Bun and the Xcode command line tools on Apple silicon with macOS 15 or later. The web build uses LLVM 22’s `wasm-ld`. Set `BLOOD_WASM_LD` if it lives outside `/opt/homebrew/opt/lld@22/bin`. Both builds use the repository’s copy of Departure Mono with its OFL license.
 
 From the repository root, build either host or run `bun eigen/build.ts` for both.
 
@@ -73,4 +73,14 @@ bun eigen/web/check.js --compare-mac
 
 The web check uses Playwright Core 1.58.0. It needs its Chromium headless shell installed, or `CHROMIUM_HEADLESS_SHELL` pointing at a compatible binary. Omit `--compare-mac` to run the browser check alone. With that option, the test decodes the 3000-square opening prints from both hosts and compares every channel. That check covers one recipe on the tested builds. Other platforms and compiler versions can round differently.
 
-Both proofs use disposable libraries and write captures under `eigen/proof`. Native proof sends events directly to an offscreen AppKit view. It skips system file panels and physical trackpad gestures. The bundle is signed ad hoc for local use. See the [independent reference checks](reference/README.md) for matrix construction, numerical tolerances and fault injection.
+The browser test also checks the displayed coordinates after keyboard navigation and locates +i in a Chromium screenshot after zooming during a drag. The native `--proof` check sends events to an offscreen view and reads its drawing cache. It cannot verify window composition.
+
+To verify the actual Mac window, run the following from the repository root in a session with existing screen capture permission.
+
+```sh
+eigen/build/Eigen.app/Contents/MacOS/Eigen --window-proof eigen/proof/window
+```
+
+This mode keeps the titled window behind the desktop without activation. ScreenCaptureKit captures only that window. Two order-2 companion matrices with a zero diagonal give roots ±1 and ±i. An off-center camera makes a vertical flip detectable. The test sends synthetic events through the window and checks the position of +i within two pixels after zoom, drag, keyboard pan, resize, library replay and a 3000-square export.
+
+All checks use disposable libraries and write captures under `eigen/proof`. They skip system file panels and physical trackpad gestures. The bundle is signed ad hoc for local use. See the [independent reference checks](reference/README.md) for matrix construction, numerical tolerances and fault injection.
