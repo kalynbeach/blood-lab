@@ -47,7 +47,7 @@ export async function capture(folder: string, names: string[], samples = 0): Pro
         const page: Page = await open(server.url.href, 400, 300, 1)
         const out: Record<string, { times: number[], compile: number }> = {}
         for (const name of names) out[name] = await page.run(`draw(${JSON.stringify(name)}, ${count ? 1 : total}, ${count})`)
-        page.close()
+        await page.close()
         return out
       }
       const times = await run(false)
