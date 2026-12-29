@@ -18,6 +18,16 @@ Local video keeps the media element's clock and sends its sound through the same
 
 ## Verification
 
-Run `bun plasma/web/check.js` after building with the shared panel and player. Set `CHROMIUM_HEADLESS_SHELL` to a Chromium headless shell with WebGPU support if the Playwright 1208 binary is unavailable. The check launches a muted temporary profile and three loopback origins, one with a file from another release. It uses the origin private file system and invented WAVs. The quota and permission states are injected. The stale writer check adds the next copy from another transaction and closes the page before the refused save has ended. `--shell` runs just graphics, keyboard modes, browser shortcuts, idle and offline checks when the panel is a stub.
+Run `bun plasma/web/check.js` after building with the shared panel and player. The check looks for Playwright's Chromium headless shell revision 1208. Set `CHROMIUM_HEADLESS_SHELL` to use another binary with WebGPU and H.264/AAC support.
+
+On Ubuntu 26.04 x64 the check uses WebGPU over OpenGL ES. A local run needs LLVM 22's linker, Mesa and permission to start Chromium's sandbox. The Linux job on GitHub Actions runs without the browser sandbox. For a headless machine with Xvfb, run these commands from the workspace root.
+
+```sh
+PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64 bunx playwright@1.58.2 install --only-shell chromium
+BLOOD_WASM_LD=/usr/bin/wasm-ld-22 bun plasma/web/build.ts
+xvfb-run -a bun plasma/web/check.js
+```
+
+The check launches a muted temporary profile and three loopback origins, one with a file from another release. It uses the origin private file system and invented WAVs. The quota and permission states are injected. The stale writer check adds the next copy from another transaction and closes the page before the refused save has ended. `--shell` runs just graphics, keyboard modes, browser shortcuts, idle and offline checks when the panel is a stub.
 
 In Safari and Firefox, check folder input and drag and drop with nested directories, then reload and re-open the folder. Verify that ratings and playlist membership follow relative paths. Check real playback after a gesture, supported codecs, video sync, media keys, full screen, IME editing, keyboard focus and spoken names with a screen reader. Verify offline launch after closing every tab.
