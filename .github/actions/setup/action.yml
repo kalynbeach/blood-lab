@@ -37,4 +37,8 @@ runs:
     - name: Install headless Chromium
       if: inputs.browser == 'true'
       shell: bash
-      run: bunx playwright@1.58.2 install --only-shell chromium
+      run: |
+        if [[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]; then
+          export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64
+        fi
+        bunx playwright@1.58.2 install --only-shell chromium
