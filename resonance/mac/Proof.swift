@@ -8,6 +8,26 @@ private struct Experiment: Decodable {
 }
 
 @MainActor
+private func checkDriver(_ view: Instrument, at point: CGPoint) throws {
+    try view.redraw()
+    let side = 24
+    let center = CGFloat(side) / 2
+    var pixels = [SIMD4<UInt8>](repeating: .zero, count: side * side)
+    try pixels.withUnsafeMutableBytes { bytes in
+        guard let layer = view.layer,
+              let probe = CGContext(data: bytes.baseAddress, width: side, height: side, bitsPerComponent: 8,
+                                    bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw Failure("Cannot inspect the driver overlay.") }
+        probe.translateBy(x: center - point.x, y: center + point.y)
+        probe.scaleBy(x: 1, y: -1)
+        layer.render(in: probe)
+    }
+    guard pixels.contains(where: { $0.x > 200 && $0.z < 150 })
+    else { throw Failure("Driver A was not drawn at the mouse release position.") }
+}
+
+@MainActor
 func proof(_ folder: URL) throws {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let size = CGSize(width: 1300, height: 860)
@@ -31,7 +51,8 @@ func proof(_ folder: URL) throws {
     }
     func drag(_ start: CGPoint, _ end: CGPoint) throws {
         for kind in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
-            let point = view.convert(kind == .leftMouseDown ? start : end, to: nil)
+            let input = kind == .leftMouseDown ? start : end
+            let point = CGPoint(x: input.x, y: view.bounds.height - input.y)
             guard let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
                 timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
             else { throw Failure("Cannot create a pointer event.") }
@@ -92,10 +113,12 @@ func proof(_ folder: URL) throws {
     guard try !lab.open(bad), try lab.save() == saved else { throw Failure("Invalid file changed the experiment.") }
     try capture("error")
     try drag(CGPoint(x: 96, y: 745), CGPoint(x: 196, y: 745))
-    try drag(CGPoint(x: 489, y: 393), CGPoint(x: 549, y: 433))
+    let destination = CGPoint(x: 549, y: 503)
+    try drag(CGPoint(x: 489, y: 393), destination)
     let moved = try state().plate
     guard abs(moved.hz - swept.plate.hz - 10) < 0.001, moved.ax > 0.55, moved.ay > 0.55
     else { throw Failure("Dial or plate drag failed.") }
+    try checkDriver(view, at: destination)
     try capture("drag")
     try key("\t", code: 48)
     try key("\u{F703}", code: 124, mods: .option)

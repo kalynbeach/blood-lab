@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 private final class Controls: CALayer {
     var content: Frame?
-    override func draw(in ctx: CGContext) { content?.paint(in: ctx, height: bounds.height) }
+    override func draw(in ctx: CGContext) { content?.paint(in: ctx) }
 }
 
 final class Instrument: NSView {

@@ -6,7 +6,7 @@ Tune a vibrating plate, scatter 48,000 grains and watch them collect along quiet
 
 ## Run it
 
-Use Blood 0.0.22 and Bun. The Mac build targets Apple silicon, macOS 15 or later and the Xcode command line tools. The web build needs LLVM 22's `wasm-ld`. Set `BLOOD_WASM_LD` if it's outside `/opt/homebrew/opt/lld@22/bin/`.
+Use Blood 0.0.26 and Bun. The Mac build targets Apple silicon, macOS 15 or later and the Xcode command line tools. The web build needs LLVM 22's `wasm-ld`. Set `BLOOD_WASM_LD` if it's outside `/opt/homebrew/opt/lld@22/bin/`.
 
 From the repository root, build and open either app.
 
@@ -66,6 +66,8 @@ At 1×, 240 display ticks take four seconds and the sweep advances 12 Hz per sec
 Run `bun resonance/check.ts` on an Apple silicon Mac. Set `CHROMIUM_HEADLESS_SHELL` to a Chromium headless shell if the Playwright 1208 binary is unavailable. The script runs the nested Blood workspace's checks, builds both apps, drives a hidden AppKit window and exercises the served site and standalone file in isolated headless profiles.
 
 Both hosts must save the same experiment after a 40 Hz sweep and reproduce their own exports after reopening it. The script compares every decoded RGBA channel of the two 3200 × 3200 stills. The mean absolute difference must stay below one 8-bit level. See `resonance/build/proof/web/comparison.json` for the mean and maximum and `resonance/build/proof/` for captures.
+
+The Mac check inspects the actual control layer around the release point after dragging A. Its PNG snapshots use a separate bitmap context. When changing the Mac renderer, also open the app, check that the toolbar sits above the plate and drag A off center. The ring should follow the pointer after resizing, too.
 
 For just the model and controls, run `cd resonance && blood check && blood test && blood lint`. To render a saved file without opening a window, use the built binary.
 

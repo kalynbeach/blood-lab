@@ -20,12 +20,10 @@ struct Frame: Decodable {
         let c, t: String
     }
 
-    func paint(in ctx: CGContext, height: CGFloat) {
+    func paint(in ctx: CGContext) {
         ctx.saveGState()
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState(); ctx.restoreGState() }
-        ctx.translateBy(x: 0, y: height)
-        ctx.scaleBy(x: 1, y: -1)
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
         for op in ops {
             guard let rgb = Int(op.c.dropFirst(), radix: 16) else { continue }
@@ -234,7 +232,11 @@ final class Renderer {
               let data = ctx.data else { throw Failure("Could not allocate the image.") }
         let frame = try draw(into: texture, size: size, exporting: viewport == nil)
         texture.getBytes(data, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
-        if viewport != nil { frame.paint(in: ctx, height: size.height) }
+        if viewport != nil {
+            ctx.translateBy(x: 0, y: size.height)
+            ctx.scaleBy(x: 1, y: -1)
+            frame.paint(in: ctx)
+        }
         guard let image = ctx.makeImage() else { throw Failure("Could not read the rendered image.") }
         return (frame, image)
     }
