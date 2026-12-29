@@ -1,5 +1,32 @@
 namespace web_audio
 
+test "the video strip matches a full mixer across wraps and EQ changes" {
+    let strip = Strip {}
+    let full = sound.Mixer.new()
+    assert strip.mixer.room(.Now) == 256
+    let block = [0.0f32; 256]
+    let expected = [0.0f32; 256]
+    for step in 0u64..128 {
+        if step == 17 || step == 65 {
+            let bands = [3.0f32; 10]
+            strip.mixer.equalize(step == 17, -2.0, bands, true)
+            full.equalize(step == 17, -2.0, bands, true)
+        }
+        for i in 0u64..256 { block[i] = ((step + i) % 53).to_f32() / 128.0 - 0.2 }
+        if step % 23 == 1 { block[0] = -4.0 }
+        assert full.feed(.Now, block) == 128
+        let limited = strip.run(mut block)
+        if step == 0 {
+            assert !limited
+        } else {
+            let done = full.render(mut expected)
+            assert done.frames == 128 && done.limited == limited
+            if step == 1 { assert limited }
+        }
+        for i in 0u64..256 { assert std.f32.to_bits(block[i]) == std.f32.to_bits(expected[i]) }
+    }
+}
+
 priv fn tone(hz: f64, rate: f64, i: u64) -> f64 { 0.5 * std.f64.sin(2.0 * std.f64.PI * hz * i.to_f64() / rate) }
 
 priv fn wave(hz: f64, rate: u32, from: u64, n: u64) -> Vec<f32> {
