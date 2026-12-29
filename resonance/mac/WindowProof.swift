@@ -15,8 +15,16 @@ func windowProof(_ window: NSWindow, _ view: Instrument) async throws {
     else { throw Failure("Cannot find the Resonance window.") }
     let filter = SCContentFilter(desktopIndependentWindow: target)
 
-    func check(_ name: String, x: Int, y: Int) async throws {
+    func platePoint(_ u: CGFloat, _ v: CGFloat) -> CGPoint {
         window.layoutIfNeeded()
+        let width = max(view.bounds.width, window.contentMinSize.width) - 374
+        let height = max(view.bounds.height, window.contentMinSize.height) - 268
+        let side = min(width, height)
+        return CGPoint(x: 26 + width / 2 + side * (u - 0.5), y: 96 + height / 2 + side * (v - 0.5))
+    }
+
+    func check(_ name: String, at point: CGPoint) async throws {
+        let x = Int(point.x.rounded()), y = Int(point.y.rounded())
         let config = SCStreamConfiguration()
         config.width = Int(window.frame.width)
         config.height = Int(window.frame.height)
@@ -46,16 +54,22 @@ func windowProof(_ window: NSWindow, _ view: Instrument) async throws {
             let ready = gold > 30 && grains > 50
             if ready || ContinuousClock.now >= deadline {
                 try image.writePNG(to: folder.appendingPathComponent(name + ".png"))
-                print(name, "driver pixels:", gold, "bright grain samples:", grains)
+                print(name, view.bounds.size, point, "driver pixels:", gold, "bright grain samples:", grains)
                 guard ready else { throw Failure("Missing driver or Metal plate at \(name).") }
                 return
             }
         } while true
     }
 
-    try await check("initial", x: 489, y: 392)
-    try drag(window, CGPoint(x: 489, y: 392), CGPoint(x: 549, y: 503))
-    try await check("drag", x: 549, y: 503)
-    window.setContentSize(CGSize(width: 960, height: 680))
-    try await check("compact", x: 361, y: 379)
+    let center = platePoint(0.5, 0.5)
+    let destination = platePoint(0.6, 0.7)
+    try await check("initial", at: center)
+    try drag(window, center, destination)
+    try await check("drag", at: destination)
+    var size = window.contentMinSize
+    if view.bounds.size == size { size.width += 64 }
+    window.setContentSize(size)
+    let resized = platePoint(0.6, 0.7)
+    guard resized != destination else { throw Failure("Window did not resize.") }
+    try await check("resized", at: resized)
 }

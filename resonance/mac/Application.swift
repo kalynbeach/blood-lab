@@ -42,7 +42,7 @@ private final class Application: NSObject, NSApplicationDelegate, NSWindowDelega
     init(size: CGSize, testing: Bool) throws {
         self.testing = testing
         let screen = NSScreen.main?.visibleFrame.size ?? size
-        let initial = testing ? size : CGSize(width: min(screen.width, size.width), height: min(screen.height - 32, size.height))
+        let initial = CGSize(width: min(screen.width, size.width), height: min(screen.height - 32, size.height))
         instrument = try Instrument(size: initial, reduced: testing || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         window = NSWindow(contentRect: instrument.bounds, styleMask: [.titled, .closable, .resizable, .miniaturizable],
                           backing: .buffered, defer: false)
