@@ -143,7 +143,7 @@ function refuse(fault) {
 
 async function prepare(deck) {
   try {
-    const source = await openSource(deck.file, shelf, file => decodeWhole(deck, file))
+    const source = await openSource(deck.file, shelf, file => decodeWhole(deck, file), () => deck.closed)
     if (deck.closed) return shelf.retire(source, true)
     deck.source = source
   } catch (error) {
