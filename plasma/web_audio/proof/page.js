@@ -137,6 +137,8 @@ function level(heard, hz, from, frames) {
 }
 
 window.proof = {
+  dropouts: () => ring ? misses() : 0,
+
   async index(name) {
     const shelf = new Shelf(await WebAssembly.compileStreaming(fetch("./audio/web_audio.wasm")))
     const song = new File(Array(96).fill(file(name)), name)

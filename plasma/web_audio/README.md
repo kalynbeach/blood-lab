@@ -29,7 +29,7 @@ The resampler is the polyphase Blackman-windowed sinc in `pkg/audio`. From 44.1 
 
 `bun plasma/web_audio/build.ts OUT_DIR` builds the module and copies the scripts. `plasma/web/build.ts` runs it.
 
-`bun plasma/web_audio/proof/run.ts [--built=DIR] [--tries=N] [NAME...]` plays invented files through `playback.js` in a muted headless Chromium and records what the worklet sent to the output. It needs `ffmpeg`, `flac`, `lame` and `afconvert`. Set `CHROMIUM_HEADLESS_SHELL` if the Playwright 1208 binary is unavailable. Names select scenarios by prefix. `--tries` repeats a failed scenario, up to N runs in all, and prints every failure. The GitHub checks use 3, because sound on those shared Macs sometimes drops out for a moment.
+`bun plasma/web_audio/proof/run.ts [--built=DIR] [--tries=N] [NAME...]` plays invented files through `playback.js` in a muted headless Chromium and records what the worklet sent to the output. It needs `ffmpeg`, `flac`, `lame` and `afconvert`. Set `CHROMIUM_HEADLESS_SHELL` if the Playwright 1208 binary is unavailable. Names select scenarios by prefix. `--tries` repeats a scenario that failed while the sound dropped out, up to N runs in all, and prints every failure. Any other failure is final. The GitHub checks use 3, because sound on those shared Macs sometimes drops out for a moment.
 
 Run `bun plasma/web_audio/proof/run.ts` for the full suite in one browser. This builds the audio module once, generates one set of fixtures and exits with a failure if any check fails. Allow about five minutes. Keep other Blood commands out of the same checkout while the module builds.
 
