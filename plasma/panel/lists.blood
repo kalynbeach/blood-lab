@@ -106,8 +106,9 @@ fn side_index(a: App, source: player.Source) -> u64 {
 
 fn adder(a: App, l: Layout) -> Option<Control> {
     let .Some(r) = pane_rect(l, .Side) else { return .None }
+    let scroll = offset(a, l, .Side)
     for e in side(a) {
-        let y = e.y + 23.0 - offset(a, l, .Side)
+        let y = e.y + 23.0 - scroll
         if e.head == "Playlists" && y > 9.0 && y < r.h - 9.0 { return .Some(Control { act: .NewList, x: r.x + r.w - 17.0, y: r.y + y, r: 11.0, size: 14.0 }) }
     }
     .None
