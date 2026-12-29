@@ -34,6 +34,8 @@ end
 
 Dir.mktmpdir("archive-proof-") do |tmp|
   work = File.realpath(tmp)
+  proof = ARGV.empty? ? work : File.expand_path(ARGV.fetch(0))
+  Dir.mkdir(proof, 0700) unless ARGV.empty?
   @env = { "ARCHIVE_HOME" => "#{work}/db", "TMPDIR" => work }
   @cli = "#{work}/archive"
   FileUtils.cp(File.expand_path("../build/archive", __dir__), @cli)
@@ -96,7 +98,7 @@ Dir.mktmpdir("archive-proof-") do |tmp|
   check((File.stat("#{@env["ARCHIVE_HOME"]}/catalog.json").mode & 077).zero?, "catalog permissions")
   app = File.expand_path("../build/Archive.app/Contents/MacOS/Archive", __dir__)
   2.times do |launch|
-    captures = "#{work}/proof-#{launch}"
+    captures = "#{proof}/proof-#{launch}"
     _, err, status = Open3.capture3(@env, app, "--proof", captures)
     check(status.success?, "background app #{launch} failed #{err}")
     if launch.zero?
@@ -182,7 +184,7 @@ Dir.mktmpdir("archive-proof-") do |tmp|
   check(cli("sample", shared, code: 3).size == 2, "partial scan retained malformed set")
   failures = cli("issues", code: 3).fetch("scan")
   check(failures.size == 3, "partial status after restart")
-  captures = "#{work}/partial"
+  captures = "#{proof}/partial"
   _, err, status = Open3.capture3(@env, app, "--proof", captures)
   check(status.success?, "background app failed to open partial index #{err}")
   check(JSON.parse(File.read("#{captures}/skipped.json")) == failures.map { |i| i.fetch("path") }, "GUI skipped files differ")
