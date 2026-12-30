@@ -4,7 +4,7 @@ Explore eigenvalue distributions of small real Bohemian matrices. Drag to pan an
 
 ## Run
 
-Use Blood 0.0.26, Bun and the Xcode command line tools on Apple silicon with macOS 15 or later. The web build uses LLVM 22’s `wasm-ld`. Set `BLOOD_WASM_LD` if it lives outside `/opt/homebrew/opt/lld@22/bin`. Both builds use the repository’s copy of Departure Mono with its OFL license.
+Use Blood 0.0.27, Bun and the Xcode command line tools on Apple silicon with macOS 15 or later. The web build uses LLVM 22’s `wasm-ld`. Set `BLOOD_WASM_LD` if it lives outside `/opt/homebrew/opt/lld@22/bin`. Both builds use the repository’s copy of Departure Mono with its OFL license.
 
 From the repository root, build either host or run `bun eigen/build.ts` for both.
 

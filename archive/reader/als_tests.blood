@@ -209,9 +209,13 @@ test "reject incomplete or competing Live Set structures and backwards clips" {
 test "recognize UTF-8 XML declarations and reject damaged versions or encoding mismatches" {
     let text = only("")
     let normal = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+    assert refused("\u{FEFF}$text") is .None
     assert refused(text.replace(normal, "<?xml version = '1.0' standalone='yes'?>")) is .None
     assert refused(text.replace(normal, "<?xml version='1.0' encoding='utf-8' standalone='no'?>")) is .None
-    for invalid in ["<?xml version='1*0'?>", "<?xml?>", "<?xml version='1.0' encoding='UTF-16'?>", "<?XML version='1.0'?>"] {
-        assert refused(text.replace(normal, invalid)) == .Some(0)
-    }
+    let cases: Vec<(str, u64)> = [
+        ("<?xml version='1*0'?>", 0), ("<?xml version='1.0' encoding='UTF-16'?>", 0),
+        ("<?xml?>", 2), ("<?XML version='1.0'?>", 2), (" <?xml version='1.0'?>", 3),
+        ("\u{FEFF}<?XML version='1.0'?>", 5),
+    ]
+    for (invalid, at) in cases { assert refused(text.replace(normal, invalid)) == .Some(at) }
 }
