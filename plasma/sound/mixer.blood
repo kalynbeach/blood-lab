@@ -89,10 +89,18 @@ pub fn Mixer.reset(mut m: Mixer) {
     clear_eq(mut m.eq)
 }
 
-pub fn Mixer.equalize(mut m: Mixer, on: bool, preamp: f32, bands: [f32; 10], limiter: bool) {
-    configure(mut m.eq, on, preamp, bands)
-    m.limiter = limiter
-    if !limiter { m.gain = 1.0 }
+@derive(Copy)
+pub struct EqSettings {
+    pub on: bool
+    pub preamp: f32
+    pub bands: [f32; 10]
+    pub limiter: bool
+}
+
+pub fn Mixer.equalize(mut m: Mixer, settings: EqSettings) {
+    configure(mut m.eq, settings.on, settings.preamp, settings.bands)
+    m.limiter = settings.limiter
+    if !m.limiter { m.gain = 1.0 }
 }
 
 pub fn Mixer.join(mut m: Mixer, fade_frames: u64) {

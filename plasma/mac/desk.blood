@@ -424,14 +424,17 @@ priv fn Desk.roll_film(mut d: Desk) -> bool needs { Paint } {
     false
 }
 
-fn Desk.observe(mut d: Desk, heard: bool, limiting: bool) {
+@derive(Copy)
+struct PlaybackStatus { heard: bool, limiting: bool }
+
+fn Desk.observe(mut d: Desk, playback: PlaybackStatus) {
     let dt = std.num.min(d.now_ns - d.scope_ns, 100000000).to_f32() / 1000000000.0
     d.scope_ns = d.now_ns
     let stirs = panel.stirring(d.face.app)
     if !d.playing_now() && d.scope.still { return }
-    d.scope.observe(d.heard, stirs && heard, dt)
+    d.scope.observe(d.heard, stirs && playback.heard, dt)
     if panel.listening(d.face.app) {
-        panel.hear(mut d.face.app, d.scope, limiting && d.playing_now())
+        panel.hear(mut d.face.app, d.scope, playback.limiting && d.playing_now())
         d.scene.invalidate()
     }
 }
