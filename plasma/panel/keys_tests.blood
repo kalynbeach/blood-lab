@@ -1,5 +1,17 @@
 namespace panel
 
+test "first play starts at the first selected row from the keyboard, menu or media keys" {
+    for start in [Msg.Do(.Play), .Player(.Restart), .Player(.Toggle), .Player(.Play)] {
+        let a = demo.many(4)
+        pick_only(mut a, 1)
+        pick_toggle(mut a, 3)
+        demo.tell(mut a, start.clone())
+        assert a.player.queue.current == .Some(a.rows[1]) && a.player.transport is .Playing
+        demo.tell(mut a, .Player(.Play))
+        assert a.player.transport is .Playing
+    }
+}
+
 test "single keys drive playback, and typing in the search field never does" {
     let b = bench(demo.app())
     b.keys("c")
@@ -69,7 +81,9 @@ test "Option with an arrow moves a playlist row" {
     let from = b.rig.a.picked.cursor
     b.click(500.0, 340.0, ui.Mods { cmd: true })
     b.click(500.0, 340.0, ui.Mods { cmd: true })
-    assert b.rig.a.picked.count == 1 && b.rig.a.picked.cursor != from
+    assert b.rig.a.picked.count == 1 && b.rig.a.picked.cursor == from
+    b.key(ENTER)
+    assert now_playing(b.rig.a) == was[from]
     b.key(DOWN, ui.Mods { opt: true })
     assert entries(b.rig.a, "Sunday kitchen")[from + 1] == was[from] && b.rig.a.picked.cursor == from + 1
     b.key(UP, ui.Mods { opt: true })
@@ -114,10 +128,11 @@ test "Shift with a digit switches mode and brackets walk the visualizers" {
     b.keys("[[[")
     assert b.rig.a.player.settings.visual is .Artwork
     b.keys("f")
-    assert !b.rig.a.full
+    assert b.shell.core.fullscreen && !b.rig.a.full
+    b.shell.core.fullscreen = false
     demo.tell(mut b.rig.a, .Filled(true))
     b.key(ESCAPE)
-    assert b.rig.a.full && mode(b.rig.a) == .Stage
+    assert b.shell.core.fullscreen && b.rig.a.full && mode(b.rig.a) == .Stage
     b.keys("@", shift)
     assert mode(b.rig.a) == .Compact
     b.keys("v", shift)
@@ -146,9 +161,13 @@ test "a smart playlist counts its matches as it is written and refuses a loop" {
     b.click(field.x + 20.0, field.y + 10.0)
     b.keys("dead reck")
     assert b.rig.a.sheet is .Smart(d) && d.matches == .Some(4u64)
+    assert b.press("Live updating")
+    assert b.rig.a.sheet is .Smart(d) && !d.live && d.matches == .Some(4u64)
     assert b.press("Save") && b.has("Reckon, 4 tracks")
     let id = list_named(b.rig.a, "Reckon")
     demo.tell(mut b.rig.a, .Draft(.Smart(.Some(id))))
+    demo.tell(mut b.rig.a, .Draft(.Value(0, "Marrow Coast")))
+    assert b.rig.a.sheet is .Smart(d) && !d.live && d.matches == .Some(5u64)
     demo.tell(mut b.rig.a, .Draft(.Field(0, .List)))
     demo.tell(mut b.rig.a, .Draft(.ListValue(0, id)))
     assert b.rig.a.sheet is .Smart(d) && d.looped && !ready(b.rig.a)
@@ -160,17 +179,33 @@ test "track info writes only the tags that changed" {
     b.key(DOWN, ui.Mods { shift: true })
     b.keys("i", ui.Mods { cmd: true })
     assert b.has("Title, mixed") && b.has("Artist")
-    let field = b.at("Album,")
+    assert b.has("Album")
     let genre = b.at("Genre")
     b.click(genre.x + 100.0, genre.y + 10.0)
     b.keys("a", ui.Mods { cmd: true })
     b.keys("Slow")
-    assert b.press("Save") && field.w == 0.0
-    for t in b.rig.a.player.library.tracks {
+    assert b.press("Save") && b.rig.a.sheet is .None
+    for name in ["Magnetic North", "Half Fathom", "Leadline"] {
+        let t = b.rig.a.player.library.tracks.find { t => player.title(t) == name } ?? fail std.NotFound {}
         let g = player.tags(t)
-        if g.title == "Magnetic North" || g.title == "Half Fathom" { assert g.genre == "Slow" && g.artist == "Dead Reckoners" }
-        if g.title == "Leadline" { assert g.genre == "Rock" }
+        assert g.genre == (if name == "Leadline" { "Rock" } else { "Slow" }) && g.artist == "Dead Reckoners" && g.album == "Drift Compass"
     }
+}
+
+test "a bad number blocks the entire bulk edit, and a blank clears only its own field" {
+    let a = demo.many(2)
+    pick_only(mut a, 0)
+    pick_range(mut a, 1)
+    demo.tell(mut a, .Track(.Info))
+    demo.tell(mut a, .Draft(.Tag(5, "1999")))
+    demo.tell(mut a, .Draft(.Tag(6, "2x")))
+    demo.tell(mut a, .Confirm)
+    assert a.sheet is .Info(_) && !ready(a)
+    for t in a.player.library.tracks { assert player.tags(t).year != 1999 && player.tags(t).track > 0 }
+    demo.tell(mut a, .Draft(.Tag(6, "")))
+    demo.tell(mut a, .Confirm)
+    assert a.sheet is .None
+    for t in a.player.library.tracks { assert player.tags(t).year == 1999 && player.tags(t).track == 0 }
 }
 
 test "a menu is walked with arrows, chosen with Enter and left with Escape" {

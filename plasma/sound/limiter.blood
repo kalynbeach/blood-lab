@@ -1,10 +1,10 @@
 namespace sound
 
 priv const ATTACK: u64 = 48
-priv const CEILING: f64 = 0.9660508632659912
+pub const CEILING: f64 = 0.9660508632659912
 priv const RELEASE: f64 = 0.9997396172388102
 
-priv fn output(samples: [Stereo], mut envelope: [f64], look: u64, enabled: bool, mut gain: f64, mut lr: [f32]) -> bool {
+priv fn output(samples: [Stereo], mut envelope: [f64], look: u64, enabled: bool, mut gain: f64, mut lr: [f32], mut meter: [u8]) -> bool {
     let n = envelope.len()
     for g in mut envelope { g = 1.0 }
     if enabled {
@@ -27,6 +27,7 @@ priv fn output(samples: [Stereo], mut envelope: [f64], look: u64, enabled: bool,
         }
         gain = std.f64.min(gain, envelope[i])
         if gain < 1.0 { limited = true }
+        if !meter.is_empty() { meter[i] = if gain < 1.0 { 1 } else { 0 } }
         lr[2 * i] = (samples[i].l * gain).to_f32()
         lr[2 * i + 1] = (samples[i].r * gain).to_f32()
     }

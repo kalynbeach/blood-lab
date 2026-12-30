@@ -177,7 +177,12 @@ class Session {
       },
     })
     this.decoder.ondequeue = () => this.wake?.()
-    this.decoder.configure(config)
+    try {
+      this.decoder.configure(config)
+    } catch (error) {
+      this.close()
+      throw error
+    }
   }
 
   decode(data, frames, rate) {
@@ -222,9 +227,14 @@ class Compressed {
     const answer = await AudioDecoder.isConfigSupported(config).catch(() => null)
     if (!answer?.supported) throw new Unplayable("codec")
     const source = new Compressed(reader, shape, config)
-    source.seek(0)
-    source.first = await source.read()
-    return source
+    try {
+      source.seek(0)
+      source.first = await source.read()
+      return source
+    } catch (error) {
+      source.close()
+      throw error
+    }
   }
 
   seek(frame) {
@@ -364,11 +374,12 @@ export async function openSource(file, shelf, decodeWhole, isClosed) {
       try {
         return await Compressed.open(reader, shape)
       } catch (error) {
+        if (error instanceof WebAssembly.RuntimeError) throw error
         refusal = faultOf(error)
         if (refusal.missing) throw refusal
       }
     }
-    const ms = shape.rate ? shape.frames * 1000 / shape.rate : Infinity
+    const ms = shape.rate && shape.frames ? shape.frames * 1000 / shape.rate : Infinity
     if (file.size > LARGEST_WHOLE || ms > LONGEST_WHOLE_MS) throw refusal
     return new Whole(reader, await decodeWhole(file).catch(() => { throw refusal }))
   } catch (error) {

@@ -248,7 +248,7 @@ test "a failed cue leaves the current deck playing and a failed repeat waits unt
         Pull.render(e.output, mut out)
         p.observe(e)
         assert e.poll() is .Some(.Position { track, heard_ms, .. }) && track.raw == 1 && heard_ms == 100
-        assert e.poll() is .Some(.Failed { track, fault }) && track.raw == 1 && fault == .Missing
+        assert e.poll() is .Some(.RepeatFailed { track, fault }) && track.raw == 1 && fault == .Missing
         assert e.poll().is_none()
     }
 }

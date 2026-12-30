@@ -547,6 +547,16 @@ function rows(el,list){
     row.setAttribute('role','option')
     row.tabIndex=t===tab?0:-1
     row.innerHTML='<span class="num" data-number="'+pad(i+1)+'"></span><span class="name">'+t.title+'</span><span class="time">'+clock(t.length)+'</span>'
+    function rate(value,slider){
+      t.rating=value
+      renderLibrary()
+      const kept=$('#songs [data-id="'+t.id+'"]')
+      const visible=$$('#songs .row')
+      const next=kept??visible[Math.min(i,visible.length-1)]
+      if(!next)return $('.source[aria-pressed=true]').focus()
+      select(next)
+      if(slider)next.querySelector('.rating').focus()
+    }
     if(!compact){
       row.insertAdjacentHTML('beforeend','<span>'+t.artist+'</span><span>'+(t.album==='No album'?'—':t.album)+'</span><span class="format">'+t.kind+'</span><canvas class="rating"></canvas>')
       const c=row.lastChild
@@ -562,10 +572,7 @@ function rows(el,list){
         if(!(e.key in steps))return
         e.preventDefault()
         e.stopPropagation()
-        t.rating=clamp(t.rating+steps[e.key],0,5)
-        renderLibrary()
-        const next=$('#songs [data-id="'+t.id+'"] .rating')??$('#songs .row')
-        next?.focus()
+        rate(clamp(t.rating+steps[e.key],0,5),true)
       }
       row.setAttribute('aria-label',t.title+', '+t.artist+', '+clock(t.length)+', '+(t.rating?t.rating+' stars':'unrated'))
       stars(c,t.rating)
@@ -587,7 +594,7 @@ function rows(el,list){
       }
       if(e.key==='Enter')start(t)
       if(!compact&&e.shiftKey&&/^Digit[0-5]$/.test(e.code)){
-        e.stopPropagation();t.rating=+e.code.at(-1);renderLibrary();$('#songs .row.selected')?.focus()
+        e.preventDefault();e.stopPropagation();rate(+e.code.at(-1),e.target.matches('.rating'))
       }
     }
     el.append(row)
@@ -696,7 +703,12 @@ function updatePlayback(){
   seek.max=current.length
   updateSeek();highlight()
 }
-function start(track){
+const played=[]
+function start(track,remember=true){
+  if(remember&&track!==current&&$('#shuffle').ariaPressed==='true'){
+    if(played.length===queue.length)played.shift()
+    played.push(current)
+  }
   current=track;playing=true;position=0
   if(!queue.includes(track)){
     queue.push(track)
@@ -708,14 +720,20 @@ function start(track){
 }
 function advance(by){
   const i=queue.indexOf(current)
-  if($('#shuffle').ariaPressed==='true')by=1+Math.floor(Math.random()*(queue.length-1))
+  if($('#shuffle').ariaPressed==='true'){
+    if(by<0)return start(played.pop()??current,false)
+    by=1+Math.floor(Math.random()*(queue.length-1))
+  }
   start(queue[(i+by+queue.length)%queue.length])
 }
 $('#previous').onclick=()=>advance(-1)
 $('#next').onclick=()=>advance(1)
 $('#play').onclick=()=>{playing=!playing;updatePlayback()}
 for(let b of $$('#shuffle,#repeat')){
-  b.onclick=()=>{b.ariaPressed=b.ariaPressed==='true'?'false':'true';icon(b.firstChild)}
+  b.onclick=()=>{
+    if(b.id==='shuffle')played.length=0
+    b.ariaPressed=b.ariaPressed==='true'?'false':'true';icon(b.firstChild)
+  }
 }
 let level=72,dragging=false
 volume.oninput=()=>{

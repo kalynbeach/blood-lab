@@ -325,7 +325,11 @@ fn browser(mut v: ui.View<Msg>, a: App, l: Layout, k: Look) {
 
 priv fn choice_list(mut v: ui.View<Msg>, a: App, l: Layout, k: Look, pane: Pane, name: str, plural: str, w: f32, names: Vec<str>, picked: Vec<str>) {
     listing(mut v, a, l, pane, name, plural, CHOICE, names.len() + 1) { mut v, i =>
-        let text = if i == 0 { "All (${names.len()} ${if names.len() == 1 { name } else { plural }})" } else { names[i - 1].clone() }
+        let text = if i == 0 { "All (${names.len()} ${if names.len() == 1 { name } else { plural }})" }
+        else if names[i - 1].is_empty() {
+            let missing = match pane { .Artist => "Unknown Artist", .Genre => "Unknown Genre", _ => "Untitled Album" }
+            if names.contains(missing) { "$missing (missing)" } else { missing }
+        } else { names[i - 1].clone() }
         let on = if i == 0 { picked.is_empty() } else { picked.contains(names[i - 1]) }
         selectable(mut v, on)
         if hovers(a, pane, i) { fill(mut v, ui.Rect.new(0.0, 0.0, w, CHOICE), k.hover, 5.0) }

@@ -55,6 +55,12 @@ export async function capture(folder: string, names: string[], samples = 0): Pro
     const out: Record<string, Capture> = {}
     for (const name of names) {
       const [a, b] = await Promise.all([rgba(folder, name, 'metal'), rgba(folder, name, 'webgpu')])
+      const frame = await Bun.file(`${folder}/${name}.frame`).arrayBuffer()
+      const [w, h] = new Float32Array(frame)
+      const expected = w * h * 4
+      if (!expected || a.length !== expected || b.length !== expected) {
+        throw new Error(`${name} expected ${expected} RGBA bytes, got ${a.length} from Metal and ${b.length} from WebGPU`)
+      }
       let apart = 0, differing = 0
       for (let i = 0; i < a.length; i++) {
         const d = Math.abs(a[i]! - b[i]!)

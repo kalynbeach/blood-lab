@@ -8,8 +8,10 @@ priv struct State {
 
 @export("open_surface")
 pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
+    let model = Host { app: panel.App { platform: .Web, w: width, h: height, reduced } }
+    model.commands.push(.Volume(model.app.player.settings.volume))
     std.hot.box_new<State>(State {
-        model: Host { app: panel.App { platform: .Web, w: width, h: height, reduced } }
+        model
         surface: ui.web.Surface.open_with_capacity<panel.Msg>(512, width, height, reduced)
     })
 }
@@ -144,6 +146,7 @@ priv struct Host {
     scope: sound.Scope = sound.Scope.new()
     system_dark: bool = true
     current: Option<player.TrackId> = .None
+    revision: u64 = 0
     refresh: bool = false
 }
 
@@ -152,7 +155,6 @@ priv fn draw(m: Host, mut v: ui.View<panel.Msg>) {
 }
 
 priv fn update(mut m: Host, move msg: panel.Msg, move cmds: ui.Cmds<panel.Msg>) -> ui.Cmds<panel.Msg> {
-    if msg is .Player(.Edit { .. }) { m.refresh = true }
     if msg is .Player(.Host(.RootOpened(root))) {
         let p: view player.Model = m.app.player
         if p.queue.current is .Some(item) && player.position(p, item.track) is .Some(i)

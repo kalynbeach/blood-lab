@@ -89,10 +89,18 @@ pub fn Mixer.reset(mut m: Mixer) {
     clear_eq(mut m.eq)
 }
 
-pub fn Mixer.equalize(mut m: Mixer, on: bool, preamp: f32, bands: [f32; 10], limiter: bool) {
-    configure(mut m.eq, on, preamp, bands)
-    m.limiter = limiter
-    if !limiter { m.gain = 1.0 }
+@derive(Copy)
+pub struct EqSettings {
+    pub on: bool
+    pub preamp: f32
+    pub bands: [f32; 10]
+    pub limiter: bool
+}
+
+pub fn Mixer.equalize(mut m: Mixer, settings: EqSettings) {
+    configure(mut m.eq, settings.on, settings.preamp, settings.bands)
+    m.limiter = settings.limiter
+    if !m.limiter { m.gain = 1.0 }
 }
 
 pub fn Mixer.join(mut m: Mixer, fade_frames: u64) {
@@ -164,6 +172,12 @@ priv fn Mixer.advance(mut m: Mixer, n: u64, join_at: u64) -> Option<u64> {
 }
 
 pub fn Mixer.render(mut m: Mixer, mut lr: [f32]) -> Rendered {
+    let empty: Vec<u8> = []
+    m.render_metered(mut lr, mut empty.view_of_mut())
+}
+
+pub fn Mixer.render_metered(mut m: Mixer, mut lr: [f32], mut meter: [u8]) -> Rendered {
+    assert meter.is_empty() || meter.len() >= lr.len() / 2
     let queued = if m.now.finished { m.next.count } else { 0u64 }
     let fade = if queued == 0 || m.next.finished { std.num.min(queued, m.fade) } else { m.fade }
     let overlap = std.num.min(fade, m.now.count.saturating_sub(m.tail.left))
@@ -190,7 +204,9 @@ pub fn Mixer.render(mut m: Mixer, mut lr: [f32]) -> Rendered {
             let preview = m.eq.clone()
             for j in n..n + look { m.samples[j] = process(mut preview, m.samples[j]) }
         }
-        if output(m.samples, mut m.envelope.slice_mut(0, n), look, m.limiter, mut m.gain, mut lr[2 * start..2 * end]) {
+        let a = if meter.is_empty() { 0u64 } else { start }
+        let b = if meter.is_empty() { 0u64 } else { end }
+        if output(m.samples, mut m.envelope.slice_mut(0, n), look, m.limiter, mut m.gain, mut lr[2 * start..2 * end], mut meter[a..b]) {
             limited = true
         }
         start = end

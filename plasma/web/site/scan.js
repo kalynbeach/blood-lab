@@ -79,13 +79,9 @@ async function scan({ handle, entries, loose }) {
     if (pending.length === maxPending) await pending.shift()
   }
   async function walk(directory, prefix) {
-    try {
-      for await (const [name, child] of directory.entries()) {
-        if (child.kind === 'directory') await walk(child, prefix + name + '/')
-        else await enqueue(prefix + name, child)
-      }
-    } catch {
-      unread++
+    for await (const [name, child] of directory.entries()) {
+      if (child.kind === 'directory') await walk(child, prefix + name + '/').catch(() => { unread++ })
+      else await enqueue(prefix + name, child)
     }
   }
   if (handle) await walk(handle, '')

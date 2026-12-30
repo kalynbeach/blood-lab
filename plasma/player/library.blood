@@ -137,10 +137,6 @@ priv fn import_files(mut lib: Library, root: RootId, move files: Vec<Found>, now
             lib.tracks.push(track)
         }
     }
-    if !lib.started && !lib.tracks.is_empty() {
-        lib.started = true
-        starter_lists(mut lib)
-    }
     lib.tracks.len() - before
 }
 
@@ -191,7 +187,17 @@ priv fn scan_event(mut m: Model, move event: Event) -> bool {
         .Scanned { root, files } => {
             let .Some(s) = m.scan else { return false }
             if s.root != root { return false }
+            if m.queue.current is .Some(item) && position(m, item.track) is .Some(i)
+                && (files.any { file => file.place == m.library.tracks[i].file.place }) {
+                m.live.metadata_revision += 1
+            }
+            let first = m.library.tracks.len()
             let added = import_files(mut m.library, root, move files, m.now_ms)
+            if !m.library.started && !m.library.tracks.is_empty() {
+                m.library.started = true
+                starter_lists(mut m.library)
+                m.live.dates_through = .None
+            } else if added > 0 { dates_changed(mut m, first, added) }
             m.scan = .Some(Scan { root, added: s.added + added, seen: s.seen, folder: s.folder.clone(), unread: s.unread })
         }
         .ScanDone { root, unread } => {
@@ -238,6 +244,7 @@ fn library_on(mut m: Model, move msg: Msg, mut out: Vec<Cmd>) {
         .Edit { tracks, tags } => {
             for id in tracks {
                 if position(m, id) is .Some(i) {
+                    if m.queue.current is .Some(item) && item.track == id { m.live.metadata_revision += 1 }
                     edit_track(mut m.library.tracks[i], tags)
                     m.library.keys[i] = search_key(m.library.tracks[i])
                 }

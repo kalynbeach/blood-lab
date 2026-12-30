@@ -29,5 +29,7 @@ async function part(n:number){
   clearTimeout(kill);const gone=new Promise(r=>c.on('exit',r));c.kill();await gone;rmSync(prof,{recursive:true,force:true})
 }
 await Promise.all([...Array(parts).keys()].map(part))
-const p=Bun.spawnSync(['ffmpeg','-nostdin','-v','error','-y','-framerate',''+FPS,'-i',dir+'/%04d.jpg','-c:v','libx264','-pix_fmt','yuv420p','-crf','17','-preset','medium','-movflags','+faststart',out]);console.log(p.stderr.toString()||'ok',out)
+const p=Bun.spawnSync(['ffmpeg','-nostdin','-v','error','-y','-framerate',''+FPS,'-i',dir+'/%04d.jpg','-c:v','libx264','-pix_fmt','yuv420p','-crf','17','-preset','medium','-movflags','+faststart',out])
+if(p.exitCode!==0)throw Error(`ffmpeg failed (${p.exitCode}), frames kept in ${dir}\n${p.stderr.toString()}`)
+console.log('ok',out)
 rmSync(dir,{recursive:true,force:true})

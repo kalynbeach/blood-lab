@@ -25,7 +25,9 @@ typedef struct {
     _Atomic uint32_t volume;
     _Atomic uint64_t head, tail, limited, callbacks;
     _Atomic uint64_t samples[CAPACITY];
+    uint8_t meter[CAPACITY];
     float overlap[CUT * 2];
+    _Atomic float ceiling;
     unsigned old, fade, level, remaining;
     float gain, target;
     AudioUnit unit;
@@ -58,12 +60,14 @@ uint64_t plasma_audio_room(uint64_t h) {
     return UNREAD - (head - atomic_load(&o->tail));
 }
 
-void plasma_audio_push(uint64_t h, const float *lr, size_t samples) {
+void plasma_audio_push(uint64_t h, const float *lr, size_t samples, const uint8_t *meter, size_t frames, float ceiling) {
     Output *o = (Output *)h;
-    if (samples % 2 || samples / 2 > plasma_audio_room(h)) abort();
+    if (samples != frames * 2 || frames > plasma_audio_room(h)) abort();
+    o->ceiling = ceiling;
     uint64_t head = atomic_load(&o->head);
     for (size_t i = 0; i < samples; i += 2) {
         uint64_t frame;
+        o->meter[head % CAPACITY] = meter[i / 2];
         memcpy(&frame, lr + i, 8);
         atomic_store_explicit(&o->samples[head++ % CAPACITY], frame, memory_order_release);
     }
@@ -73,11 +77,6 @@ void plasma_audio_push(uint64_t h, const float *lr, size_t samples) {
 static void sample(Output *o, uint64_t at, float *lr) {
     uint64_t frame = atomic_load_explicit(&o->samples[at % CAPACITY], memory_order_acquire);
     memcpy(lr, &frame, 8);
-}
-
-void plasma_audio_limited(uint64_t h) {
-    Output *o = (Output *)h;
-    atomic_store(&o->limited, atomic_load(&o->head));
 }
 
 bool plasma_audio_limiting(uint64_t h) {
@@ -160,6 +159,8 @@ static OSStatus render(void *context, AudioUnitRenderActionFlags *flags, const A
     if (!o->editing) {
         bool playing = o->playing;
         uint64_t tail = o->tail, head = o->head;
+        float ceiling = o->ceiling;
+        uint64_t limited = o->limited;
         float target = o->volume / 1000000.0f;
         if (!o->level && !o->fade) {
             o->gain = o->target = target;
@@ -174,6 +175,7 @@ static OSStatus render(void *context, AudioUnitRenderActionFlags *flags, const A
                 --o->remaining;
             }
             if (tail < head && (playing || o->level)) {
+                if (o->meter[tail % CAPACITY]) limited = tail + 1;
                 sample(o, tail++, lr);
                 if (!playing) --o->level;
                 else if (o->level < RAMP) ++o->level;
@@ -187,12 +189,20 @@ static OSStatus render(void *context, AudioUnitRenderActionFlags *flags, const A
                     float gain = (float)(o->old - at) / o->old;
                     lr[0] += gain * o->overlap[at * 2];
                     lr[1] += gain * o->overlap[at * 2 + 1];
+                    float peak = fmaxf(fabsf(lr[0]), fabsf(lr[1]));
+                    if (ceiling > 0 && peak > ceiling) {
+                        double scale = (double)ceiling / peak;
+                        lr[0] *= scale;
+                        lr[1] *= scale;
+                        limited = tail;
+                    }
                 }
             }
             lr[0] *= o->gain;
             lr[1] *= o->gain;
         }
         if (!playing && tail == head) o->level = 0;
+        o->limited = limited;
         o->tail = tail;
         atomic_fetch_add_explicit(&o->callbacks, 1, memory_order_relaxed);
     }

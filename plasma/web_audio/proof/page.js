@@ -1,4 +1,4 @@
-import { CUT, MISSES, READ, WRITTEN } from "./audio/ring.js"
+import { CUT, MISSES, PLAY, READ, Ring, WRITTEN } from "./audio/ring.js"
 import { openSource, Shelf } from "./audio/sources.js"
 import { playback } from "./playback.js"
 
@@ -258,6 +258,30 @@ window.proof = {
     return { order: order(), misses: misses() }
   },
 
+  async cutPeak() {
+    const context = new OfflineAudioContext(2, 4096, 48000)
+    await context.audioWorklet.addModule("./audio/worklet.js")
+    const queue = new Ring()
+    queue.volume = 1
+    queue.set(PLAY, 1)
+    const samples = Float32Array.from({ length: 8192 }, (_, i) => i % 2 ? -0.45 : 0.9)
+    queue.push(samples, 4096, false)
+    const node = new AudioWorkletNode(context, "plasma-drain", {
+      numberOfInputs: 0, outputChannelCount: [2], processorOptions: { buffer: queue.buffer, owner: 0 },
+    })
+    node.connect(context.destination)
+    const halfway = context.suspend(2048 / 48000)
+    const rendered = context.startRendering()
+    await halfway
+    queue.cut()
+    queue.push(samples, 4096, false)
+    await context.resume()
+    const result = await rendered
+    const left = result.getChannelData(0).subarray(2048)
+    const right = result.getChannelData(1).subarray(2048)
+    return { peak: Math.max(...left), stereo: left.every((x, i) => x > 0.89 && right[i] === -x / 2) }
+  },
+
   async limiter(name) {
     await ready(true)
     const before = player.limiting()
@@ -486,13 +510,14 @@ window.proof = {
     await until("Ended", 1)
     load(3, bad)
     await until("Failed", 3)
+    const acceptedBad = events.some(e => e.track === 3 && e.type === "Loaded")
     events.length = 0
     load(4, good)
     cue(4, bad)
-    await until("Failed", 4)
+    await until("RepeatFailed", 4)
     const position = last(4).ms
     await wait(200)
-    return { cueFailedWhilePlaying: !endedFirst, sameTrackHeldToMs: position, sameTrackOrder: order() }
+    return { acceptedBad, cueFailedWhilePlaying: !endedFirst, sameTrackHeldToMs: position, sameTrackOrder: order() }
   },
 
   async silent(bad, good) {
@@ -513,6 +538,21 @@ window.proof = {
     await wait(200)
     const heard = sound()
     return { leftAtMs: last(1).ms, frames: lastLoud(heard) - firstLoud(heard) + 1, misses: misses() }
+  },
+
+  async retry(name) {
+    const prototype = Object.getPrototypeOf(new OfflineAudioContext(2, 1, 48000).audioWorklet)
+    const add = prototype.addModule
+    prototype.addModule = async function () {
+      prototype.addModule = add
+      throw new Error("worklet unavailable")
+    }
+    load(1, name)
+    await until("Failed", 1, 3000)
+    load(2, name)
+    await until("Loaded", 2)
+    await wait(700)
+    return { failed: order()[0] === "Failed 1", playing: last(2)?.ms > 0, soundAfter: sound().some(x => x !== 0) }
   },
 
   async rebuild(name) {

@@ -19,10 +19,10 @@ function paint(r, side) {
   const length = side * side * 4
   const pointer = engine.blood_alloc(length, 16) >>> 0
   if (!pointer) throw Error("Insufficient memory for this size")
+  const painted = engine.eigen_paint(handle, r.palette, r.curve, r.exposure, pointer, length)
+  const hasDetail = painted && !!engine.eigen_has_detail(pointer, length)
   try {
-    if (!engine.eigen_paint(handle, r.palette, r.curve, r.exposure, pointer, length))
-      throw Error("Paint failed")
-    const hasDetail = !!engine.eigen_has_detail(pointer, length)
+    if (!painted) throw Error("Paint failed")
     return { pixels: engine.memory.buffer.slice(pointer, pointer + length), hasDetail }
   } finally {
     engine.blood_free(pointer, length)
@@ -59,6 +59,11 @@ self.onmessage = async ({ data: { recipe, side, revision, count, exporting } }) 
       pixels,
     ])
   } catch (error) {
+    if (error instanceof WebAssembly.RuntimeError) {
+      postMessage({ error: error.message })
+      self.close()
+      return
+    }
     postMessage({ error: error.message, exporting })
   }
 }

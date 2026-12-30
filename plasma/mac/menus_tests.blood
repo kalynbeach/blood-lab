@@ -34,5 +34,8 @@ test "Now Playing is told about jumps and not about ordinary progress" {
     let paused = then
     paused.state = .Paused
     assert changed(.Some(then), .Some(paused))
+    let edited = paused
+    edited.revision += 1
+    assert changed(.Some(paused), .Some(edited))
     assert changed(.Some(then), .None) && changed(.None, .Some(then)) && !changed(.None, .None)
 }

@@ -28,12 +28,11 @@ pub shareable extern service Native {
     fn volume(output: u64, gain: f32) = "plasma_audio_volume"
     fn played(output: u64) -> u64 = "plasma_audio_played"
     fn room(output: u64) -> u64 = "plasma_audio_room"
-    fn push(output: u64, lr: [f32]) = "plasma_audio_push"
+    fn push(output: u64, lr: [f32], meter: [u8], ceiling: f32) = "plasma_audio_push"
     fn tick(output: u64) -> bool = "plasma_audio_tick"
     fn cut(output: u64) -> u64 = "plasma_audio_cut"
     fn retract(output: u64, join: u64) -> bool = "plasma_audio_retract"
     fn copy_heard(output: u64, mut lr: [f32]) -> bool = "plasma_audio_copy_heard"
-    fn limited(output: u64) = "plasma_audio_limited"
     fn limiting(output: u64) -> bool = "plasma_audio_limiting"
     fn unplugged(output: u64) -> bool = "plasma_audio_unplugged"
 }

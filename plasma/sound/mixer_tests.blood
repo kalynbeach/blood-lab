@@ -85,6 +85,17 @@ test "look-ahead reaches across a block and a join without moving the peak" {
     assert out[2050] < out[4094] && out[4094] < 0.1
 }
 
+test "limiter marks follow the samples through the attack across a block" {
+    let m = Mixer.new()
+    let pcm = Vec.filled(4096, 0.25f32)
+    pcm[2048] = 16.0
+    assert m.feed(.Now, pcm) == 2048
+    let meter = Vec.zeroed_u8(2048)
+    let report = m.render_metered(mut pcm.view_of_mut(), mut meter.view_of_mut())
+    assert report.limited && report.frames == 2048
+    for i in 0..meter.len() { assert (meter[i] != 0) == (i >= 977) }
+}
+
 test "a preset change retains filter history and both bypass paths settle to the input" {
     let m = Mixer.new()
     let source = Vec.filled(8192, 0.0f32)
@@ -92,16 +103,16 @@ test "a preset change retains filter history and both bypass paths settle to the
     for i in 0u64..4096 {
         source[2 * i] = (0.01 * std.f64.cos(i.to_f64() * std.f64.PI / 192.0)).to_f32()
     }
-    m.equalize(true, 2.0, [12.0; 10], false)
+    m.equalize(EqSettings { on: true, preamp: 2.0, bands: [12.0; 10], limiter: false })
     let _ = render_join(mut m, source, source, mut result)
     assert result[8190] != source[8190] && result[8191] == 0.0
-    m.equalize(true, 0.0, [0.0; 10], false)
+    m.equalize(EqSettings { on: true, preamp: 0.0, bands: [0.0; 10], limiter: false })
     assert m.render(mut result).frames == 4096
     for i in 1920u64..8192 { assert result[i] == source[i] }
     m.reset()
-    m.equalize(true, -3.0, [-12.0; 10], false)
+    m.equalize(EqSettings { on: true, preamp: -3.0, bands: [-12.0; 10], limiter: false })
     let _ = render_join(mut m, source, source, mut result)
-    m.equalize(false, -3.0, [-12.0; 10], false)
+    m.equalize(EqSettings { on: false, preamp: -3.0, bands: [-12.0; 10], limiter: false })
     assert m.render(mut result).frames == 4096
     for i in 1920u64..8192 { assert result[i] == source[i] }
 }
@@ -144,12 +155,12 @@ test "rapid gain reversals at 125 Hz keep a smooth signal and hit the settled ce
     assert m.feed(.Now, pcm) == 24000
     let gains = [0.0f32; 10]
     gains[2] = 12.0
-    m.equalize(true, 0.0, gains, true)
+    m.equalize(EqSettings { on: true, preamp: 0.0, bands: gains, limiter: true })
     assert m.render(mut pcm.slice_mut(0, 23040)).frames == 11520
     assert std.f32.abs(pcm[2 * 11136] - 0.39810717) < 0.0001
     for i in 0u64..30 {
         gains[2] = if i % 2 == 0 { -12.0 } else { 12.0 }
-        m.equalize(true, 0.0, gains, true)
+        m.equalize(EqSettings { on: true, preamp: 0.0, bands: gains, limiter: true })
         let start = 23040 + i * 384
         assert m.render(mut pcm.slice_mut(start, start + 384)).frames == 192
     }

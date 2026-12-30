@@ -60,10 +60,24 @@ class Audio {
   constructor(emit, video) {
     this.#emit = emit
     this.#video = video
-    this.#wired.promise.catch(() => {})
     this.volume(1)
-    this.#music = new Speaker((context, lost) => this.#drain(context, lost), { pinned: false })
-    this.#screen = new Speaker(context => this.#wire(context), { pinned: true })
+    this.#music = new Speaker((context, lost) => this.#drain(context, lost), {
+      pinned: false,
+      failed: () => {
+        const track = this.#track
+        if (track === null) return
+        this.halt()
+        this.#emit({ type: "Failed", track, missing: false })
+      },
+    })
+    this.#screen = new Speaker(context => this.#wire(context), {
+      pinned: true,
+      failed: error => {
+        this.#wired.promise.catch(() => {})
+        this.#wired.reject(error)
+        this.#wired = Promise.withResolvers()
+      },
+    })
     this.#hire()
   }
 
@@ -96,6 +110,7 @@ class Audio {
   volume(value) { this.#ring.volume = this.#picture.volume = Math.min(1, Math.max(0, value)) }
 
   equalize(equalizer) {
+    this.#ring.bypass = !equalizer.limiter
     this.#equalizer = settings(equalizer)
     this.#tell("equalize", { values: this.#equalizer })
     this.#strip?.port.postMessage(this.#equalizer)
@@ -186,12 +201,7 @@ class Audio {
   async #drain(context, lost) {
     const owner = ++this.#owner
     this.#ring.set(OWNER, owner)
-    try {
-      await context.audioWorklet.addModule(WORKLET)
-    } catch {
-      if (this.#track !== null) this.#emit({ type: "Failed", track: this.#track, missing: false })
-      return
-    }
+    await context.audioWorklet.addModule(WORKLET)
     if (context.state === "closed") return
     const node = new AudioWorkletNode(context, "plasma-drain", {
       numberOfInputs: 0, outputChannelCount: [2], processorOptions: { buffer: this.#ring.buffer, owner },
@@ -202,18 +212,15 @@ class Audio {
 
   async #wire(context) {
     if (!this.#video.src) this.#video.load()
-    try {
-      const [response] = await Promise.all([fetch(WASM), context.audioWorklet.addModule(WORKLET)])
-      const bytes = await response.arrayBuffer()
-      this.#strip = new AudioWorkletNode(context, "plasma-strip", {
-        outputChannelCount: [2], channelCount: 2, channelCountMode: "explicit",
-        processorOptions: { bytes, buffer: this.#picture.buffer, equalizer: this.#equalizer },
-      })
-      this.#strip.connect(context.destination)
-      context.createMediaElementSource(this.#video).connect(this.#strip)
-      this.#wired.resolve()
-    } catch (error) {
-      this.#wired.reject(error)
-    }
+    const [response] = await Promise.all([fetch(WASM), context.audioWorklet.addModule(WORKLET)])
+    const bytes = await response.arrayBuffer()
+    const strip = new AudioWorkletNode(context, "plasma-strip", {
+      outputChannelCount: [2], channelCount: 2, channelCountMode: "explicit",
+      processorOptions: { bytes, buffer: this.#picture.buffer, equalizer: this.#equalizer },
+    })
+    strip.connect(context.destination)
+    context.createMediaElementSource(this.#video).connect(strip)
+    this.#strip = strip
+    this.#wired.resolve()
   }
 }

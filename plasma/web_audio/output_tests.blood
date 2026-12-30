@@ -8,9 +8,9 @@ test "the video strip matches a full mixer across wraps and EQ changes" {
     let expected = [0.0f32; 256]
     for step in 0u64..128 {
         if step == 17 || step == 65 {
-            let bands = [3.0f32; 10]
-            strip.mixer.equalize(step == 17, -2.0, bands, true)
-            full.equalize(step == 17, -2.0, bands, true)
+            let settings = sound.EqSettings { on: step == 17, preamp: -2.0, bands: [3.0; 10], limiter: true }
+            strip.mixer.equalize(settings)
+            full.equalize(settings)
         }
         for i in 0u64..256 { block[i] = ((step + i) % 53).to_f32() / 128.0 - 0.2 }
         if step % 23 == 1 { block[0] = -4.0 }
@@ -51,7 +51,7 @@ priv fn drain(mut o: Output) -> Vec<f32> {
 priv fn residual_db(rate: u32, hz: f64) -> f64 {
     let o = Output.new()
     let _ = o.start(.Now, rate, 0)
-    o.mixer.equalize(false, 0.0, [0.0; 10], false)
+    o.mixer.equalize(sound.EqSettings { on: false, preamp: 0.0, bands: [0.0; 10], limiter: false })
     feed_all(mut o, .Now, wave(hz, rate, 0, rate.to_u64() / 10))
     o.finish(.Now)
     let out = drain(mut o)

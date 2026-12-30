@@ -92,10 +92,12 @@ float sdSegment(vec2 p, vec2 a, vec2 b) {
   return length(pa - ba * h);
 }
 
+float square(float x) { return x * x; }
+
 vec3 spectrum(float x) {
-  float b1 = exp(-pow((x - 0.14) / 0.27, 2.0)) + 0.42 * exp(-pow((x - 1.0) / 0.16, 2.0));
-  float b2 = 0.88 * exp(-pow((x - 0.44) / 0.25, 2.0));
-  float b3 = exp(-pow((x - 0.80) / 0.28, 2.0));
+  float b1 = exp(-square((x - 0.14) / 0.27)) + 0.42 * exp(-square((x - 1.0) / 0.16));
+  float b2 = 0.88 * exp(-square((x - 0.44) / 0.25));
+  float b3 = exp(-square((x - 0.80) / 0.28));
   return vec3(0.10, 0.10, 0.16) + vec3(b1, b2, b3) * 0.95;
 }
 
@@ -122,7 +124,7 @@ vec3 renderPrism(vec2 q, float px, float opt, float maskScale) {
   float beamW = mix(0.013, 0.042, opt);
   float beamInMask = smoothstep(-1.12, -0.82, p.x) * (1.0 - smoothstep(leftX - 0.025, leftX + 0.025, p.x));
   float beamRamp = mix(0.48, 0.72, opt) + mix(0.52, 0.28, opt) * smoothstep(-0.98, leftX, p.x);
-  float beamCore = exp(-pow(beamY / beamW, 2.0)) * beamInMask * beamRamp;
+  float beamCore = exp(-square(beamY / beamW)) * beamInMask * beamRamp;
   float beamHalo = exp(-beamY * mix(14.5, 8.5, opt)) * beamInMask * beamRamp;
   float beamWide = exp(-beamY * 4.5) * beamInMask * 0.36 * beamRamp;
 
@@ -133,7 +135,7 @@ vec3 renderPrism(vec2 q, float px, float opt, float maskScale) {
   vec3 glassDeep = mix(vec3(0.068, 0.145, 0.325), vec3(0.14, 0.29, 0.62), opt);
   vec3 glassTail = mix(vec3(0.022, 0.052, 0.142), vec3(0.075, 0.17, 0.42), opt);
   vec3 glassFill = mix(glassDeep, glassTail, clamp((p.x - leftX) / (C.x + rad - leftX), 0.0, 1.0));
-  float topFacet = smoothstep(0.32, -0.48, p.y) * smoothstep(0.52, -0.38, p.x);
+  float topFacet = (1.0 - smoothstep(-0.48, 0.32, p.y)) * (1.0 - smoothstep(-0.38, 0.52, p.x));
   glassFill += vec3(0.11, 0.22, 0.44) * topFacet * mix(0.52, 0.68, opt);
 
   float tx = max(p.x - leftX, 0.0);

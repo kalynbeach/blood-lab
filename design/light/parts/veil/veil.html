@@ -2702,11 +2702,14 @@ gl.useProgram(program)
 const uniform = name => gl.getUniformLocation(program,name)
 const set = (name,value) => gl.uniform1f(uniform(name),value)
 const bandSelect = get('band')
-const number = (key,fallback) => Number(q.get(key) ?? fallback)
+const number = (key,fallback) => {
+  const value = Number(q.get(key) ?? fallback)
+  return Number.isFinite(Math.fround(value)) ? value : fallback
+}
 const time = get('time'), level = get('level'), hue = get('hue'), play = get('play')
 time.value = number('t',1)
 level.value = number('level',.8)
-hue.value = q.get('color') || 'blue'
+hue.value = Object.hasOwn(inks,q.get('color')) ? q.get('color') : 'blue'
 bandSelect.value = q.get('band') || 'all'
 let t = +time.value, playing = false, last, animation
 let cells, ratio
@@ -2735,7 +2738,7 @@ function draw() {
   set('LEVEL',+level.value)
   for(const band of ['bass','mid','high']){
     const value = bandSelect.value==='all' ? +level.value : +(bandSelect.value===band)
-    set(band.toUpperCase(),number(band,value))
+    set(band.toUpperCase(),Math.max(0,Math.min(1,number(band,value))))
   }
   gl.uniform3fv(uniform('INK'),inks[hue.value])
   for(const [x,y,w,h,strip,s] of cells){
@@ -2777,11 +2780,14 @@ refresh()
 function bench(){
   const samples = [], pixel = new Uint8Array(4), seen = new Set()
   const info = gl.getExtension('WEBGL_debug_renderer_info')
+  const [x,y,w,h,strip,s] = cells.at(-1)
+  const px = (x + w*s*(strip ? .78 : .6))*ratio
+  const py = canvas.height - (y + h*s*(strip ? .68 : .45))*ratio
   for(let i=-10;i<51;i++){
     t+=.1
     const start=performance.now()
     draw()
-    gl.readPixels(canvas.width*.6,canvas.height*.55,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
+    gl.readPixels(px,py,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
     if(i>=0) samples.push(performance.now()-start)
     seen.add(pixel.join(','))
   }
