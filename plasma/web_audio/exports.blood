@@ -119,7 +119,7 @@ pub fn output_reset(handle: u64) {
 priv fn equalize(mut m: sound.Mixer, settings: [f32]) {
     let bands = [0.0f32; 10]
     for i in 0u64..10 { bands[i] = settings[3 + i] }
-    m.equalize(settings[0] != 0.0, settings[2], bands, settings[1] != 0.0)
+    m.equalize(sound.EqSettings { on: settings[0] != 0.0, preamp: settings[2], bands, limiter: settings[1] != 0.0 })
 }
 
 @export("output_equalize")

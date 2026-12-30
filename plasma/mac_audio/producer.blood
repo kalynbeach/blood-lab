@@ -46,7 +46,7 @@ fn Producer.release(mut p: Producer) needs { Native } {
 }
 
 priv fn Producer.configure(mut p: Producer) {
-    p.mixer.equalize(p.eq.on, p.eq.preamp, p.eq.bands, p.eq.limiter)
+    p.mixer.equalize(sound.EqSettings { on: p.eq.on, preamp: p.eq.preamp, bands: p.eq.bands, limiter: p.eq.limiter })
 }
 
 priv fn Producer.reset(mut p: Producer, e: Engine) needs { Native } {

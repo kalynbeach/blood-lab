@@ -6,7 +6,7 @@ Tune a vibrating plate, scatter 48,000 grains and watch them collect along quiet
 
 ## Run it
 
-Use Blood 0.0.26 and Bun. The Mac build targets Apple silicon, macOS 15 or later and the Xcode command line tools. The web build needs LLVM 22's `wasm-ld`. Set `BLOOD_WASM_LD` if it's outside `/opt/homebrew/opt/lld@22/bin/`.
+Use Blood 0.0.27 and Bun. The Mac build targets Apple silicon, macOS 15 or later and the Xcode command line tools. The web build needs LLVM 22's `wasm-ld`. Set `BLOOD_WASM_LD` if it's outside `/opt/homebrew/opt/lld@22/bin/`.
 
 From the repository root, build and open either app.
 

@@ -55,7 +55,6 @@ priv struct TrackDraft {
 }
 
 priv struct Reader {
-    origin: u64
     frames: Vec<Frame> = []
     names: std.bytes.Bytes = std.bytes.Bytes.new()
     closed: bool = false
@@ -73,7 +72,7 @@ priv fn read(text: str) -> Song fails { std.Malformed } {
     let size = text.len()
     let origin: u64 = if text.starts_with("\u{FEFF}") { 3 } else { 0 }
     let scanner = xml.Scanner.with_options(xml.Options { max_token_bytes: size + 1 })
-    let reader = Reader { origin }
+    let reader = Reader {}
     let fed = origin
     loop {
         let step = try { scanner.next()? } catch {
@@ -128,12 +127,7 @@ priv fn Reader.accept(mut r: Reader, token: xml.Token, buf: [u8], at: u64) fails
             if r.frames.is_empty() && !blank(token.content(buf)) { fail std.Malformed { at } }
         },
         .Cdata => if r.frames.is_empty() { fail std.Malformed { at } },
-        .Pi => {
-            let target = text_of(token.qualified(buf))
-            if std.text.ascii_lower_str(target) == "xml" {
-                if target != "xml" || at != r.origin || !declaration(token.content(buf)) { fail std.Malformed { at } }
-            }
-        },
+        .Pi => if named(token.qualified(buf), "xml") && !declaration(token.content(buf)) { fail std.Malformed { at } },
         .Declaration => fail std.Malformed { at },
         .Comment => {},
     }
