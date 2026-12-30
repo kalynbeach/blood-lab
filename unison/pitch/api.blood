@@ -1,0 +1,17 @@
+namespace pitch
+
+pub const LOWEST_HZ: f64 = 27.5
+pub const HIGHEST_HZ: f64 = 1400.0
+pub const PARTIALS: u64 = 6
+
+@derive(Copy)
+pub struct Reading {
+    pub hz: f64
+    pub clarity: f32
+}
+
+@derive(Copy)
+pub struct Strobe {
+    pub turn: f32 = 0.0
+    pub strength: [f32; 6] = [0.0; 6]
+}

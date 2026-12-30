@@ -8,6 +8,7 @@ on:
       - Feedback for Mac
       - Plasma for Mac
       - Resonance for Mac
+      - Unison for Mac
     types: [requested]
 
 permissions:

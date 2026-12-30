@@ -1,0 +1,92 @@
+namespace panel
+
+@derive(Copy, Eq)
+enum Shape { Desk, Tall, Wide }
+
+@derive(Copy)
+struct Place { cx: f32, cy: f32, r: f32 }
+
+@derive(Copy)
+struct Layout {
+    shape: Shape
+    figure: Place
+    bar: ui.Rect
+    read: ui.Rect
+    foot: ui.Rect
+    chip: ui.Rect
+    press: f32
+    big: f32
+    word: f32
+    small: bool
+}
+
+priv const NOTCH: f32 = 26.0 / 272.0
+
+fn layout(a: App) -> Layout {
+    let (x, y) = (a.safe.left, a.safe.top)
+    let w = std.f32.max(a.w - a.safe.left - a.safe.right, 280.0)
+    let h = std.f32.max(a.h - a.safe.top - a.safe.bottom, 280.0)
+    if h < 480.0 && w > h * 1.2 { wide(a, x, y, w, h) } else if w < 680.0 { tall(a, x, y, w, h) } else { desk(x, y, w, h) }
+}
+
+priv fn desk(x: f32, y: f32, w: f32, h: f32) -> Layout {
+    let roomy = w >= 1240.0 && h >= 800.0
+    let col: f32 = if roomy { 360.0 } else if w >= 860.0 { 288.0 } else { 264.0 }
+    let r = std.f32.min(std.f32.min((h - 96.0) / 2.0, (w - col - 120.0) / 2.0), 420.0)
+    let gap = std.f32.clamp(w - r * 2.0 - col - 80.0, 40.0, if roomy { 96.0 } else { 56.0 })
+    let left = x + (w - r * 2.0 - gap - col) / 2.0
+    let (cx, cy) = (left + r, y + h / 2.0)
+    let side = left + r * 2.0 + gap
+    let half = std.f32.max(r + 8.0, std.f32.min(h / 2.0 - 24.0, 252.0))
+    let big: f32 = if roomy { 88.0 } else if col < 280.0 { 55.0 } else { 66.0 }
+    Layout {
+        shape: .Desk, figure: Place { cx, cy, r }, press: 36.0, big, word: 32.0, small: false
+        bar: ui.Rect.new(side, cy - half, col, 36.0)
+        read: ui.Rect.new(side, std.f32.min(cy - 77.0, cy + half - 148.0 - big - 118.0), col, big + 118.0)
+        foot: ui.Rect.new(side, cy + half - 136.0, col, 136.0)
+        chip: ui.Rect.new(left, cy - half, 92.0, 36.0)
+    }
+}
+
+priv fn tall(a: App, x: f32, y: f32, w: f32, h: f32) -> Layout {
+    let small = h < 700.0
+    let col = std.f32.min(w - 48.0, 480.0)
+    let left = x + (w - col) / 2.0
+    let talk: f32 = if small { compact_talk(a) } else { 184.0 }
+    let foot: f32 = if small { 136.0 } else { 144.0 }
+    let edge: f32 = if small { 12.0 } else { 16.0 }
+    let gap: f32 = if small { 14.0 } else { 24.0 }
+    let room = h - edge * 2.0 - 44.0 - 12.0 - gap - talk - 10.0 - foot
+    let r = std.f32.max(std.f32.min(std.f32.min((w - 48.0) / 2.0, room / (2.0 + NOTCH)), 230.0), 48.0)
+    let spare = std.f32.max(room - r * (2.0 + NOTCH), 0.0)
+    let cy = y + edge + 44.0 + 12.0 + spare * 0.4 + r * (1.0 + NOTCH)
+    Layout {
+        shape: .Tall, figure: Place { cx: x + w / 2.0, cy, r }, press: 44.0, big: if small { 55.0 } else { 66.0 }, word: if small { 24.0 } else { 32.0 }, small
+        bar: ui.Rect.new(left, y + edge, col, 44.0)
+        read: ui.Rect.new(left, cy + r + gap + spare * 0.2, col, talk)
+        foot: ui.Rect.new(left, y + h - edge - foot, col, foot)
+        chip: ui.Rect.new(left, y + edge + 44.0, 92.0, 44.0)
+    }
+}
+
+priv fn compact_talk(a: App) -> f32 {
+    if a.tuner.mic == .Denied && a.platform == .Mac { 132.0 } else if complete(a) { 108.0 } else { 92.0 }
+}
+
+priv fn wide(a: App, x: f32, y: f32, w: f32, h: f32) -> Layout {
+    let r = std.f32.max(std.f32.min((h - 24.0) / (2.0 + NOTCH), (w - 80.0 - 304.0) / 2.0), 48.0)
+    let cx = x + 24.0 + r
+    let cy = y + h / 2.0 + r * NOTCH / 2.0
+    let side = cx + r + 32.0
+    let room = x + w - 24.0 - side
+    let col = std.f32.min(room, 440.0)
+    let talk = compact_talk(a)
+    let left = side + (room - col) / 2.0
+    Layout {
+        shape: .Wide, figure: Place { cx, cy, r }, press: 44.0, big: 55.0, word: 24.0, small: true
+        bar: ui.Rect.new(left, y + 12.0, col, 44.0)
+        read: ui.Rect.new(left, y + 60.0 + std.f32.max(h - 212.0 - talk, 0.0) * 0.5, col, talk)
+        foot: ui.Rect.new(left, y + h - 148.0, col, 136.0)
+        chip: ui.Rect.new(x + 24.0, y + 8.0, 92.0, 44.0)
+    }
+}

@@ -1,0 +1,63 @@
+name: Unison for web
+
+on:
+  pull_request:
+    paths: &paths
+      - package.lock
+      - unison/package.lock
+      - unison/**/*.blood
+      - "!unison/mac/**"
+      - "!unison/pitch/tools/**"
+      - "!unison/panel/tools/**"
+      - unison/panel/fonts/**
+      - unison/brand/*.png
+      - unison/brand/*.svg
+      - unison/web/**
+      - .github/workflows/unison-web.yml
+      - .github/actions/setup/**
+      - "!**/*.md"
+      - "!**/.gitignore"
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unison-web-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Unison Blood and browser
+    runs-on: ubuntu-26.04
+    timeout-minutes: 6
+    env:
+      BLOOD_WASM_LD: /usr/bin/wasm-ld-22
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          browser: true
+      - name: Check, lint and test the shared packages
+        working-directory: unison
+        run: |
+          blood check
+          blood lint
+          blood test pitch tuner panel web
+      - run: bun unison/web/build.ts
+      - name: Tune generated strings through the browser's microphone
+        id: browser
+        env:
+          UNISON_SHOTS: ${{ runner.temp }}/unison-web
+        run: bun unison/web/check.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ failure() && steps.browser.outcome == 'failure' }}
+        with:
+          name: unison-browser
+          path: ${{ runner.temp }}/unison-web
+          retention-days: 7
+          if-no-files-found: ignore

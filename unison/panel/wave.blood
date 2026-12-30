@@ -1,0 +1,70 @@
+namespace panel
+
+@derive(Copy)
+struct Timbre { strength: [f32; 6] }
+
+const PLAIN: Timbre = Timbre { strength: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
+const STRUCK: Timbre = Timbre { strength: [1.0, 0.52, 0.3, 0.16, 0.09, 0.05] }
+const MOST: u64 = 24
+
+fn petals(n: tuner.Note) -> u64 {
+    std.f32.clamp(std.f32.round((n.midi - 40).to_f32() / 4.8) + 5.0, 3.0, 14.0).to_u64()
+}
+
+fn Timbre.silent(t: Timbre) -> bool {
+    for s in t.strength { if s > 0.0001 { return false } }
+    true
+}
+
+fn Timbre.toward(mut t: Timbre, to: Timbre, k: f32) {
+    for i in 0..6u64 { t.strength[i] = mix(t.strength[i], to.strength[i], k) }
+}
+
+fn Timbre.blurred(t: Timbre, beats: f32) -> Timbre {
+    let speed = beats / 5.0
+    let out = t
+    for i in 0..6u64 { out.strength[i] = t.strength[i] * std.f32.exp(-speed * speed * (i + 1).to_f32()) }
+    out
+}
+
+fn Timbre.simplified(t: Timbre) -> Timbre {
+    let s = t.strength
+    Timbre { strength: [std.f32.max(s[0], 0.6), s[1] * 0.6, s[2] * 0.35, 0.0, 0.0, 0.0] }
+}
+
+priv fn Timbre.balanced(t: Timbre) -> [f32; 6] {
+    let s = t.strength
+    let peaked = s[0] + 4.0 * s[1] + 25.0 * s[4] + 36.0 * s[5]
+    let broad = 9.0 * s[2] + 16.0 * s[3]
+    let k = if broad > 0.0 { std.f32.min(1.0, 0.86 * peaked / broad) } else { 1.0 }
+    [s[0], s[1], -s[2] * k, -s[3] * k, s[4], s[5]]
+}
+
+priv fn height(w: [f32; 6], u: f32) -> f32 {
+    let y: f32 = 0.0
+    for k in 0..6u64 { y += w[k] * std.f32.cos(std.f32.TAU * (k + 1).to_f32() * u) }
+    y
+}
+
+@derive(Copy)
+struct Petal { at: [f32; 24], per: u64 }
+
+fn Timbre.petal(t: Timbre, per: u64, reach: f32 = 1.0) -> Petal {
+    let w = t.balanced()
+    let (low, high) = (std.f32.INFINITY, -std.f32.INFINITY)
+    for i in 0..33u64 {
+        let y = height(w, i.to_f32() / 64.0)
+        low = std.f32.min(low, y)
+        high = std.f32.max(high, y)
+    }
+    let middle = (low + high) / 2.0
+    let half = (high - low) / 2.0
+    let out = Petal { at: [0.0; 24], per }
+    if half < 0.0001 { return out }
+    for k in 0..6u64 {
+        let turn = std.f32.TAU * (k + 1).to_f32() / per.to_f32()
+        w[k] = if (k + 1) * 5 > per * 2 { 0.0 } else { w[k] * 4.0 / (3.0 + std.f32.cos(turn)) }
+    }
+    for i in 0..per { out.at[i] = (height(w, i.to_f32() / per.to_f32()) - middle) / half * reach }
+    out
+}

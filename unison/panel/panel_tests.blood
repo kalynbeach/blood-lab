@@ -1,0 +1,325 @@
+namespace panel
+
+priv fn overlaps(a: ui.Rect, b: ui.Rect) -> bool {
+    a.x + 0.5 < b.right() && b.x + 0.5 < a.right() && a.y + 0.5 < b.bottom() && b.y + 0.5 < a.bottom()
+}
+
+test "a heard string reaches the meter" {
+    let a = open(.Mac)
+    let out: Vec<tuner.Cmd> = []
+    let wave: Vec<f32> = []
+    for i in 0..9600u64 { wave.push(std.f32.sin(i.to_f32() * 110.0 * std.f32.TAU / 48000.0)) }
+    a.tuner.mic = .Live
+    hear(mut a, wave, 1, mut out)
+    let .Live(h) = a.tuner.meter else { assert false; return }
+    assert (h.hz - 110.0).abs() < 1.0
+}
+
+test "the button in the middle starts listening and the microphone key stops it" {
+    let b = bench(demo.show("idle", .Mac))
+    assert b.press("Listen") && b.rig.a.tuner.mic == .Asking
+    b.rig.a.tuner.mic = .Live
+    b.wait(0.1)
+    assert b.press("Stop listening") && b.rig.a.tuner.mic == .Off
+}
+
+test "clicking a string holds it and clicking it again lets go" {
+    let b = bench(demo.show("listening", .Mac))
+    assert b.press("String 5, A 2") && b.rig.a.tuner.aim == tuner.Aim.String(1)
+    assert b.has("Holding A2") && b.press("Automatic") && b.rig.a.tuner.aim == tuner.Aim.Auto
+    assert b.press("String 5, A 2") && b.press("String 5, A 2") && b.rig.a.tuner.aim == tuner.Aim.Auto
+}
+
+test "every shortcut reaches its action" {
+    let b = bench(demo.show("listening", .Mac))
+    b.key('3')
+    assert b.rig.a.tuner.aim == tuner.Aim.String(2)
+    b.key('a')
+    assert b.rig.a.tuner.aim == tuner.Aim.Auto
+    b.key('n')
+    assert b.rig.a.tuner.aim == tuner.Aim.Chromatic
+    b.key('n')
+    b.key('t')
+    assert b.rig.a.tuner.tone is .Some && b.has("Stop the tone")
+    b.key(ESCAPE)
+    assert b.rig.a.tuner.tone.is_none()
+    b.key('[')
+    assert b.rig.a.tuner.settings.a4 == 439.0 && b.has("Reference pitch, A4 at 439.0 hertz")
+    b.key(' ')
+    assert b.rig.a.tuner.mic == .Off
+}
+
+test "space presses the focused string and leaves the microphone alone" {
+    let b = bench(demo.show("listening", .Mac))
+    assert b.press("String 6, E 2")
+    b.key(RIGHT)
+    assert b.focused() == "String 5, A 2"
+    b.key(' ')
+    assert b.rig.a.tuner.aim == tuner.Aim.String(1) && b.rig.a.tuner.mic == .Live
+}
+
+test "the tuning list walks with the arrows and closes with escape" {
+    let b = bench(demo.show("listening", .Mac))
+    assert b.press("Tuning, Standard")
+    assert b.focused() == "Standard, E A D G B E"
+    b.key(DOWN)
+    assert b.focused().starts_with("Half step down")
+    b.key(ENTER)
+    assert tuner.tuning_name(b.rig.a.tuner.settings.strings) == "Half step down"
+    b.key('3')
+    assert b.rig.a.tuner.aim == tuner.Aim.Auto
+    b.key(ESCAPE)
+    assert !b.has("Any note") && b.focused() == "Tuning, Half step down"
+}
+
+test "a string stepped by a semitone makes a custom tuning" {
+    let b = bench(demo.show("tunings", .Mac))
+    assert b.press("Lower string 6, E 2")
+    assert b.rig.a.tuner.settings.strings[0].midi == 39
+    b.key(ESCAPE)
+    assert b.has("Tuning, Custom")
+}
+
+test "the word follows the sign and the distance of the error" {
+    for (cents, expected) in [(-12.0f64, "Flat, tighten"), (9.0, "Sharp, loosen"), (-1200.0, "Tune up"), (900.0, "Tune down"), (-599.0, "Flat, tighten")] {
+        let a = demo.show("listening", .Mac)
+        tell(mut a, .Hold(3))
+        ring_out(mut a, 55, cents, 1.2)
+        let .Some(h) = a.shown.hold else { assert false; return }
+        assert word(a.tuner, h) == expected
+    }
+    let a = demo.show("listening", .Mac)
+    ring_out(mut a, 40, -1200.0, 2.2)
+    assert a.shown.hold is .Some(h) && word(a.tuner, h) == "Is this E2?" && spoken(a).starts_with("Is this E 2?")
+    let a = demo.show("near", .Mac)
+    assert a.shown.hold is .Some(h) && word(a.tuner, h) == "Almost"
+    assert spoken(demo.show("tuned", .Mac)) == "A 2, in tune"
+}
+
+test "color appears only inside the window and drains when the string leaves it" {
+    assert demo.show("flat", .Mac).figure.color.to == 0.0
+    let a = demo.show("near", .Mac)
+    assert a.figure.color.to > 0.2 && a.figure.color.to < 0.8 && a.figure.lock.to == 0.0
+    let a = demo.show("tuned", .Mac)
+    assert a.figure.color.to == 1.0 && a.figure.lock.value(a.now) > 0.99
+    ring_out(mut a, 45, 14.0, 1.2)
+    assert a.figure.color.value(a.now) < 0.02 && a.figure.lock.value(a.now) < 0.02
+}
+
+test "the figure follows the beat and coasts through a missing strobe" {
+    let a = demo.show("flat", .Mac)
+    let before = a.figure.turn
+    let sound = tuner.Note { midi: 45 }.hz(440.0) * std.f64.exp2(-12.4 / 1200.0)
+    let out: Vec<tuner.Cmd> = []
+    for _ in 0..10u64 {
+        a.now += 0.01
+        report(mut a, .Some(pitch.Reading { hz: sound, clarity: 1.0 }), mut out)
+        follow(mut a, .None, 0.4)
+    }
+    let moved = a.figure.turn - before
+    moved -= std.f32.round(moved)
+    assert (moved - ((sound - 110.0) * 0.1).to_f32()).abs() < 0.02
+}
+
+test "an idle window is still and a listening one is not" {
+    assert !moving(demo.show("idle", .Mac)) && !moving(demo.show("denied", .Mac)) && !moving(demo.show("missing", .Mac))
+    assert moving(demo.show("listening", .Mac)) && moving(demo.show("tone", .Mac))
+    let a = demo.show("tuned", .Mac)
+    tell(mut a, .Power)
+    assert moving(a)
+    a.now += 3.0
+    assert !moving(a)
+}
+
+test "the whole session tunes every string and ends complete, the same way each time" {
+    let a = open(.Web)
+    demo.play(mut a, 40.0)
+    assert complete(a) && spoken(a) == "All in tune"
+    for p in a.portraits { assert p is .Some }
+    let b = open(.Web)
+    for _ in 0..2500u64 { demo.play(mut b, 0.016) }
+    assert complete(b) && (a.figure.whole.value(a.now) - b.figure.whole.value(b.now)).abs() < 0.01
+    tell(mut a, .Tuner(.Fresh))
+    assert !complete(a) && a.portraits[0].is_none()
+}
+
+test "the reading is announced calmly while the figure moves" {
+    let a = open(.Mac)
+    let said: u64 = 0
+    let last = ""
+    for _ in 0..800u64 {
+        demo.play(mut a, 0.0101)
+        if spoken(a) != last { said += 1; last = spoken(a) }
+    }
+    assert said >= 4 && said <= 12
+}
+
+test "no part overlaps another, leaves the safe area or is too small to touch at any size" {
+    let wrong: Vec<str> = []
+    for (w, h) in [(360.0f32, 640.0f32), (380.0, 640.0), (360.0, 560.0), (390.0, 844.0), (430.0, 932.0), (844.0, 390.0), (667.0, 375.0), (700.0, 480.0), (768.0, 1024.0), (960.0, 640.0), (1600.0, 1000.0)] {
+        for safe in [ui.Insets.zero(), if w > h { ui.Insets { left: 44.0, right: 44.0, bottom: 21.0 } } else { ui.Insets { top: 47.0, bottom: 34.0 } }] {
+            for name in demo.names() {
+                let a = demo.show(name, .Mac)
+                a.w = w
+                a.h = h
+                a.safe = safe
+                if h < 600.0 && w < h && safe.top > 0.0 { continue }
+                let l = layout(a)
+                let f = ui.Rect.new(l.figure.cx - l.figure.r, l.figure.cy - l.figure.r, l.figure.r * 2.0, l.figure.r * 2.0)
+                let parts = [l.bar, l.read, l.foot, f]
+                for i in 0..4u64 {
+                    let r = parts[i]
+                    assert r.x >= safe.left && r.y >= safe.top && r.right() <= w - safe.right + 0.5 && r.bottom() <= h - safe.bottom + 0.5
+                    for j in i + 1..4u64 { assert !overlaps(r, parts[j]) }
+                }
+                if l.small { assert cents_size(l) * 35.0 / 11.0 <= hz_left(l, 6) }
+                if w >= 960.0 && safe.bottom > 0.0 { continue }
+                let b = bench(move a)
+                for found in ui.lint_layout(b.scene, ui.LayoutLintConfig {}) {
+                    let grave = found.rule is .ContentOverflow | .ZeroSizeInteractive | .SiblingOverlap | .DuplicateSiblingKey | .CanvasOverflow
+                    let backdrop = found.rule is .SiblingOverlap && b.scene.slab.shown.id[found.node.to_u64()] == ui.key("unison").child("sheet").child("away")
+                    if grave && !backdrop { wrong.push("$name ${w}x${h} ${found.rule.slug()} ${found.detail} ${found.rect.x} ${found.rect.y} ${found.rect.w} ${found.rect.h}") }
+                }
+                if l.shape != .Desk {
+                    for n in b.named() {
+                        if !(n.role is .Button) || n.name == "Close" { continue }
+                        let .Some(r) = b.scene.rect_of(n.id) else { continue }
+                        if r.h < 43.5 || r.w < 34.0 { wrong.push("$name ${w}x${h} small ${n.name} ${r.w} ${r.h}") }
+                    }
+                }
+            }
+        }
+    }
+    if !wrong.is_empty() { assert wrong[0] == "" }
+    assert wrong.is_empty()
+}
+
+test "a click beside an open sheet closes it and a click on its edge does not" {
+    let b = bench(demo.show("tunings", .Mac))
+    let first = b.find("Standard, E A D G B E") ?? ui.Rect.zero()
+    b.click(first.x - 4.0, first.y + 10.0)
+    assert b.has("Any note")
+    b.click(20.0, 300.0)
+    assert !b.has("Any note") && b.focused() == "Tuning, Standard"
+    b.key(ENTER)
+    for _ in 0..60u64 { if b.focused() != "Close" { b.key(9) } }
+    b.key(' ')
+    assert !b.has("Any note")
+}
+
+test "tab shows where it is on every control" {
+    for state in ["listening", "held", "any-note", "denied", "tunings", "settings", "complete"] {
+        let b = bench(demo.show(state, .Web))
+        let seen: std.Set<str> = []
+        for _ in 0..60u64 {
+            b.key(9)
+            let name = b.focused()
+            assert "$state: focused $name" != "$state: focused "
+            let ringed = if b.scene.slab.shown.focus_anchor != ui.NO_NODE { "ringed" } else { "bare" }
+            assert "$state, $name: $ringed" == "$state, $name: ringed"
+            let _ = seen.insert(name)
+        }
+        assert seen.len() >= 4
+    }
+}
+
+test "the figure returns when the same string is plucked after it fades" {
+    let a = open(.Mac)
+    let out: Vec<tuner.Cmd> = []
+    a.tuner.mic = .Live
+    let play = [(48u64, 0.4f32), (138, 0.0), (78, 0.4)]
+    let at: u64 = 0
+    for (blocks, loud) in play {
+        for _ in 0..blocks {
+            let wave: Vec<f32> = []
+            for i in 0..800u64 { wave.push(loud * std.f32.sin(((at + i) % 48000).to_f32() * 110.0 * std.f32.TAU / 48000.0)) }
+            at += 800
+            a.now = at.to_f64() / 48000.0
+            hear(mut a, wave, 1, mut out)
+        }
+    }
+    assert a.tuner.meter is .Live(_) && a.figure.gate.value(a.now) > 0.99
+}
+
+test "a failed microphone says why and a lost input says what replaced it" {
+    assert talk(demo.show("failed", .Web)).say.contains("Close other apps that use it")
+    let a = demo.show("fallback", .Mac)
+    hush(mut a, 2.0)
+    let b = bench(move a)
+    assert talk(b.rig.a).say.contains("Using the system default") && spoken(b.rig.a).contains("system default")
+    assert b.press("Settings") && b.press("System default, In use")
+    let a = demo.show("fallback", .Mac)
+    tell(mut a, .Power)
+    let b = bench(move a)
+    assert b.press("Settings") && b.find("System default, In use").is_none() && b.find("System default").is_some()
+    let a = demo.show("complete", .Mac)
+    a.tuner.fell_back = true
+    hush(mut a, 2.5)
+    assert spoken(a).starts_with("All in tune") && spoken(a).contains("system default")
+}
+
+test "the echo of a tone that ends while the microphone is off stays unheard" {
+    let a = open(.Web)
+    let out: Vec<tuner.Cmd> = []
+    tuner.on(mut a.tuner, .Tone(tuner.Note { midi: 45 }), mut out)
+    pass(mut a, 4.0, mut out)
+    tuner.on(mut a.tuner, .Host(.ToneEnded(1)), mut out)
+    a.tuner.mic = .Live
+    a.now = 4.2
+    report(mut a, .Some(pitch.Reading { hz: 110.0, clarity: 1.0 }), mut out)
+    assert a.tuner.meter is .Waiting
+    a.now = 4.35
+    report(mut a, .Some(pitch.Reading { hz: 110.0, clarity: 1.0 }), mut out)
+    assert a.tuner.meter is .Live(_)
+    pass(mut a, 7.0, mut out)
+    assert a.tuner.meter is .Waiting
+}
+
+test "no string loses part of its picture when it is in tune" {
+    for (w, h) in [(960.0f32, 640.0f32), (1600.0, 1000.0)] {
+        for midi in 28i32..89 {
+            let a = open(.Mac)
+            a.w = w
+            a.h = h
+            tell(mut a, .Tuner(.Listen))
+            tell(mut a, .Tuner(.Host(.Mic(.Live))))
+            tell(mut a, .Any)
+            ring_out(mut a, midi, 0.0, 1.0)
+            assert a.figure.lock.value(a.now) > 0.9
+            let b = bench(move a)
+            for found in ui.lint_layout(b.scene, ui.LayoutLintConfig {}) { assert !(found.rule is .CanvasOverflow) }
+        }
+    }
+}
+
+test "a new string never borrows the color of the last one" {
+    let a = demo.show("tuned", .Mac)
+    hush(mut a, 0.4)
+    for _ in 0..12u64 {
+        ring_out(mut a, 50, -35.0, 0.05)
+        assert held(a) is .Some(h) && (h.target.note.midi == 45 || (a.figure.color.value(a.now) == 0.0 && a.figure.lock.value(a.now) == 0.0))
+    }
+}
+
+test "a string plucked again while its picture fades earns its color again" {
+    let a = demo.show("tuned", .Mac)
+    hush(mut a, 2.57)
+    assert held(a).is_none() && a.figure.lock.value(a.now) > 0.99
+    ring_out(mut a, 45, -25.0, 0.05)
+    assert held(a) is .Some && a.figure.lock.value(a.now) == 0.0 && a.figure.color.value(a.now) == 0.0
+}
+
+test "a tuned string leaves whole" {
+    let a = demo.show("tuned", .Mac)
+    let last: f32 = 1.0
+    hush(mut a, 2.0)
+    for _ in 0..200u64 {
+        hush(mut a, 0.01)
+        if held(a).is_none() && a.figure.note is .Some {
+            assert a.figure.hold is .Some && a.figure.lock.value(a.now) > 0.99 && a.figure.whole.to == 0.0
+            assert presence(a) <= last
+            last = presence(a)
+        }
+    }
+    assert last < 0.1 && a.figure.note.is_none() && a.figure.hold.is_none()
+}

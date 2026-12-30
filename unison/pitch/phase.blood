@@ -1,0 +1,128 @@
+namespace pitch
+
+priv fn project(history: [f64], end: u64, n: u64, cycles: f64) -> Complex {
+    let step = Complex.unit(-cycles)
+    let taper = Complex.unit(1.0 / n.to_f64())
+    let carrier = Complex { re: 1.0 }
+    let window = Complex { re: 1.0 }
+    let z = Complex {}
+    let start = end + HISTORY - n
+    for i in 0..n {
+        let x = history[(start + i) % HISTORY] * (1.0 - window.re)
+        z.re += x * carrier.re
+        z.im += x * carrier.im
+        window = window.times(taper)
+        carrier = carrier.times(step)
+    }
+    z
+}
+
+fn Complex.angle(z: Complex) -> f64 { std.f64.atan2(z.im, z.re) / std.f64.TAU }
+
+@derive(Copy)
+priv struct Blend {
+    sum: f64 = 0.0
+    weight: f64 = 0.0
+}
+
+priv fn Blend.add(mut b: Blend, partial: f64, power: f64, turns: f64, expected: f64) {
+    b.sum += power * partial * (turns - (turns - expected).round())
+    b.weight += power * partial * partial
+}
+
+priv fn Blend.turns(b: Blend) -> f64 { if b.weight > 0.0 { b.sum / b.weight } else { 0.0 } }
+
+priv fn steady(lowest: u64) -> (u64, u64) { (if lowest > 1 { lowest } else { 0 }, std.num.max(lowest, 1)) }
+
+fn refine(history: [f64], count: u64, rate: f64, available: u64, p: Pitch) -> f64 {
+    let seconds = std.f64.clamp(19.0 / p.hz, 0.16, 0.55)
+    let span = std.num.min(available, (seconds * rate).to_u64())
+    let cycles = p.hz / rate
+    let periods = (span.to_f64() * cycles * 0.58).round()
+    let n = std.num.min(span - 1, (periods / cycles).round().to_u64())
+    let gap = span - n
+    let blend = Blend {}
+    let (first, last) = steady(p.partial - 1)
+    for i in first..=last {
+        if p.partials[i] == 0.0 { continue }
+        let k = (i + 1).to_f64()
+        let a = project(history, count - gap, n, cycles * k)
+        let b = project(history, count, n, cycles * k)
+        blend.add(k, std.f64.min(a.power(), b.power()), b.angle() - a.angle() - cycles * k * gap.to_f64(), (p.partials[i] - p.hz * k) * gap.to_f64() / rate)
+    }
+    p.hz + blend.turns() * rate / gap.to_f64()
+}
+
+priv fn HighPass.phase(h: HighPass, freq: f64) -> f64 {
+    let (s, c) = std.f64.sin_cos(freq * std.f64.TAU)
+    let denominator = Complex { re: (1.0 + h.damping) * c - h.feedback, im: (1.0 - h.damping) * s }
+    0.5 - denominator.angle()
+}
+
+struct Beat {
+    time: u64 = 0
+    turn: f64 = 0.0
+    phase: [f64; 6] = [0.0; 6]
+    amplitude: [f64; 6] = [0.0; 6]
+}
+
+fn Listener.demodulate(l: Listener, hz: f64) -> Beat {
+    if !(hz > 0.0 && hz <= HIGHEST_HZ) || l.active == 0 { return Beat {} }
+    let cycles = hz / l.rate
+    let periods = std.f64.max(4.0, (hz * 0.06).round())
+    let n = std.num.min(l.active, std.f64.min(HISTORY.to_f64(), periods / cycles).round().to_u64())
+    if n.to_f64() * cycles < 3.0 { return Beat {} }
+    let start = (l.count - n).to_f64() + (0.5 * (l.stride - 1).to_f64() - l.origin.to_f64()) / l.stride.to_f64()
+    let beat = Beat { time: l.count }
+    let elapsed = (l.count - l.beat.time).to_f64() / l.rate
+    let blend = if l.beat.time == 0 { 1.0 } else { 1.0 - std.f64.exp(-elapsed / 0.08) }
+    let strongest = 0.0
+    let levels: [f64; 6] = [0.0; 6]
+    for i in 0..PARTIALS {
+        let freq = cycles * (i + 1).to_f64()
+        if freq >= 0.5 { continue }
+        let z = project(l.history, l.count, n, freq)
+        beat.phase[i] = z.angle() + 0.25 - start * freq - l.low.phase(freq) - l.high.phase(freq)
+        let radians = std.f64.PI * freq
+        let correction = l.stride.to_f64() * std.f64.sin(radians / l.stride.to_f64()) / std.f64.sin(radians)
+        levels[i] = 2.0 * z.power().sqrt() * correction / n.to_f64()
+        beat.amplitude[i] = std.f64.lerp(l.beat.amplitude[i], levels[i], blend)
+        strongest = std.f64.max(strongest, levels[i])
+    }
+    if strongest < GATE * 0.2 { return Beat {} }
+    let heard: view Option<Pitch> = l.pitch
+    let lowest = if heard is .Some(p) && p.partial <= PARTIALS { p.partial - 1 } else {
+        for i in 0..PARTIALS { if levels[i] >= strongest * 0.18 { break i } } else { return Beat {} }
+    }
+    if l.beat.time == 0 {
+        beat.turn = beat.phase[lowest] / (lowest + 1).to_f64()
+    } else {
+        let blend = Blend {}
+        let (first, last) = steady(lowest)
+        for i in first..=last {
+            if heard is .Some(p) && p.partials[i] == 0.0 && i != lowest { continue }
+            let k = (i + 1).to_f64()
+            let drift = if heard is .Some(p) { (if p.partials[i] > 0.0 { p.partials[i] } else { p.hz * k }) - hz * k } else { 0.0 }
+            blend.add(k, levels[i] * levels[i], beat.phase[i] - l.beat.phase[i], drift * elapsed)
+        }
+        beat.turn = l.beat.turn + blend.turns()
+    }
+    beat.turn -= beat.turn.floor()
+    beat
+}
+
+priv fn Beat.strobe(b: Beat) -> Option<Strobe> {
+    if b.time == 0 { return .None }
+    let max = 0.0
+    for amplitude in b.amplitude { max = std.f64.max(max, amplitude) }
+    let turn = b.turn.to_f32()
+    let out = Strobe { turn: if turn < 1.0 { turn } else { 0.0 } }
+    for i in 0..PARTIALS { out.strength[i] = (b.amplitude[i] / max).to_f32() }
+    .Some(out)
+}
+
+pub fn Listener.strobe(l: Listener) -> Option<Strobe> {
+    let .Some(hz) = l.aim else { return .None }
+    if l.beat.time == l.count { return l.beat.strobe() }
+    l.demodulate(hz).strobe()
+}

@@ -1,0 +1,160 @@
+namespace tuner
+
+priv const ECHO_MS: u64 = 300
+priv const LOWEST_A4: f64 = 400.0
+priv const HIGHEST_A4: f64 = 480.0
+
+pub fn start() -> Model { resume(Settings { strings: tunings()[0].strings.clone() }) }
+
+pub fn resume(move settings: Settings) -> Model {
+    Model { tuned: Vec.filled(settings.strings.len(), false), settings: move settings }
+}
+
+pub fn on(mut m: Model, move msg: Msg, mut out: Vec<Cmd>) {
+    match move msg {
+        .Listen => if m.mic != .Live && m.mic != .Asking { listen(mut m, mut out) }
+        .Rest => rest(mut m, mut out)
+        .Aim(a) => aim(mut m, a)
+        .Choose(i) => if tunings().get_cloned(i) is .Some(t) { restring(mut m, t.strings.clone(), mut out) }
+        .Retune { string, by } => retune(mut m, string, by, mut out)
+        .A4(hz) => reference(mut m, hz, mut out)
+        .Spell(s) => if s != m.settings.spelling { m.settings.spelling = s; out.push(.Save) }
+        .Theme(t) => if t != m.settings.theme { m.settings.theme = t; out.push(.Save) }
+        .Device(id) => device(mut m, move id, mut out)
+        .Tone(note) => tone(mut m, note, mut out)
+        .Hush => hush(mut m, mut out)
+        .Fresh => freshen(mut m)
+        .Privacy => out.push(.Privacy)
+        .Host(e) => host(mut m, move e, mut out)
+    }
+}
+
+priv fn host(mut m: Model, move e: Event, mut out: Vec<Cmd>) {
+    match move e {
+        .Clock(ms) => {
+            m.now_ms = std.num.max(m.now_ms, ms)
+            settle(mut m)
+        }
+        .Heard(reading) => if reading is .Some(r) && m.mic == .Live && !deaf(m) { hear(mut m, r.hz) }
+        .Mic(mic) => microphone(mut m, move mic, mut out)
+        .Devices(all) => m.devices = move all
+        .ToneEnded(id) => if m.tone is .Some(t) && t.id == id { end_tone(mut m) }
+    }
+}
+
+priv fn aim(mut m: Model, a: Aim) {
+    m.aim = clamp_aim(a, m.settings.strings.len())
+    retarget(mut m)
+}
+
+priv fn clamp_aim(a: Aim, count: u64) -> Aim {
+    if a is .String(i) && i >= count { if count == 0 { .Auto } else { .String(count - 1) } } else { a }
+}
+
+priv fn restring(mut m: Model, move strings: Vec<Note>, mut out: Vec<Cmd>) {
+    let old: view Vec<Note> = m.settings.strings
+    if strings == old { return }
+    let same = strings.len() == old.len()
+    m.tuned = [same && m.tuned[i] && strings[i] == old[i] for i in 0..strings.len()]
+    m.settings.strings = move strings
+    let kept = m.aim
+    aim(mut m, kept)
+    out.push(.Save)
+}
+
+priv fn retune(mut m: Model, string: u64, by: i32, mut out: Vec<Cmd>) {
+    if string >= m.settings.strings.len() { return }
+    let strings = m.settings.strings.clone()
+    let midi = strings[string].midi.to_i64() + by.to_i64()
+    strings[string].midi = std.num.clamp(midi, LOWEST.midi.to_i64(), HIGHEST.midi.to_i64()).to_i32()
+    restring(mut m, move strings, mut out)
+}
+
+priv fn reference(mut m: Model, hz: f64, mut out: Vec<Cmd>) {
+    if hz.is_nan() { return }
+    let a4 = (hz.clamp(LOWEST_A4, HIGHEST_A4) * 10.0).round() / 10.0
+    if a4 == m.settings.a4 { return }
+    m.settings.a4 = a4
+    freshen(mut m)
+    retarget(mut m)
+    out.push(.Save)
+}
+
+priv fn freshen(mut m: Model) {
+    for t in mut m.tuned { t = false }
+    match m.meter {
+        .Waiting => {}
+        .Live(h) => m.meter = .Live(Hold { true_since_ms: .None, ..h })
+        .Fading(h) => m.meter = .Fading(Hold { true_since_ms: .None, ..h })
+    }
+}
+
+priv fn listen(mut m: Model, mut out: Vec<Cmd>) {
+    m.fell_back = false
+    ask(mut m, m.settings.device.clone(), mut out)
+}
+
+priv fn ask(mut m: Model, move device: str, mut out: Vec<Cmd>) {
+    m.mic = .Asking
+    m.meter = .Waiting
+    out.push(.Listen { device: move device })
+}
+
+priv fn rest(mut m: Model, mut out: Vec<Cmd>) {
+    m.mic = .Off
+    m.meter = .Waiting
+    out.push(.Rest)
+    hush(mut m, mut out)
+}
+
+priv fn device(mut m: Model, move id: str, mut out: Vec<Cmd>) {
+    let same = id == m.settings.device
+    if !same {
+        m.settings.device = move id
+        out.push(.Save)
+    }
+    let settled = m.mic == .Off || (same && !m.fell_back && (m.mic == .Live || m.mic == .Asking))
+    if !settled { listen(mut m, mut out) }
+}
+
+priv fn microphone(mut m: Model, move mic: Mic, mut out: Vec<Cmd>) {
+    if m.mic == .Off {
+        if mic == .Live { out.push(.Rest) }
+        return
+    }
+    if (mic is .Missing | .Failed(_)) && !m.fell_back && !m.settings.device.is_empty() {
+        m.fell_back = true
+        ask(mut m, "", mut out)
+        return
+    }
+    if mic != .Live { m.meter = .Waiting }
+    m.mic = move mic
+}
+
+priv fn tone(mut m: Model, note: Note, mut out: Vec<Cmd>) {
+    if m.tone is .Some(t) && t.note == note {
+        hush(mut m, mut out)
+        return
+    }
+    let hz = note.hz(m.settings.a4)
+    if hz < pitch.LOWEST_HZ || hz > pitch.HIGHEST_HZ { return }
+    m.sounded += 1
+    m.tone = .Some(Tone { id: m.sounded, note, hz })
+    out.push(.Sound { id: m.sounded, hz })
+}
+
+priv fn hush(mut m: Model, mut out: Vec<Cmd>) {
+    if m.tone.is_none() { return }
+    end_tone(mut m)
+    out.push(.Hush)
+}
+
+priv fn end_tone(mut m: Model) {
+    m.tone = .None
+    m.hushed_ms = .Some(m.now_ms)
+}
+
+priv fn deaf(m: Model) -> bool {
+    if m.tone is .Some { return true }
+    if m.hushed_ms is .Some(t) { elapsed(t, m.now_ms) < ECHO_MS } else { false }
+}

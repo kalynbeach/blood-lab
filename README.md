@@ -37,3 +37,16 @@ Pull requests that change Plasma's files run its checks on GitHub, and only the 
 - [How it behaves](docs/experience.md)
 - [How the code is divided](docs/architecture.md)
 - [The Mac app](plasma/mac/README.md) and [the web app](plasma/web/README.md)
+
+## Unison
+
+A guitar tuner for macOS and the browser. It draws the string you play as a closed figure that winds left when flat, right when sharp, and stands still in color when it is in tune.
+
+![Unison: a still green figure around the letter A, reading in tune](docs/images/unison-tuned.png)
+
+```sh
+bun unison/mac/bundle.ts && open unison/mac/build/Unison.app
+bun unison/web/build.ts && bun unison/web/serve.ts
+```
+
+[How Unison works](unison/README.md)

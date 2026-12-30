@@ -1,0 +1,93 @@
+namespace panel
+
+fn foot(mut v: ui.View<Msg>, a: App, k: Look, l: Layout) {
+    let tall = l.foot.h - l.press - (if l.small { 8.0 } else { 16.0 })
+    v.col("foot", ui.Box { w: .Hug, h: .Hug, gap: if l.small { 8.0 } else { 16.0 }, pad: ui.Insets { left: l.foot.x - 6.0, top: l.foot.y } }) { mut v =>
+        if a.tuner.aim == tuner.Aim.Chromatic { tape(mut v, a, k, l.foot.w + 12.0, tall) } else { strings(mut v, a, k, l.foot.w + 12.0, tall) }
+        v.row("under", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 6.0 } }) { mut v => aim(mut v, a, k, l) }
+    }
+}
+
+priv fn strings(mut v: ui.View<Msg>, a: App, k: Look, w: f32, h: f32) {
+    let all: view Vec<tuner.Note> = a.tuner.settings.strings
+    let count = all.len()
+    if count == 0 { return }
+    let cell = std.f32.min(68.0, w / count.to_f32())
+    let gap = if count > 1 { std.f32.min((w - cell * count.to_f32()) / (count - 1).to_f32(), 28.0) } else { 0.0 }
+    let used = cell * count.to_f32() + gap * (count - 1).to_f32()
+    let sounding: Option<u64> = if a.tuner.tone.is_none() && held(a) is .Some(s) { s.target.string } else { .None }
+    v.row("strings", ui.Box { w: .Fixed(w), h: .Fixed(h), gap, pad: ui.Insets { left: (w - used) / 2.0 } }) { mut v =>
+        for i in 0..count {
+            let note = all[i]
+            let pinned = a.tuner.aim == tuner.Aim.String(i)
+            let live = sounding == .Some(i) || (a.tuner.tone is .Some(t) && t.note == note)
+            let tuned = i < a.tuner.tuned.len() && a.tuner.tuned[i]
+            v.stack_ix(i, ui.Box.fixed(cell, h)) { mut v =>
+                let ink = if live || pinned { k.ink } else { k.muted }
+                let name = note.name(a.tuner.settings.spelling)
+                let wide = mono_width(name, 22.0) + 7.0
+                let left = std.f32.round((cell - wide) / 2.0)
+                let low = h - 32.0
+                mono(mut v, name, left, low, 28.0, 22.0, ink)
+                mono(mut v, "${note.octave()}", left + wide - 7.0, low + 4.0, 28.0, 11.0, ink)
+                if pinned { outline(mut v, ui.Rect.new(0.0, 0.0, cell, h), k.ink) }
+                else if live { fill(mut v, ui.Rect.new(8.0, h - 2.0, cell - 16.0, 2.0), k.ink) }
+                push(mut v, "hold", "String ${count - i}, ${spelled(a, note)} ${note.octave()}", cell, h, ghost(k), .Hold(i))
+                let status = if tuned { "In tune" } else { "Not tuned" }
+                v.describe(selection(pinned), if pinned { "Held. $status" } else { status })
+                if i > 0 { v.on_key(.Left, ui.Mods {}, .Reach(.String(i - 1))) }
+                if i + 1 < count { v.on_key(.Right, ui.Mods {}, .Reach(.String(i + 1))) }
+                let size = std.f32.min(44.0, std.f32.min(cell - 2.0, h - 34.0))
+                v.col("face", pad((cell - size) / 2.0, 4.0)) { mut v => portrait(mut v, a, k, note, i, size, live) }
+                v.decorative()
+            }
+        }
+    }
+}
+
+priv fn portrait(mut v: ui.View<Msg>, a: App, k: Look, note: tuner.Note, i: u64, size: f32, live: bool) {
+    let s = size / 44.0
+    let kept: Option<Timbre> = if i < a.portraits.len() { a.portraits[i] } else { .None }
+    v.canvas("portrait", ui.Size { w: size, h: size }) { mut c, _ =>
+        if kept is .Some(t) {
+            flood(mut c, size / 2.0, size / 2.0, petals(note), 0, 1, 15.5 * s, 4.5 * s * std.f32.min(1.0, 8.0 / petals(note).to_f32()), 0.0, t.simplified().petal(std.num.min(20, 126 / petals(note))), k.signal)
+        } else {
+            arc(mut c, size / 2.0, size / 2.0, 17.5 * s, 0.0, 1.0, plain(if live { 2.0 } else { 1.25 }, if live { k.ink } else { k.faint }))
+        }
+    }
+}
+
+priv fn tape(mut v: ui.View<Msg>, a: App, k: Look, w: f32, h: f32) {
+    let at = a.figure.tape.value(a.now)
+    let gap: f32 = 56.0
+    let half = w / 2.0
+    let middle = std.f32.round(at)
+    let reach = (half / gap).ceil().to_i32() + 1
+    let live = held(a) is .Some
+    v.stack("tape", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { clip_children: true, transition: .Snap }) }) { mut v =>
+        for i in -reach..reach + 1 {
+            let n = tuner.Note { midi: middle.to_i32() + i }
+            let x = half + (n.midi.to_f32() - at) * gap
+            let seen = smooth((half - (x - half).abs()) / (gap * 1.2))
+            if seen <= 0.0 { continue }
+            let near = if live { smooth(1.0 - (x - half).abs() / gap) } else { 0.0 }
+            let ink = blend(k.bg, blend(k.muted, k.ink, near), seen)
+            let name = n.name(a.tuner.settings.spelling)
+            let wide = mono_width(name, 22.0) + 7.0
+            mono(mut v, name, x - wide / 2.0, h - 36.0, 28.0, 22.0, ink)
+            mono(mut v, "${n.octave()}", x + wide / 2.0 - 7.0, h - 32.0, 28.0, 11.0, ink)
+        }
+        v.canvas("ticks", ui.Size { w, h: 40.0 }) { mut c, _ =>
+            for i in -reach * 10..reach * 10 + 1 {
+                let x = half + (middle + i.to_f32() / 10.0 - at) * gap
+                let seen = smooth((half - (x - half).abs()) / (gap * 1.2))
+                if seen <= 0.0 { continue }
+                let whole = i % 10 == 0
+                let len: f32 = if whole { 16.0 } else if i % 5 == 0 { 10.0 } else { 6.0 }
+                c.line(ui.canvas.Pt { x, y: 36.0 - len }, ui.canvas.Pt { x, y: 36.0 }, plain(1.0, blend(k.bg, if whole { k.muted } else { k.edge }, seen)))
+            }
+            c.line(ui.canvas.Pt { x: half, y: 4.0 }, ui.canvas.Pt { x: half, y: 36.0 }, plain(3.0, if live { k.ink } else { k.faint }))
+        }
+        v.decorative()
+    }
+}

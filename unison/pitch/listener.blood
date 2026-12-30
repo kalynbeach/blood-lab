@@ -1,0 +1,182 @@
+namespace pitch
+
+priv const HISTORY: u64 = 32768
+priv const GATE: f64 = 0.0005
+priv const SETTLED: u64 = 10
+priv const CERTAIN: u64 = 3
+
+pub struct Listener {
+    priv rate: f64
+    priv stride: u64
+    priv hop: u64
+    priv release: f32
+    priv power: [f64; 32] = [0.0; 32]
+    priv mean: [f64; 32] = [0.0; 32]
+    priv dc: f64
+    priv channel: u64 = 0
+    priv frames: u64 = 0
+    priv sum: f64 = 0.0
+    priv level: f32 = 0.0
+    priv low: HighPass
+    priv high: HighPass
+    priv filtered: f64 = 0.0
+    priv history: Vec<f64> = Vec.filled(HISTORY, 0.0)
+    priv count: u64 = 0
+    priv active: u64 = 0
+    priv energy: f64 = 0.0
+    priv spectrum: Spectrum = Spectrum.new()
+    priv reading: Option<Reading> = .None
+    priv pitch: Option<Pitch> = .None
+    priv candidate: f64 = 0.0
+    priv tracked: f64 = 0.0
+    priv ringing: f64 = 0.0
+    priv left: [f64; 8] = [0.0; 8]
+    priv struck: u64 = 0
+    priv again: u64 = 0
+    priv stable: u64 = 0
+    priv beat: Beat = Beat {}
+    priv aim: Option<f64> = .None
+    priv origin: u64 = 0
+}
+
+pub fn Listener.new(rate: u32) -> Listener {
+    let stride = std.num.max(1, rate.to_u64() / 18000)
+    let hz = rate.to_f64() / stride.to_f64()
+    Listener {
+        low: HighPass.new(hz, 0.5411961), high: HighPass.new(hz, 1.306563),
+        rate: hz, stride, hop: (hz / 50.0).round().to_u64(),
+        dc: 1.0 - std.f64.exp(-std.f64.TAU * 30.0 / rate.to_f64()),
+        release: std.f64.exp(-13.0 / rate.to_f64()).to_f32()
+    }
+}
+
+pub fn Listener.feed(mut l: Listener, interleaved: [f32], channels: u64) {
+    if channels == 0 { return }
+    let heard = std.num.min(channels, 32)
+    if l.channel >= heard { l.channel = 0 }
+    let i: u64 = 0
+    while i + channels <= interleaved.len() {
+        for c in 0..heard {
+            let x = interleaved[i + c].to_f64() - l.mean[c]
+            l.mean[c] += l.dc * x
+            l.power[c] += x * x
+        }
+        let x = interleaved[i + l.channel]
+        l.level = std.f32.max(l.level * l.release, x.abs())
+        l.sum += x.to_f64()
+        l.frames += 1
+        if l.frames % l.stride == 0 {
+            let sample = l.low.filter(l.sum / l.stride.to_f64())
+            let y = l.high.filter(sample)
+            l.filtered += y * y
+            l.history[l.count % HISTORY] = y
+            l.sum = 0.0
+            l.count += 1
+            if l.count % l.hop == 0 {
+                l.update(heard)
+                if l.aim is .Some(hz) { l.beat = l.demodulate(hz) }
+            }
+        }
+        i += channels
+    }
+}
+
+priv fn Listener.update(mut l: Listener, channels: u64) {
+    let best = l.channel
+    for c in 0..channels {
+        if l.power[c] > l.power[best] { best = c }
+    }
+    let power = l.filtered / l.hop.to_f64()
+    if power > l.energy * 2.0 && l.reading is .Some(old) {
+        l.ringing = old.hz
+        l.struck = l.count
+        l.again = 0
+        l.left = l.spectrum.powers(old.hz)
+    }
+    if power < GATE * GATE { l.ringing = 0.0 }
+    l.filtered = 0.0
+    l.pitch = .None
+    if l.power[best] > 2.0 * l.power[l.channel] {
+        l.channel = best
+        l.active = 0
+    } else if power < GATE * GATE {
+        l.active = 0
+    } else {
+        l.active = if power > l.energy * 6.0 { l.hop } else { l.active + l.hop }
+    }
+    for c in 0..channels { l.power[c] *= 0.65 }
+    l.energy = std.f64.max(l.energy * 0.72, power)
+    if l.active < 2 * l.hop {
+        l.tracked = 0.0
+        l.candidate = 0.0
+        l.stable = 0
+        l.reading = .None
+        return
+    }
+    l.spectrum.measure(l.history, l.count, l.rate, std.num.min(l.active, 8 * l.hop))
+    let peak = l.spectrum.detect(l.tracked, l.ringing)
+    if l.ringing > 0.0 {
+        l.again = if l.spectrum.replucked(peak, l.ringing, l.left) { l.again + 1 } else { 0 }
+        if l.again == CERTAIN {
+            l.ringing = 0.0
+            peak = l.spectrum.detect(l.tracked, 0.0)
+        }
+    }
+    let .Some(p) = peak else {
+        l.reading = .None
+        l.candidate = 0.0
+        l.stable = 0
+        return
+    }
+    let same = (l.candidate / p.hz - 1.0).abs() < 0.025
+    l.candidate = p.hz
+    if same && l.count - l.struck >= SETTLED * l.hop && (p.hz / l.ringing - 1.0).abs() < 0.03 { l.ringing = 0.0 }
+    let four_periods = (4.0 * l.rate / p.hz).to_u64()
+    l.stable = if same { l.stable + l.hop } else { std.num.min(l.active, std.num.max(3 * l.hop, four_periods)) }
+    if !same || (p.hz < 55.0 && l.stable < 4 * l.hop + four_periods) {
+        l.reading = .None
+        return
+    }
+    if l.active >= 8 * l.hop { l.tracked = p.hz }
+    l.pitch = .Some(p)
+    let hz = refine(l.history, l.count, l.rate, l.stable, p)
+    l.reading = if hz >= LOWEST_HZ * 0.997 && hz <= HIGHEST_HZ * 1.003 {
+        .Some(Reading { hz: hz.clamp(LOWEST_HZ, HIGHEST_HZ), clarity: p.clarity })
+    } else { .None }
+}
+
+pub fn Listener.aim(mut l: Listener, hz: Option<f64>) {
+    if l.aim != hz {
+        l.aim = hz
+        l.origin = l.frames
+        l.beat = Beat {}
+        if hz is .Some(target) { l.beat = l.demodulate(target) }
+    }
+}
+
+pub fn Listener.reading(l: Listener) -> Option<Reading> { l.reading }
+
+pub fn Listener.level(l: Listener) -> f32 { std.f32.min(l.level, 1.0) }
+
+@derive(Copy)
+struct HighPass {
+    scale: f64
+    feedback: f64
+    damping: f64
+    a: f64 = 0.0
+    b: f64 = 0.0
+}
+
+priv fn HighPass.new(rate: f64, q: f64) -> HighPass {
+    let k = std.f64.tan(std.f64.PI * 24.0 / rate)
+    let scale = 1.0 / (1.0 + k / q + k * k)
+    HighPass { scale, feedback: 2.0 * (1.0 - k * k) * scale, damping: (1.0 - k / q + k * k) * scale }
+}
+
+priv fn HighPass.filter(mut h: HighPass, x: f64) -> f64 {
+    let input = x * h.scale
+    let y = input + h.a
+    h.a = h.b - 2.0 * input + h.feedback * y
+    h.b = input - h.damping * y
+    y
+}

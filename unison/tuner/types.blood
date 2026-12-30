@@ -1,0 +1,112 @@
+namespace tuner
+
+@derive(Copy, Eq)
+pub struct Note { pub midi: i32 }
+
+@derive(Copy, Eq)
+pub enum Spelling { Sharps, Flats }
+
+@derive(Copy, Eq)
+pub enum Theme { System, Dark, Light }
+
+pub struct Tuning {
+    pub name: str
+    pub strings: Vec<Note>
+}
+
+pub struct Settings {
+    pub strings: Vec<Note>
+    pub a4: f64 = 440.0
+    pub spelling: Spelling = .Sharps
+    pub theme: Theme = .System
+    pub device: str = ""
+}
+
+@derive(Copy, Eq)
+pub enum Aim { Auto, String(u64), Chromatic }
+
+@derive(Eq)
+pub struct Device { pub id: str, pub name: str }
+
+@derive(Eq)
+pub enum Mic {
+    Off
+    Asking
+    Live
+    Denied
+    Missing
+    Failed(str)
+}
+
+@derive(Copy, Eq)
+pub struct Target {
+    pub note: Note
+    pub string: Option<u64>
+    pub hz: f64
+}
+
+@derive(Copy)
+pub struct Hold {
+    pub target: Target
+    pub hz: f64
+    pub cents: f64
+    pub true_since_ms: Option<u64> = .None
+    pub off_since_ms: Option<u64> = .None
+    pub away_since_ms: Option<u64> = .None
+    pub heard_ms: u64
+}
+
+@derive(Copy)
+pub enum Meter { Waiting, Live(Hold), Fading(Hold) }
+
+@derive(Copy)
+pub struct Tone { pub id: u64, pub note: Note, pub hz: f64 }
+
+pub struct Model {
+    pub settings: Settings
+    pub aim: Aim = .Auto
+    pub mic: Mic = .Off
+    pub fell_back: bool = false
+    pub devices: Vec<Device> = []
+    pub meter: Meter = .Waiting
+    pub tuned: Vec<bool>
+    pub tone: Option<Tone> = .None
+    pub now_ms: u64 = 0
+    priv sounded: u64 = 0
+    priv hushed_ms: Option<u64> = .None
+}
+
+pub enum Msg {
+    Listen
+    Rest
+    Aim(Aim)
+    Choose(u64)
+    Retune { string: u64, by: i32 }
+    A4(f64)
+    Spell(Spelling)
+    Theme(Theme)
+    Device(str)
+    Tone(Note)
+    Hush
+    Fresh
+    Privacy
+    Host(Event)
+}
+
+pub enum Event {
+    Clock(u64)
+    Heard(Option<pitch.Reading>)
+    Mic(Mic)
+    Devices(Vec<Device>)
+    ToneEnded(u64)
+}
+
+@derive(Eq)
+pub enum Cmd {
+    Listen { device: str }
+    Rest
+    Sound { id: u64, hz: f64 }
+    Hush
+    Save
+    Privacy
+}

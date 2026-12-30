@@ -1,0 +1,24 @@
+namespace mac
+
+extern service Mac {
+    fn attach(host: u64) = "unison_attach"
+    fn detach() = "unison_detach"
+    fn look() -> u32 = "unison_look"
+    fn font(mut out: [u8]) -> u64 = "unison_font"
+    fn privacy() = "unison_privacy"
+    fn changed() -> bool = "unison_changed"
+    fn reopen(automatic: bool) -> bool = "unison_reopen"
+    fn devices() -> u64 = "unison_devices"
+    fn device(index: u64, uid: bool, mut out: [u8]) -> u64 = "unison_device"
+    fn listen(device: [u8], ask: bool, mut info: [u32]) -> i32 = "unison_listen"
+    fn rest() = "unison_rest"
+    fn drain(mut samples: [f32]) -> u64 = "unison_drain"
+    fn wav(path: [u8], mut info: [u32]) -> bool = "unison_wav"
+    fn feed() -> i32 = "unison_feed"
+    fn output_rate() -> u32 = "unison_output_rate"
+    fn sound(id: u64, rate: u32, wave: [f32]) = "unison_sound"
+    fn hush() = "unison_hush"
+    fn ended() -> u64 = "unison_ended"
+}
+
+bundle Hosts = { Mac, ui.WindowHost, std.sys.Fs, std.sys.Stdio }

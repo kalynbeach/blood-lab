@@ -1,0 +1,43 @@
+namespace tuner
+
+test "the low E string is E2 and sits at 82.41 Hz" {
+    let e = Note { midi: 40 }
+    assert e.name(.Sharps) == "E" && e.octave() == 2
+    assert (e.hz(440.0) - 82.4069).abs() < 0.0001
+    assert Note { midi: 69 }.hz(432.0) == 432.0
+}
+
+test "octaves turn over at C even below C0" {
+    assert Note { midi: 59 }.octave() == 3 && Note { midi: 60 }.octave() == 4
+    assert Note { midi: 0 }.octave() == -1 && Note { midi: -1 }.octave() == -2
+    assert Note { midi: -1 }.name(.Sharps) == "B"
+}
+
+test "black keys are spelled with real sharp and flat signs" {
+    let sharps = [Note { midi: n }.name(.Sharps) for n in 60..72i32]
+    let flats = [Note { midi: n }.name(.Flats) for n in 60..72i32]
+    assert std.text.join(sharps, " ") == "C C♯ D D♯ E F F♯ G G♯ A A♯ B"
+    assert std.text.join(flats, " ") == "C D♭ D E♭ E F G♭ G A♭ A B♭ B"
+}
+
+test "every note is nearest to itself at any reference and to its neighbours only past halfway" {
+    for a4 in [400.0f64, 432.0, 440.0, 480.0] {
+        for midi in 21..100i32 {
+            let n = Note { midi }
+            let hz = n.hz(a4)
+            assert nearest(hz, a4) == n && cents(hz, n.hz(a4)) == 0.0
+            assert nearest(hz * std.f64.exp2(49.0 / 1200.0), a4) == n
+            assert nearest(hz * std.f64.exp2(51.0 / 1200.0), a4).midi == midi + 1
+        }
+    }
+    assert (cents(880.0, 440.0) - 1200.0).abs() < 1e-9 && cents(438.0, 440.0) < 0.0
+}
+
+test "notes at the ends of the number range have names and octaves" {
+    for midi in [std.i32.MIN, std.i32.MAX] {
+        let n = Note { midi }
+        assert !n.name(.Flats).is_empty() && (n.octave() < 0) == (midi < 0)
+    }
+    assert !nearest(std.f64.INFINITY, 440.0).name(.Sharps).is_empty()
+    assert !nearest(0.0, 440.0).name(.Sharps).is_empty()
+}

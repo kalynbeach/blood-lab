@@ -1,0 +1,21 @@
+namespace mac
+
+test "Saving settings preserves each damaged copy, including invalid UTF-8" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("unison-settings")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir = "${temp.path()}/Unison"
+        assert restore(dir)? is .None
+        let m = tuner.start()
+        m.settings.theme = .Light
+        save(dir, m.settings)?
+        assert restore(dir)? is .Some(s) && s.theme == .Light
+        std.sys.write_text("$dir/settings", "damaged")?
+        assert restore(dir)? is .None
+        std.sys.Fs.write("$dir/settings", [255])?
+        save(dir, m.settings)?
+        assert restore(dir)? is .Some(s) && s.theme == .Light
+        assert std.sys.Fs.read_text("$dir/settings-damaged-1")? == "damaged"
+        assert std.sys.Fs.read("$dir/settings-damaged-2")? == [255]
+    }
+}

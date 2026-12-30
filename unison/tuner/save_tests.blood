@@ -1,0 +1,81 @@
+namespace tuner
+
+priv fn refused(text: str) -> bool {
+    try {
+        let _ = load(text)?
+        false
+    } catch { Corrupt { .. } => true }
+}
+
+priv fn signed(body: str) -> str { "Unison/1\n${std.text.fmt_hex_u64(std.hash.crc32(body).to_u64(), 8)}\n$body" }
+
+test "settings come back as they were left" {
+    let r = rig()
+    r.send(.Choose(8))
+    r.send(.Retune { string: 0, by: -1 })
+    r.send(.A4(432.1))
+    r.send(.Spell(.Flats))
+    r.send(.Theme(.Light))
+    r.send(.Device("Kalyn’s \"USB\"\n♯2 "))
+    let s = load(save(r.m.settings))?
+    assert s.strings == r.m.settings.strings && s.a4 == 432.1 && s.spelling == .Flats
+    assert s.theme == .Light && s.device == r.m.settings.device
+    let again = resume(move s)
+    assert again.tuned.len() == 7 && !again.tuned.contains(true)
+}
+
+test "the saved text of a new tuner does not change between versions" {
+    let text = save(start().settings)
+    assert text == signed("40 45 50 55 59 64\n4400\nsharps\nsystem\n")
+    assert load(text)?.a4 == 440.0
+}
+
+test "signed settings outside their ranges are refused" {
+    assert !refused(signed("23 87\n4800\nflats\ndark\nx"))
+    let bad = [
+        "\n4400\nsharps\nsystem\n"
+        "22\n4400\nsharps\nsystem\n"
+        "88\n4400\nsharps\nsystem\n"
+        "-40\n4400\nsharps\nsystem\n"
+        "+40\n4400\nsharps\nsystem\n"
+        "40 \n4400\nsharps\nsystem\n"
+        "99999999999999999999\n4400\nsharps\nsystem\n"
+        "40 40 40 40 40 40 40 40 40 40 40 40 40\n4400\nsharps\nsystem\n"
+        "40\n3999\nsharps\nsystem\n"
+        "40\n4801\nsharps\nsystem\n"
+        "40\n440.0\nsharps\nsystem\n"
+        "40\n4400\nnaturals\nsystem\n"
+        "40\n4400\nsharps\nsepia\n"
+        "40\n4400\nsharps\nsystem"
+    ]
+    for body in bad { assert refused(signed(body)) }
+    assert refused("") && refused("light") && refused(save(start().settings).replace("Unison/1", "Unison/2"))
+}
+
+test "every cut and every changed byte of a save is refused" {
+    let text = save(start().settings)
+    for i in 0..text.len() { assert refused(text[..i]) }
+    let bytes = std.bytes.of_str(text)
+    for i in 0..bytes.len() {
+        for flip in [1u8, 2, 16, 32, 128] {
+            let changed = bytes.clone()
+            changed[i] = changed[i] ^ flip
+            assert refused(std.text.from_utf8_lossy(changed))
+        }
+    }
+}
+
+test "arbitrary bytes are refused without a trap" (seed: u64) {
+    let rng = std.rand.seeded(seed * 104729 + 3)
+    let alphabet = std.bytes.of_str("Unison/1\n\n\n  0123456789-+.sharpflystemdk♯\0")
+    for i in 0..1500u64 {
+        let raw = std.rand.stream_bytes(rng.next(), i % 90)
+        if i % 3 != 0 {
+            for b in mut raw { b = alphabet[b.to_u64() % alphabet.len()] }
+        }
+        let text = std.text.from_utf8_lossy(raw)
+        assert refused(text) && refused("Unison/1\n$text")
+        let _ = refused(signed(text))
+        let _ = refused(signed("40 45\n4400\nflats\ndark\n$text"))
+    }
+}
