@@ -15,7 +15,7 @@ A guitar tuner for macOS and the browser, written in Blood. It draws the string 
 
 ## Run it
 
-You need macOS 15 or later with the Xcode command-line tools, Blood 0.0.26 and [Bun](https://bun.sh). The web build also needs LLVM 22's `wasm-ld`, from `brew install lld@22`. If yours is somewhere else, set `BLOOD_WASM_LD` to its path.
+You need macOS 15 or later with the Xcode command-line tools, Blood 0.0.27 and [Bun](https://bun.sh). The web build also needs LLVM 22's `wasm-ld`, from `brew install lld@22`. If yours is somewhere else, set `BLOOD_WASM_LD` to its path.
 
 ```sh
 bun unison/mac/bundle.ts && open unison/mac/build/Unison.app
