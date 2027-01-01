@@ -8,10 +8,13 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["plasma_audio_*"]
-        macos: Link {
-            c_sources: ["output.c", "decode.m"]
-            c_flags: ["-fobjc-arc"]
-            frameworks: ["AudioToolbox", "AudioUnit", "CoreAudio", "CoreFoundation", "AVFoundation", "CoreMedia", "Foundation"]
-        }
+        links: [
+            Link {
+                target: "macos"
+                c_sources: ["output.c", "decode.m"]
+                c_flags: ["-fobjc-arc"]
+                frameworks: ["AudioToolbox", "AudioUnit", "CoreAudio", "CoreFoundation", "AVFoundation", "CoreMedia", "Foundation"]
+            }
+        ]
     }
 }
