@@ -27,7 +27,7 @@ Output starts at 1920 × 1080. Window resizing preserves history. Choosing 720p,
 
 ## Build
 
-From the repository root, use Bun and Blood 0.0.27. The native target needs Apple silicon, macOS 15 or newer, Metal and the Xcode command line tools. The web target needs WebGL 2, WebAssembly and a build-time LLVM 22 linker. Set `BLOOD_WASM_LD` if `wasm-ld` lives outside `/opt/homebrew/opt/lld@22/bin`.
+From the repository root, use Bun and Blood 0.0.30. The native target needs Apple silicon, macOS 15 or newer, Metal and the Xcode command-line tools (Apple Clang 17 or newer). The web target needs WebGL 2, WebAssembly and a build-time LLVM 22 linker. Set `BLOOD_WASM_LD` if `wasm-ld` lives outside `/opt/homebrew/opt/lld@22/bin`.
 
 ```sh
 cd feedback

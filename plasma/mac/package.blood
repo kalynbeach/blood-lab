@@ -13,10 +13,13 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["plasma_mac_*"]
-        macos: Link {
-            c_sources: ["native/mail.m", "native/light.m", "native/window.m", "native/files.m", "native/playing.m", "native/video.m"]
-            c_flags: ["-fobjc-arc"]
-            frameworks: ["AppKit", "Metal", "QuartzCore", "MediaPlayer", "ImageIO", "UniformTypeIdentifiers", "AVFoundation", "CoreMedia", "CoreVideo", "VideoToolbox", "Foundation"]
-        }
+        links: [
+            Link {
+                target: "macos"
+                c_sources: ["native/mail.m", "native/light.m", "native/window.m", "native/files.m", "native/playing.m", "native/video.m"]
+                c_flags: ["-fobjc-arc"]
+                frameworks: ["AppKit", "Metal", "QuartzCore", "MediaPlayer", "ImageIO", "UniformTypeIdentifiers", "AVFoundation", "CoreMedia", "CoreVideo", "VideoToolbox", "Foundation"]
+            }
+        ]
     }
 }
