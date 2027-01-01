@@ -37,3 +37,16 @@ Pull requests that change Plasma's files run its checks on GitHub, and only the 
 - [How it behaves](docs/experience.md)
 - [How the code is divided](docs/architecture.md)
 - [The Mac app](plasma/mac/README.md) and [the web app](plasma/web/README.md)
+
+## Upgrading Blood
+
+Use the two manual T3 project scripts, or run their commands from the repository root.
+
+- **Check Blood** (`bun tools/blood/action.ts check`) compares GitHub's main branch with the stable Blood CLI and summarizes intervening releases. It leaves the checkout and compiler alone. If main has moved beyond your local history, fetch it first.
+- **Upgrade Blood** (`bun tools/blood/action.ts upgrade`) authorizes a full-send upgrade, including a PR, merge after verification and changing the Mac's default compiler after merge. It fetches main and starts a new Codex thread in a dedicated T3 worktree using the [upgrade instructions](tools/blood/upgrade.md) from that commit. If the target branch already exists, resume its thread. Other PRs stay untouched.
+
+The launcher needs Git, Bun, a running T3 Code project with the `t3` CLI and Codex, and the full-send, file-pr and babysit-pr skills. It uses the stable channel after full rollout. Neither action runs on a schedule.
+
+On an Apple silicon Mac, run `bun tools/blood/verify.ts` to check, lint and test every workspace and exercise the signed apps, CLI and browser builds. Install the locked compiler with `blood toolchain install X.Y.Z` first. The verifier selects it for its subprocesses and disables test verdict caching. Use a workspace directory to rerun one app, for example `bun tools/blood/verify.ts archive` or `bun tools/blood/verify.ts .` for Plasma.
+
+Verification needs a logged-in desktop session, the build tools above, FFmpeg and the Playwright Chromium shell (`bunx playwright@1.58.2 install --only-shell chromium`). Local browser audio checks measure the equalizer and limiter. CI runs the full sound suite. When adding an app, register its builds and runtime checks in [the verifier](tools/blood/verify.ts).
